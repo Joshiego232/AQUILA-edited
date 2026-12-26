@@ -381,11 +381,13 @@ fn strings_that_ring_on_can_still_be_stopped() {
 
 #[test]
 fn eight_keys_stay_under_the_top() {
-    for from in 36..60u8 {
-        let mut bench = Bench::<Pluck>::new(RATE, &[]);
-        for up in [0, 7, 12, 16, 19, 24, 28, 31] { bench.on(from + up, 1.0); }
-        let (l, r) = bench.run(0.5);
-        assert!(peak(&l).max(peak(&r)) < 1.0, "from {from}: {} {}", peak(&l), peak(&r));
+    for (name, set) in PRESETS {
+        for from in 36..60u8 {
+            let mut bench = Bench::<Pluck>::new(RATE, set);
+            for up in [0, 7, 12, 16, 19, 24, 28, 31] { bench.on(from + up, 1.0); }
+            let (l, r) = bench.run(0.5);
+            assert!(peak(&l).max(peak(&r)) < 1.0, "{name}, from {from}: {} {}", peak(&l), peak(&r));
+        }
     }
     let mut bench = Bench::<Pluck>::new(RATE, &[]);
     bench.on(60, 0.8);
@@ -537,5 +539,47 @@ fn load() {
         // The best of some, as others share the processor.
         let best = (0..6).map(|_| aquila_synths::proof::load::<Pluck>(set)).fold(f64::MAX, f64::min);
         println!("ML Pluck, eight keys, {name}: {best:.1} %");
+    }
+}
+
+/// A fingertip's softness and a place near the bridge are heard as played, not made up for a second time.
+#[test]
+fn softness_and_place_are_not_made_up_for() {
+    let hear = |set: &[(&str, &str)], key: u8| {
+        let mut bench = Bench::<Pluck>::new(RATE, set);
+        bench.on(key, 0.8);
+        let v = bench.run(0.4);
+        (loudest(&v), db(peak(&v.0).max(peak(&v.1)).into()))
+    };
+    let (soft, soft_peak) = hear(&[("hard", "0")], 84);
+    let (hard, hard_peak) = hear(&[("hard", "100")], 84);
+    assert!(soft < hard - 8.0, "soft fingertip: {soft:.1} dB, hard: {hard:.1} dB");
+    assert!(soft_peak < hard_peak - 5.0, "soft fingertip peak: {soft_peak:.1} dB, hard: {hard_peak:.1} dB");
+    let (bridge, _) = hear(&[("place", "2")], 60);
+    let (middle, _) = hear(&[("place", "50")], 60);
+    assert!(bridge < middle - 2.5, "near the bridge: {bridge:.1} dB, in the middle: {middle:.1} dB");
+}
+
+/// On a slow glide, the new key plucks the string that is there, not the one it is going to.
+#[test]
+fn a_glide_plucks_the_string_that_is_there() {
+    let hear = |from: u8, to: u8| {
+        let start = |key: u8| {
+            let mut bench = Bench::<Pluck>::new(RATE, &[("mode", "Mono"), ("glide", "3 s"), ("decay", "30 s")]);
+            bench.on(key, 0.8);
+            bench.run(0.3);
+            bench
+        };
+        let mut glide = start(from);
+        glide.on(to, 0.8);
+        let glide = loudest(&glide.run(0.15));
+        let mut same = start(from);
+        same.on(from, 0.8);
+        let same = loudest(&same.run(0.15));
+        (glide, same)
+    };
+    for (from, to) in [(36u8, 84u8), (84, 36)] {
+        let (glide, same) = hear(from, to);
+        assert!((glide - same).abs() < 3.0, "{from}->{to}: glide {glide:.1} dB, plucked again {same:.1} dB");
     }
 }
