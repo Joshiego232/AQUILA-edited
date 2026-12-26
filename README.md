@@ -61,7 +61,7 @@ AQUILA does not update itself. **Help ▸ Updates** opens the releases page, whe
 - **Immersive mix.** Place the mixer's buses around the listener, then export an ADM BWF master or a stereo file for headphones.
 
 <p>
-  <img src="docs/assets/aquila/vocal-chains.png" width="49%" alt="Vocal chains in the effect picker">
+  <img src="docs/assets/aquila/effect-chains.png" width="49%" alt="Effect chains in the effect picker">
   <img src="docs/assets/aquila/immersive-mix.png" width="49%" alt="The immersive mix: buses placed around the listener">
 </p>
 
