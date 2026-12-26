@@ -14043,6 +14043,7 @@ impl App {
             && c.eq_ignore_ascii_case("z")
         {
             if self.shift {
+                self.end_playlist_drag();
                 let m = crate::history::ctrl_shift_z(&mut self.state);
                 self.say(m);
                 return self.invalidate();
@@ -16192,6 +16193,7 @@ impl App {
     /// ui/settings-choices.md "Undo history: the four checks (2026-10-16)").
     pub(crate) fn plugin_undo_key(&mut self, alt: bool, shift: bool) {
         if shift && !alt {
+            self.end_playlist_drag();
             self.params_tick();
             let message = crate::history::ctrl_shift_z(&mut self.state); self.say(message);
             crate::mixer::close_locked_editors(self);
@@ -16199,7 +16201,16 @@ impl App {
         } else { self.undo_key(alt); }
     }
 
+    pub(crate) fn end_playlist_drag(&mut self) {
+        if matches!(self.drag, Some(Drag::Pl(_))) {
+            self.drag = None;
+            self.pressed = None;
+            self.state.playlist.overlay = None;
+        }
+    }
+
     pub(crate) fn undo_key(&mut self, alt: bool) {
+        self.end_playlist_drag();
         self.params_tick();
         let s = &mut self.state;
         if let Some(m) = if alt { crate::history::ctrl_alt_z(s) } else { crate::history::ctrl_z(s) } {
@@ -44467,6 +44478,50 @@ app.state.cables.borrow_mut().animate(false);
         assert_eq!(pl::clips(&app.state)[ci+2],before[ci+2]);
         crate::history::undo(&mut app.state).unwrap();assert_eq!(pl::clips(&app.state),before);
         let _ = std::fs::remove_file(&wav);
+    }
+
+    #[test]
+    fn undo_while_holding_gain_or_fade_tension_ends_the_drag() {
+        use crate::playlist::{self as pl, PlTool};
+        let Ok(mut canvas) = Canvas::new(1280, 800, 1.) else { return };
+        let (mut app, _, _, bar) = ruler_app(&mut canvas);
+        let wav = std::env::temp_dir().join(format!("os-app-clip-undo-drag-{}.wav", std::process::id()));
+        os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&wav).unwrap(), 48000, &[0.4; 4096]).unwrap();
+        app.state.playlist.tool = PlTool::Select;
+        for tension in [false, true] {
+            pl::add_audio_clip(&mut app.state, &wav.to_string_lossy(), 0, 0).unwrap();
+            let ci = pl::clips(&app.state).len() - 1;
+            pl::arr_mut(&mut app.state).clips[ci].length = bar * 4;
+            if tension {
+                pl::arr_mut(&mut app.state).clips[ci].set_fade_in(Some((1000.0, 0.0)));
+            }
+            frame(&mut app, &mut canvas, None);
+            let g = pl::PGeom::new(&app.state, app.pl_grid().unwrap());
+            let clip = pl::clips(&app.state)[ci].clone();
+            let body = g.body(&clip);
+            let (x, y) = if tension {
+                pl::fade_mid(body, body.x, pl::fade_xs(&app.state, &g, &clip).0, 0.0, false)
+            } else {
+                let h = pl::gain_handle(&g, &clip).unwrap();
+                (h.cx(), h.cy())
+            };
+            app.mouse_move(x, y);
+            app.mouse_down();
+            if tension {
+                assert!(matches!(app.drag, Some(Drag::Pl(pl::PlDrag::FadeTension { .. }))));
+            } else {
+                assert!(matches!(app.drag, Some(Drag::Pl(pl::PlDrag::Gain { .. }))));
+            }
+            let key = winit::keyboard::Key::Character("z".into());
+            app.key(&key, true, false);
+            assert!(app.drag.is_none(), "undo ends the held handle");
+            app.key(&key, true, false);
+            assert!(pl::clips(&app.state).is_empty());
+            app.mouse_move(x, y - 20.0);
+            app.mouse_up();
+            assert!(app.drag.is_none());
+        }
+        let _ = std::fs::remove_file(wav);
     }
 
     /// Automatic crossfades (spec: audio/audio-clips.md "Automatic crossfades", ui/playlist.md §9a): with the switch

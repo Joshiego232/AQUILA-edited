@@ -7284,7 +7284,7 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
                 if out && c.stored_fade_out().is_some() {c.set_fade_out_tension(t);}
                 if !out && c.stored_fade_in().is_some() {c.set_fade_in_tension(t);}
             }
-            let c=clips(s)[clip].clone();
+            let Some(c)=clips(s).get(clip).cloned() else { return };
             app.hint = Cow::Owned(handle_hint(&c, if out { Handle::TensionOut } else { Handle::TensionIn }));
             app.state.piano.dirty = true;
         }
@@ -7292,10 +7292,11 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
             let delta = (y0 - y) * DB_PER_PX;
             let arr = arr_mut(s);
             for (i, db0) in starting_db {
+                let Some(c)=arr.clips.get_mut(i) else { continue };
                 let db = (db0 + delta).clamp(gain_menu::MIN_DB, gain_menu::MAX_DB);
-                arr.clips[i].set_gain(10f32.powf(db / 20.0));
+                c.set_gain(10f32.powf(db / 20.0));
             }
-            let c = arr.clips[clip].clone();
+            let Some(c) = arr.clips.get(clip).cloned() else { return };
             app.hint = Cow::Owned(handle_hint(&c, Handle::Gain));
             app.state.piano.dirty = true;
         }
@@ -8388,6 +8389,7 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
         }
         return result;
     }
+    if matches!(&cmd, Cmd::Undo) { app.end_playlist_drag(); }
     let grid = app.pl_grid();
     let was = app.state.playlist.popup.take();
     let structural_edit = matches!(cmd, Cmd::TrackGroup(_) | Cmd::TrackInsert(_) | Cmd::TrackDelete(_) | Cmd::TrackDeleteAll | Cmd::CreateFolder(_))

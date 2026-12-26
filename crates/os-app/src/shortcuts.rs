@@ -214,7 +214,7 @@ pub(crate) fn run_command(app: &mut App, i: usize) {
         3=>app.act(Action::MenuItem(0,menus::FILE_SAVE_AS)),
         4=>app.act(Action::MenuItem(0,menus::FILE_OPEN)),
         5=>app.undo_key(false),
-        6=>{let m=crate::history::ctrl_shift_z(&mut app.state);app.say(m);},
+        6=>{app.end_playlist_drag();let m=crate::history::ctrl_shift_z(&mut app.state);app.say(m);},
         7=>app.act(Action::ToggleWin(Win::Playlist)),8=>app.act(Action::ToggleWin(Win::ChannelRack)),
         9=>app.act(Action::ToggleWin(Win::PianoRoll)),10=>if app.state.shown(Win::Mixer) { app.state.hide(Win::Mixer); } else { app.act(Action::ToggleWin(Win::Mixer)); },
         11=>app.act(Action::Metronome),12=>app.act(Action::Typing),
