@@ -228,6 +228,44 @@ fn community_loop_edges_keep_the_opposite_endpoint() {
 }
 
 #[test]
+fn studio_cycle_lane_draws_moves_and_loops_clip_without_modifiers() {
+    use crate::timeline_range::RangeDrag;
+    let mut app=App::new(None);
+    app.state.session.project=crate::locked::Locked::new(test_project());
+    app.state.studio=true;
+    let grid=Rect::new(200.,120.,800.,500.);
+    let r=crate::views::playlist::ruler_rect(&app.state,grid);
+    let g=crate::playlist::PGeom::new(&app.state,grid);
+    // Plain left-drag in the top cycle lane draws a loop without modifiers (Alt skips snap for arbitrary phrases).
+    app.mouse=(g.x64(96.) as f32,r.y+4.);
+    crate::playlist::press_ruler(&mut app,grid,false);
+    assert!(matches!(app.drag,Some(Drag::Pl(crate::playlist::PlDrag::TimeSel{range:RangeDrag::Draw{..},resizing:false,..}))));
+    app.alt=true;
+    app.mouse=(g.x64(300.) as f32,r.y+4.);
+    let Some(Drag::Pl(d))=app.drag.clone() else { panic!("expected PlDrag") };
+    crate::playlist::drag_move(&mut app,d,grid);
+    app.alt=false;
+    let drawn=app.state.project.playlist_loop.expect("loop drawn");
+    assert!(drawn.1>drawn.0);
+    // Dragging inside the drawn bar in the cycle lane moves the whole loop.
+    let mid=drawn.0+(drawn.1-drawn.0)/2;
+    app.mouse=(g.x64(f64::from(mid)) as f32,r.y+4.);
+    crate::playlist::press_ruler(&mut app,grid,false);
+    assert!(matches!(app.drag,Some(Drag::Pl(crate::playlist::PlDrag::TimeSel{range:RangeDrag::Move{range,..},..})) if range==drawn));
+    // Lower half of the ruler still seeks SongPos.
+    app.mouse=(g.x64(192.) as f32,r.bottom()-4.);
+    crate::playlist::press_ruler(&mut app,grid,false);
+    assert!(matches!(app.drag,Some(Drag::Pl(crate::playlist::PlDrag::SongPos))));
+    // Loop this clip sets the loop range to the clip and enters Song mode.
+    let clip=os_model::Clip::new(384,768,0,os_model::ClipSource::Pattern(1));
+    crate::playlist::arr_mut(&mut app.state).clips.push(clip);
+    app.state.song_mode=false;
+    crate::playlist::run(&mut app,crate::playlist::Cmd::LoopClip(0));
+    assert_eq!(app.state.project.playlist_loop,Some((384,1152)));
+    assert!(app.state.song_mode);
+}
+
+#[test]
 fn community_random_color_applies_to_selected_patterns_and_undoes() {
     use os_model::ClipSource;
     let mut app=App::new(None);app.state.session.project=crate::locked::Locked::new(test_project());

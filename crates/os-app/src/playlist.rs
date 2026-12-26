@@ -472,6 +472,7 @@ pub enum Cmd {
     PatternMidiFile(usize),
     ClipEditSource(usize),
     ClipSelectSimilar(usize),
+    LoopClip(usize),
     ClipRename(usize),
     ClipRandomColor(usize),
     ClipColor(usize),
@@ -5314,7 +5315,10 @@ pub(crate) fn clip_menu_items(
             }
             items}),
             PItem::sub("Select & organize", {
-                let mut organize = vec![PItem::new("Select all similar clips", Cmd::ClipSelectSimilar(i))];
+                let mut organize = vec![
+                    PItem::new("Loop this clip", Cmd::LoopClip(i)),
+                    PItem::new("Select all similar clips", Cmd::ClipSelectSimilar(i)),
+                ];
                 organize.push(PItem::new("Random color", Cmd::ClipRandomColor(i)));
                 organize
             }),
@@ -5363,6 +5367,7 @@ pub(crate) fn clip_menu_items(
         items.insert(4, PItem::new("Change color...", Cmd::ClipColor(i)));
     }
     if kind == PickKind::Pattern {items.push(PItem::new("Make Unique",Cmd::ClipUnique(i)));}
+    items.push(PItem::new("Loop this clip", Cmd::LoopClip(i)));
     items.push(PItem::new("Select all similar clips",Cmd::ClipSelectSimilar(i)));
     items.push(PItem::sep());
     items.splice(3..3, clip_position_lock_item(i, false));
@@ -7622,6 +7627,13 @@ pub(crate) fn ruler_resize_anchor(s: &State, grid: Rect, x: f32) -> Option<u32> 
         .then_some(if left_distance <= right_distance { end } else { start })
 }
 
+/// Whether `y` sits inside Studio's top cycle lane, where plain left-drag draws or moves the loop.
+pub(crate) fn in_cycle_lane(s: &State, grid: Rect, y: f32) -> bool {
+    if !s.studio { return false; }
+    let r = crate::views::playlist::ruler_rect(s, grid);
+    y >= r.y && y < r.y + crate::views::playlist::studio::CYCLE_H
+}
+
 /// Seek, draw a time selection, resize an edge, or move the whole range on the ruler.
 pub fn press_ruler(app: &mut App, grid: Rect, right: bool) {
     use crate::timeline_range::{RangeDrag, ruler_double_click};
@@ -7635,12 +7647,19 @@ pub fn press_ruler(app: &mut App, grid: Rect, right: bool) {
     let inside = range_contains_x(s, grid, x);
     let context = (right && inside && regions::shown()).then_some(app.mouse);
     let ctrl_draw = app.ctrl && !right;
-    let drag = if !right && app.shift && inside && let Some(range) = original {
+    let cycle_lane = !right && in_cycle_lane(s, grid, app.mouse.1);
+    let drag = if (!right && app.shift || cycle_lane) && inside && let Some(range) = original
+        && ruler_resize_anchor(s, grid, x).is_none()
+    {
         s.playlist.last_ruler = None;
         PlDrag::TimeSel { range: RangeDrag::Move { anchor, range }, resizing: false, context }
     } else if !ctrl_draw && let Some(anchor) = ruler_resize_anchor(s, grid, x) {
         s.playlist.last_ruler = None;
         PlDrag::TimeSel { range: RangeDrag::Draw { anchor, unchanged: original }, resizing: true, context }
+    } else if cycle_lane {
+        s.playlist.last_ruler = None;
+        s.project.playlist_loop = None;
+        PlDrag::TimeSel { range: RangeDrag::Draw { anchor, unchanged: None }, resizing: false, context: None }
     } else {
         let double = if right || ctrl_draw || app.shift {
             s.playlist.last_ruler = None;
@@ -9278,6 +9297,14 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
         Cmd::ClipSelectSimilar(i) => {
             if let Some(src) = clips(s).get(i).map(|c| c.source) {
                 s.playlist.sel = clips(s).iter().enumerate().filter(|(_, c)| c.source == src).map(|(i, _)| i).collect();
+            }
+            None
+        }
+        Cmd::LoopClip(i) => {
+            if let Some(c) = clips(s).get(i).cloned() && c.length > 0 {
+                s.project.playlist_loop = Some((c.position, c.position.saturating_add(c.length)));
+                s.playlist.pos = c.position;
+                s.song_mode = true;
             }
             None
         }

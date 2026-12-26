@@ -14956,7 +14956,8 @@ impl App {
             }
             Action::PlRuler => {
                 if let Some(g) = grid {
-                    if right || pl::ruler_resize_anchor(&self.state, g, self.mouse.0).is_some()
+                    if right || pl::in_cycle_lane(&self.state, g, self.mouse.1)
+                        || pl::ruler_resize_anchor(&self.state, g, self.mouse.0).is_some()
                         || !crate::scoring::ruler_warp(self, g)
                     {
                         pl::press_ruler(self, g, right);
