@@ -13,6 +13,7 @@
         "Choose Repair from an audio clip's menu to rebuild clipped peaks, redraw clicks, and turn down noise and room echo. Compare the original, the repaired sound and the difference before you apply it.",
         "Press Ctrl+Shift+F, or Cmd+Shift+F on a Mac, to find any function by its name and run it with Enter. The plug-in picker also finds effects by what they do: try compressor, gate or tremolo.",
         "A new song can be saved before it has a track. Pitch curves, score marks and clip speeds stay on their own notes and clips after saving, and autosaves keep everything a save does.",
+        "Songs keep more of what you make: automation and controller links in a song that began empty, the settings of new sampler channels, the children of cloned layers, and takes recorded after a tempo change last as long as they were played. Songs saved by an older version sound as they did.",
         "Clean up and save keeps the samples that drum pads and slicers play, and zipped projects include them.",
         "New, Open and closing wait for a running recording and place it in its own song. When the disk is full, recording stops at once and keeps what it has.",
         "The immersive exports contain everything that reaches the Master, at the level it is sent.",
