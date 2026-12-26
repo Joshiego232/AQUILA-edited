@@ -3807,6 +3807,22 @@ fn end_solo(s: &mut State) {
     }
 }
 
+/// Keeps a clip-effect insert owned by `new` when `old` is replaced (or adds `new` when another clip still plays `old`).
+pub(crate) fn transfer_clip_fx_owner(s: &mut State, old: u16, new: u16) {
+    let Some(pos) = s.project.clip_fx_channels.iter().position(|&c| c == old) else { return };
+    let used_elsewhere = s.project.arrangements.iter().any(|a| {
+        a.clips.iter().any(|c| c.source == ClipSource::Channel(old))
+            || a.tracks.iter().any(|t| t.frozen.as_ref().is_some_and(|clips| clips.iter().any(|c| c.source == ClipSource::Channel(old))))
+    });
+    if used_elsewhere {
+        if !s.project.clip_fx_channels.contains(&new) {
+            s.project.clip_fx_channels.push(new);
+        }
+    } else {
+        s.project.clip_fx_channels[pos] = new;
+    }
+}
+
 /// Make unique: an audio clip gets its own channel; a pattern clip gets its own pattern (§5).
 pub fn make_unique(s: &mut State, i: usize) -> Option<u16> {
     let c = clips(s).get(i)?.clone();
@@ -3823,6 +3839,7 @@ pub fn make_unique(s: &mut State, i: usize) -> Option<u16> {
         s.project.channels.push(ch);
         crate::vocal::clone_source(s,index,next);
         arr_mut(s).clips.get_mut(i)?.source=ClipSource::Channel(next);
+        transfer_clip_fx_owner(s, index, next);
         s.playlist.source=Some(ClipSource::Channel(next));
         s.selected_channel=row;
         s.piano.dirty=true;
@@ -3851,7 +3868,8 @@ pub fn make_unique(s: &mut State, i: usize) -> Option<u16> {
 fn snapshot_unique(s: &mut State) {
     use crate::history::{Snap,Tail};
     let extra=Snap::Several(vec![Snap::Tail(Box::new(Tail::now(s,s.project.channels.len()))),
-        Snap::Patterns{patterns:s.project.patterns.clone(),current:s.pattern},Snap::Vocals(s.project.vocal_edits.clone())]);
+        Snap::Patterns{patterns:s.project.patterns.clone(),current:s.pattern},Snap::Vocals(s.project.vocal_edits.clone()),
+        Snap::ClipFxOwners(s.project.clip_fx_channels.clone())]);
     snapshot_with(s,"Make Unique",extra);
 }
 
@@ -3859,7 +3877,8 @@ fn snapshot_unique(s: &mut State) {
 fn snapshot_new_channel(s: &mut State, name: &'static str) {
     arr_mut(s);
     let rack = crate::history::Snap::Rack(Box::new(crate::history::RackSide::now(s, s.project.channels.len())));
-    crate::history::record(s, name, crate::history::Snap::Several(vec![crate::history::Snap::Playlist(Box::new(capture(s))), rack]));
+    let owners = crate::history::Snap::ClipFxOwners(s.project.clip_fx_channels.clone());
+    crate::history::record(s, name, crate::history::Snap::Several(vec![crate::history::Snap::Playlist(Box::new(capture(s))), rack, owners]));
 }
 
 /// A new channel at the end of the rack: `ch` under the next free index. Returns its index.
@@ -3882,6 +3901,7 @@ pub fn make_unique_audio(s: &mut State, i: usize) -> Option<String> {
     copy.name = Some(name.clone());
     let index = push_channel(s, copy);
     arr_mut(s).clips[i].source = ClipSource::Channel(index);
+    transfer_clip_fx_owner(s, ch, index);
     s.playlist.source = Some(ClipSource::Channel(index));
     s.piano.dirty = true;
     Some(format!("Made unique: {name}"))
@@ -3944,6 +3964,7 @@ pub fn make_unique_sample(s: &mut State, i: usize) -> String {
     snapshot_new_channel(s, "Make unique as sample");
     // A plain audio clip channel for the new sample, on the old one's mixer track and in its colour.
     let old = &s.project.channels[row];
+    let old_index = old.index;
     let ch = Channel {
         name: std::path::Path::new(&path).file_stem().map(|n| n.to_string_lossy().into_owned()),
         color: old.color,
@@ -3952,8 +3973,10 @@ pub fn make_unique_sample(s: &mut State, i: usize) -> String {
         ..audio_clip_channel()
     };
     let index = push_channel(s, ch);
+    let mut transferred = false;
     if let Some(cl) = arr_mut(s).clips.get_mut(i) {
         cl.source = ClipSource::Channel(index);
+        transferred = true;
         cl.window = None;
         // The rendered sample holds the clip's own pitch, pan and reverse: applying them again would double them.
         cl.props = Default::default();
@@ -3962,6 +3985,9 @@ pub fn make_unique_sample(s: &mut State, i: usize) -> String {
         cl.set_fade_out(None);
         cl.set_fade_in_tension(0.0);
         cl.set_fade_out_tension(0.0);
+    }
+    if transferred {
+        transfer_clip_fx_owner(s, old_index, index);
     }
     s.playlist.source = Some(ClipSource::Channel(index));
     s.piano.dirty = true;
