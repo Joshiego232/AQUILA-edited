@@ -924,6 +924,26 @@ impl Engine {
         }
     }
 
+    fn end_voice(&mut self, i: usize) {
+        let v = self.voices.remove(i);
+        if !self.voices.iter().any(|o| o.id == v.id && o.key == v.key) {
+            self.tunings.retain(|t| !(t.0.is_some() && t.0 == v.id && t.1 == v.key));
+            self.ended.push((v.key, v.id));
+        }
+        if !self.voices.iter().any(|o| o.key == v.key) {
+            self.tunings.retain(|t| !(t.0.is_none() && t.1 == v.key));
+        }
+    }
+
+    pub fn choke(&mut self, key: u8, id: Option<i32>) {
+        for i in (0..self.voices.len()).rev() {
+            let v = &self.voices[i];
+            if v.key == key && (id.is_none() || id == v.id) {
+                self.end_voice(i);
+            }
+        }
+    }
+
     pub fn all_off(&mut self) {
         self.reset();
     }
@@ -937,14 +957,7 @@ impl Engine {
             if self.voices[i].render(l, r, rate, &c, tune) {
                 i += 1;
             } else {
-                let v = self.voices.remove(i);
-                if !self.voices.iter().any(|o| o.id == v.id && o.key == v.key) {
-                    self.tunings.retain(|t| !(t.0.is_some() && t.0 == v.id && t.1 == v.key));
-                    self.ended.push((v.key, v.id));
-                }
-                if !self.voices.iter().any(|o| o.key == v.key) {
-                    self.tunings.retain(|t| !(t.0.is_none() && t.1 == v.key));
-                }
+                self.end_voice(i);
             }
         }
         let (ch, rv) = self.effects();
