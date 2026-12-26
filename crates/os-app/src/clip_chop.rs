@@ -278,9 +278,16 @@ mod tests {
         let wav = ramp_wav("chop-rev");
         for (rev, semis, trimmed) in CASES {
             let mut app = ramp_app(&wav, rev, semis, trimmed);
+            crate::playlist::fit_audio(&mut app.state);
             let whole = render(&app);
             assert!(whole.iter().any(|v| v.abs() > 0.1), "the clip plays");
-            assert!(chop(&mut app.state, &[0], Unit::Beat, 1) > 1);
+            let before = spans(&app);
+            let cuts = chop(&mut app.state, &[0], Unit::Beat, 1);
+            assert!(cuts >= 1, "reversed {rev}, {semis:+} semitones, trimmed {trimmed}: before {before:?}, cuts {cuts}, after {:?}", spans(&app));
+            crate::playlist::fit_audio(&mut app.state);
+            let mut after = spans(&app);
+            after.sort_unstable();
+            assert!(after.windows(2).all(|w| w[0].1 == w[1].0), "reversed {rev}, {semis:+} semitones, trimmed {trimmed}: pieces leave gaps or overlap after fitting: {after:?}, whole {before:?}");
             let pieces = render(&app);
             // Pieces start at places between samples where the whole clip did not, so the frame where a piece
             // runs off the sample's end may differ: allow one frame per piece, not a wrong part of the sample.

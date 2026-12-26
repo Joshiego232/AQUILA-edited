@@ -2148,6 +2148,9 @@ pub fn audio_fits(s: &State) -> Option<Fits> {
             if channel_of(s, ch).is_some_and(|x| x.sound.stretch_time().is_some()) {
                 fits.beats.insert(ch);
             }
+            if channel_of(s, ch).is_some_and(|x| crate::edit::playlist::pitch_moves_speed(&x.sound)) {
+                fits.pitch_moves.insert(ch);
+            }
         }
     }
     Some(fits)
@@ -2333,7 +2336,11 @@ pub fn refit_pattern_clips(s: &mut State, n: u16, old: u32) {
 
 /// A clip's window in its source's unit (pattern ticks, audio ms, automation beats), filled in when unset.
 pub fn window(s: &State, c: &Clip) -> (f64, f64) {
-    c.window.unwrap_or_else(|| (0.0, clip_to_src(s, c, f64::from(c.length))))
+    c.window.unwrap_or_else(|| {
+        let end = clip_to_src(s, c, f64::from(c.length));
+        let end = if source_kind(s, c.source) == PickKind::Audio { end * crate::edit::playlist::clip_pitch_speed(&s.session, c) } else { end };
+        (0.0, end)
+    })
 }
 
 /// Ticks to the source's unit, for an audio clip at the song's own tempo.
