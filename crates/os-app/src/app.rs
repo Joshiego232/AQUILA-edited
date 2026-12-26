@@ -2215,6 +2215,8 @@ pub struct App {
     /// An export is rendering (FILE > Export): its first file's name and progress (0..1); the same panel shows, input
     /// waits.
     pub(crate) export: Option<(String, f32)>,
+    /// Set by Escape or Abort while an export runs on `self.transport`.
+    pub(crate) export_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(crate) mix_assistant: crate::mix_assistant::Session,
     pub(crate) mix_lens: crate::mix_lens::Session,
     /// The running export opens the file manager on its first file when done (Open the folder when done).
@@ -2613,6 +2615,7 @@ impl App {
             host_more: false,
             export: None,
             export_reveal: false,
+            export_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             pattern_render: None,
             track_render: None,
             consolidation: None,
@@ -2875,11 +2878,9 @@ impl App {
         lemon_parametric_eq_2::set_exporting(true);
         ml_spacer::set_exporting(true);
         aquila_fx::set_exporting(true);
-        if let Some(cancel) = crate::visualizer_video::audio_cancel(self) {
-            self.transport.export_cancellable(&p, mode, rate, job, Some(cancel));
-        } else {
-            self.transport.export(&p, mode, rate, job);
-        }
+        self.export_cancel.store(false, std::sync::atomic::Ordering::Release);
+        let cancel = crate::visualizer_video::audio_cancel(self).unwrap_or_else(|| self.export_cancel.clone());
+        self.transport.export_cancellable(&p, mode, rate, job, Some(cancel));
         self.export = Some((name, 0.0));
         // The session's own copy, for the code that follows an export there (`crate::export_safety`, group export).
         self.state.session.export = self.export.clone();
@@ -2955,6 +2956,7 @@ impl App {
                     }
                     // spec: audio/export.md §1d
                     Err(e) if e.starts_with(crate::export::ABORTED) => e,
+                    Err(_) if self.export_cancel.load(std::sync::atomic::Ordering::Acquire) => crate::export::ABORTED.into(),
                     Err(e) => format!("Export failed: {e}"),
                 });
                 self.invalidate();
