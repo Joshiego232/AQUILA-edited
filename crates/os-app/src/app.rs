@@ -3452,6 +3452,9 @@ impl App {
             Then::TrackFile => {
                 if let Some(path) = file { crate::new_tracks::file(self, path); }
             }
+            Then::SplitSongFile => {
+                if let Some(path) = file { crate::new_tracks::split_song(self, path); }
+            }
             Then::LoadTheme => {
                 if let Some(p) = file {
                     self.load_theme_file(&p);

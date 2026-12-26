@@ -109,6 +109,8 @@ pub enum Then {
     LoadTheme,
     /// An audio or MIDI file for a new track (`crate::new_tracks`).
     TrackFile,
+    /// A song chosen from the Split song card (`crate::new_tracks::split_song`).
+    SplitSongFile,
     ExportTheme,
     ThemeWallpaper,
     MixerSkinArt(crate::mixer_skin::Part),

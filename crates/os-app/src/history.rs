@@ -84,6 +84,7 @@ pub enum Snap {
     ClipFxTargets(Vec<os_model::Automation>,Vec<os_model::InitControl>,Vec<os_model::PeakLink>),
     StackInstrument(Box<RackSide>,usize,Vec<u8>),
     Tempo(f64),
+    Harmony(Option<(u8, u8, u8)>),
     RegionSelection(Option<(u32,u32)>),
     Scoring(usize, os_model::timeline::Timeline),
     Ara(usize, Option<String>, Option<Vec<u8>>),
@@ -472,6 +473,7 @@ impl Snap {
             Snap::RegionSelection(_) => Snap::RegionSelection(s.project.playlist_loop),
             Snap::Scoring(i, _) => Snap::Scoring(*i, s.project.arrangements.get(*i).map(|a| a.timeline.clone()).unwrap_or_default()),
             Snap::Tempo(_) => Snap::Tempo(s.tempo),
+            Snap::Harmony(_) => Snap::Harmony(s.project.harmony),
             Snap::MixerInsert{n,count,remove,..}=>Snap::MixerInsert{n:*n,count:*count,remove:!*remove,previous:s.selected_mixer,selection:s.mixer.sel.clone()},
             Snap::WithMixerInsert{insert,edit}=>Snap::WithMixerInsert{insert:Box::new(insert.now(s)),edit:Box::new(edit.now(s))},
             Snap::MixerMoves{moves,..}=>Snap::MixerMoves{moves:moves.iter().rev().map(|(a,b)|(*b,*a)).collect(),arrangements:s.project.arrangements.clone(),lanes:s.project.instrument_lanes.clone()},
@@ -661,6 +663,7 @@ impl Snap {
             | Snap::AudioEdits(..)
             | Snap::AudioWarps(..)
             | Snap::Tempo(..)
+            | Snap::Harmony(..)
             | Snap::MixerInsert{..}
             | Snap::MixerMoves{..}
             | Snap::MixerMove{..}
@@ -796,6 +799,10 @@ impl Snap {
             Snap::Vocals(v)=>s.project.vocal_edits=v,
             Snap::AudioWarps(v)=>s.project.audio_warps=v,
             Snap::Tempo(v) => s.tempo=v,
+            Snap::Harmony(v) => {
+                s.project.harmony = v;
+                crate::harmony::restore(s);
+            }
             Snap::RegionSelection(range) => s.project.playlist_loop=range,
             Snap::Scoring(i, timeline) => { if let Some(a) = s.project.arrangements.get_mut(i) { a.timeline = timeline; } }
             Snap::Pattern { number, notes, controls, length, loops, midi_warp } => {

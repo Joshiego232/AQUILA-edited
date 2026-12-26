@@ -65,9 +65,36 @@ impl Drop for SnapTune {fn drop(&mut self){unsafe{lemon_tune_delete(self.ptr.as_
 pub const KEYS:[&str;12]=["C","C# / Db","D","D# / Eb","E","F","F# / Gb","G","G# / Ab","A","A# / Bb","B"];
 pub const SCALES:[&str;13]=["Chromatic","Major","Minor","Harmonic minor","Melodic minor","Major pentatonic","Minor pentatonic","Blues","Dorian","Phrygian","Lydian","Mixolydian","Locrian"];
 
-/// Duration-weighted pitch-class profile matching. Only major/minor are inferred;
-/// other scales remain explicit menu choices. Relative keys can be ambiguous on a melody alone.
-pub fn estimate_key(h:[f64;12])->Option<(u8,u8)> {
+/// Computes a 12-bin pitch-class energy profile from stereo audio using Goertzel filters across eight windows.
+pub fn chroma_profile(left:&[f32],right:&[f32],rate:u32)->[f64;12] {
+ let frames=left.len().min(right.len());
+ let step=(rate as usize/8000).max(1);
+ let window=2048usize;
+ let mut chroma=[0f64;12];
+ if frames<window*step || rate==0 {return chroma;}
+ let sample_rate=rate as f64/step as f64;
+ let span=frames.saturating_sub(window*step);
+ for section in 0..8 {
+  let start=section*span/8;
+  for midi in 36..84 {
+   let hz=440.*2f64.powf((midi as f64-69.)/12.);
+   let coeff=2.*(std::f64::consts::TAU*hz/sample_rate).cos();
+   let (mut a,mut b)=(0.,0.);
+   for i in 0..window {
+    let idx=start+i*step;
+    let mono=0.5*(left[idx] as f64+right[idx] as f64);
+    let x=mono*(0.5-0.5*(std::f64::consts::TAU*i as f64/window as f64).cos());
+    let v=x+coeff*a-b;
+    b=a;a=v;
+   }
+   chroma[midi%12]+=(a*a+b*b-coeff*a*b).max(0.);
+  }
+ }
+ chroma
+}
+
+/// Duration-weighted pitch-class profile matching returning `(root 0..12, mode 1=Major/2=Minor, correlation)`.
+pub fn estimate_key_with_confidence(h:[f64;12])->Option<(u8,u8,f64)> {
  let total:f64=h.iter().sum();
  if total<=0. || h.iter().filter(|&&x|x>total*0.035).count()<4 {return None;}
  let profiles=[[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88],
@@ -80,7 +107,13 @@ pub fn estimate_key(h:[f64;12])->Option<(u8,u8)> {
    if score>best.0 {best=(score,key as u8,(mode+1) as u8);}
   }
  }
- if best.0<0.45 {None}else{Some((best.1,best.2))}
+ if best.0<0.45 {None}else{Some((best.1,best.2,best.0.clamp(0.,1.)))}
+}
+
+/// Duration-weighted pitch-class profile matching. Only major/minor are inferred;
+/// other scales remain explicit menu choices. Relative keys can be ambiguous on a melody alone.
+pub fn estimate_key(h:[f64;12])->Option<(u8,u8)> {
+ estimate_key_with_confidence(h).map(|(k,m,_)|(k,m))
 }
 
 #[cfg(test)]

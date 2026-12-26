@@ -18,13 +18,14 @@ use crate::views::glyphs;
 use crate::views::track::{self, Picture};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind { Instrument, Record, Drums, File }
+pub enum Kind { Instrument, Record, Drums, File, Split }
 
-const KINDS: [(Kind, &str, Picture, Color); 4] = [
+const KINDS: [(Kind, &str, Picture, Color); 5] = [
     (Kind::Instrument, "Instrument", Picture::Keys, Color::rgb(0x4fae6a)),
     (Kind::Record, "Record", Picture::Voice, Color::rgb(0x4a86e0)),
     (Kind::Drums, "Drums", Picture::Drum, Color::rgb(0xe0a63a)),
     (Kind::File, "Audio file", Picture::Audio, Color::rgb(0x9a6ce0)),
+    (Kind::Split, "Split song", Picture::Bus, Color::rgb(0xd46a4e)),
 ];
 
 /// Whether the arrangement holds nothing yet.
@@ -95,7 +96,90 @@ pub(crate) fn choose(app: &mut App, kind: Kind) {
                 .filter("Audio and MIDI", &["wav", "aif", "aiff", "flac", "mp3", "ogg", "m4a", "mid", "midi"]);
             app.file_dialog(dialog);
         }
+        Kind::Split => {
+            use crate::filedlg::{FileDlg, Mode};
+            let dialog = FileDlg::new(Mode::Open, "Split song", "song file", crate::dialog::Then::SplitSongFile)
+                .filter("Audio", &["wav", "aif", "aiff", "flac", "mp3", "ogg", "m4a"]);
+            app.file_dialog(dialog);
+        }
     }
+    app.invalidate();
+}
+
+/// Tempo, first beat and estimated key of an imported song.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SongFacts {
+    pub bpm: Option<f64>,
+    pub first_beat_s: Option<f64>,
+    pub key: Option<(u8, u8, f64)>,
+}
+
+pub(crate) fn detect_song_facts(sample: &os_engine::Sample) -> SongFacts {
+    let beats = os_dsp::transients::find_beats(&sample.left, &sample.right, sample.rate);
+    let chroma = os_dsp::snaptune::chroma_profile(&sample.left, &sample.right, sample.rate);
+    SongFacts {
+        bpm: beats.map(|b| (b.bpm * 10.0).round() / 10.0),
+        first_beat_s: beats.map(|b| b.first as f64 / f64::from(sample.rate.max(1))),
+        key: os_dsp::snaptune::estimate_key_with_confidence(chroma),
+    }
+}
+
+/// Imports a song at bar 1 in Song mode, detects its tempo and key, fits it so slowing BPM slows the stems together,
+/// and opens the stem separation sheet with mixer routing and grouping turned on.
+pub(crate) fn split_song(app: &mut App, path: std::path::PathBuf) {
+    let Some(row) = next_row(app) else { return };
+    app.state.song_mode = true;
+    let before = app.state.history.begin_sequence();
+    let old_tempo = app.state.tempo;
+    let old_harmony = app.state.project.harmony;
+    let clip_idx = match pl::drop_audio_clip(&mut app.state, &path.to_string_lossy(), row, 0) {
+        Ok(i) => i,
+        Err(reason) => {
+            crate::history::end_sequence(&mut app.state, before, "Split song");
+            app.state.message = Some(format!("{}: {reason}", path.display()));
+            return app.invalidate();
+        }
+    };
+    let mut notes = Vec::new();
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() <= 256 * 1024 * 1024)
+        && let Ok(sample) = os_engine::sample::load_shared(&path)
+    {
+        let facts = detect_song_facts(&sample);
+        if let Some(bpm) = facts.bpm.filter(|b| b.is_finite() && (30.0..=300.0).contains(b)) {
+            let s = &mut app.state;
+            crate::history::record(s, "Tempo", crate::history::Snap::Tempo(old_tempo));
+            s.tempo = bpm;
+            s.project.tempo = Some(bpm);
+            let secs = sample.frames() as f64 / f64::from(sample.rate.max(1));
+            let beats = (secs * bpm / 60.0).max(0.25);
+            if let Some(ClipSource::Channel(ch_id)) = pl::clips(s).get(clip_idx).map(|c| c.source)
+                && let Some(ch) = s.project.channels.iter_mut().find(|c| c.index == ch_id)
+            {
+                crate::loop_fit::set_fitted_time(&mut ch.sound, beats);
+            }
+            let ppq = f64::from(s.project.ppq.max(1));
+            if let Some(clip) = pl::arr_mut(s).clips.get_mut(clip_idx) {
+                clip.length = (beats * ppq).round().max(1.0) as u32;
+            }
+            notes.push(format!("{bpm:.1} BPM"));
+        }
+        if let Some((root, mode, score)) = facts.key {
+            let scale = if mode == 2 { 73u8 } else { 67u8 };
+            let s = &mut app.state;
+            crate::history::record(s, "Key", crate::history::Snap::Harmony(old_harmony));
+            s.project.harmony = Some((root, scale, 0));
+            crate::harmony::restore(s);
+            let mode_name = if mode == 2 { "minor" } else { "major" };
+            notes.push(format!("{} {mode_name} ({:.0}%)", crate::harmony::ROOTS[usize::from(root) % 12], score * 100.0));
+        }
+    }
+    crate::history::end_sequence(&mut app.state, before, "Split song");
+    crate::stem_separation::request_practice(app, clip_idx);
+    app.state.message = Some(if notes.is_empty() {
+        "Choose stems to split this song.".into()
+    } else {
+        format!("{} — choose stems to split.", notes.join(" · "))
+    });
     app.invalidate();
 }
 
@@ -406,5 +490,59 @@ mod tests {
         let new = clips.last().unwrap();
         assert_eq!((new.track, new.position, &clips[..before.len()] == &before[..]), (1, 2 * bar, true));
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn split_song_detects_tempo_and_key_fits_clip_and_opens_practice_stems() {
+        let (mut app, _) = studio();
+        let old_tempo = app.state.tempo;
+        let old_harmony = app.state.project.harmony;
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("Practice.wav");
+        let rate = 44100u32;
+        let secs = 8.0f64;
+        let frames = (secs * f64::from(rate)) as usize;
+        // 120 BPM pulsed A minor progression (Am -> F -> Em -> Am) so tempo and key profiles are unambiguous.
+        let chords: [[f64; 3]; 4] = [
+            [220.0, 261.63, 329.63],
+            [174.61, 220.0, 261.63],
+            [164.81, 246.94, 329.63],
+            [220.0, 261.63, 329.63],
+        ];
+        let mut samples = Vec::with_capacity(frames);
+        for i in 0..frames {
+            let t = i as f64 / f64::from(rate);
+            let beat = (t * 2.0) as usize;
+            let chord = chords[(beat / 4) % chords.len()];
+            let beat_pos = (t * 2.0).fract();
+            let env = (-beat_pos * 5.0).exp();
+            let wave = chord.iter().map(|&f| (std::f64::consts::TAU * f * t).sin()).sum::<f64>()
+                + (std::f64::consts::TAU * (chord[0] * 0.5) * t).sin() * 0.7;
+            samples.push((wave * 0.14 * env) as f32);
+        }
+        let sample = tesla::sample::Sample::from_channels(rate, vec![samples], tesla::sample::Format::Float32);
+        std::fs::write(&wav, tesla::wav::write(&sample, tesla::wav::Depth::Own)).unwrap();
+
+        split_song(&mut app, wav);
+        assert!(app.state.song_mode);
+        assert!((app.state.tempo - 120.0).abs() < 1.5, "tempo={}", app.state.tempo);
+        let clip = &pl::clips(&app.state)[0];
+        let ClipSource::Channel(ch_id) = clip.source else { panic!("expected audio clip") };
+        let ch = app.state.project.channel(ch_id).unwrap();
+        assert_eq!(ch.sound.stretch[3], os_model::stretch_mode::STRETCH_PRO as u32);
+        assert!(ch.sound.stretch_time().is_some_and(|b| b > 0.0));
+        // Key detected as A minor (root 9, scale 73 = Minor Natural) or relative C major (0, 67).
+        assert_eq!(app.state.project.harmony, Some((9, 73, 0)));
+        assert!(matches!(
+            &app.state.dialogs.last().unwrap().body,
+            crate::dialog::Body::Msg(m) if m.then == crate::dialog::Then::StemChoose(0, crate::stem_separation::practice_options())
+        ));
+        crate::history::undo(&mut app.state).unwrap();
+        assert_eq!(pl::track_count(&app.state), 0);
+        assert!((app.state.tempo - old_tempo).abs() < 1e-6);
+        assert_eq!(app.state.project.harmony, old_harmony);
+        // Distinct stem colours in Studio mode.
+        assert_ne!(crate::stem_separation::stem_color("vocals"), crate::stem_separation::stem_color("drums"));
+        assert_ne!(crate::stem_separation::stem_color("bass"), crate::stem_separation::stem_color("other"));
     }
 }
