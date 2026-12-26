@@ -556,7 +556,7 @@ pub fn write_cancellable(job: &Job, rate:u32, mix:Vec<f32>, tracks:Vec<Vec<f32>>
     let out_rate = if o.rate == 0 { rate } else { o.rate };
     let mut written = Vec::new();
     if !job.tracks.is_empty() {
-        return write_tracks(job, rate, tracks, song);
+        return write_tracks(job, rate, tracks, song, cancel);
     }
     let mix = shape_cancellable(o, mix, song, rate, out_rate,cancel)?;
     let scale = f64::from(out_rate) / f64::from(rate);
@@ -597,13 +597,13 @@ pub fn write_cancellable(job: &Job, rate:u32, mix:Vec<f32>, tracks:Vec<Vec<f32>>
 /// Render to wave file... (the mixer track menu's File ▸): the outputs of `job.tracks` (from `tracks`, by track number),
 /// each in every format ticked, silent ones too. One track's file is named as the form's name; several are
 /// "<name> - <NN> <track name>". AQUILA's choice: the original's own naming and form were not looked at.
-fn write_tracks(job: &Job, rate: u32, mut tracks: Vec<Vec<f32>>, song: u64) -> Result<Vec<PathBuf>, String> {
+fn write_tracks(job: &Job, rate: u32, mut tracks: Vec<Vec<f32>>, song: u64, cancel: Cancel<'_>) -> Result<Vec<PathBuf>, String> {
     let o = &job.options;
     let out_rate = if o.rate == 0 { rate } else { o.rate };
     let mut written = Vec::new();
     for (k, &t) in job.tracks.iter().enumerate() {
         let audio = tracks.get_mut(usize::from(t)).map(std::mem::take).unwrap_or_default();
-        let audio = shape(o, audio, song, rate, out_rate);
+        let audio = shape_cancellable(o, audio, song, rate, out_rate, cancel)?;
         // Render armed tracks gives each file the name its recording would get (`Job::stems`).
         let stem = match job.stems.get(k) {
             Some(s) => s.clone(),
@@ -614,7 +614,7 @@ fn write_tracks(job: &Job, rate: u32, mut tracks: Vec<Vec<f32>>, song: u64) -> R
         };
         for f in o.ticked() {
             let path = job.folder.join(format!("{stem}.{}", EXTENSIONS[f]));
-            encode(job, f, &path, &audio, out_rate, &Meta::default(), None)?;
+            encode(job, f, &path, &audio, out_rate, &Meta::default(), cancel)?;
             written.push(path);
         }
     }
@@ -1326,6 +1326,27 @@ mod tests {
 
 #[cfg(test)]
 mod export_performance_tests {
+    #[test]
+    fn mixer_track_export_stops_during_conversion() {
+        use super::{Job, write_cancellable};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Bass.wav");
+        let mut job = Job::wav(&path);
+        job.tracks = vec![1];
+        job.options.rate = 44100;
+        job.options.points = 64;
+        let tracks = vec![vec![], vec![0.25; 500_000]];
+        let cancel = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| write_cancellable(&job, 48000, vec![], tracks, 250000, Some(&cancel)));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cancel.store(true, Ordering::Release);
+            assert!(worker.join().unwrap().unwrap_err().contains("cancelled"));
+        });
+        assert!(!path.exists());
+    }
+
     #[test]
     fn export_cancellation_preserves_existing_destination() {
         let path=std::env::temp_dir().join(format!("lemon-cancel-export-{}.wav",std::process::id()));
