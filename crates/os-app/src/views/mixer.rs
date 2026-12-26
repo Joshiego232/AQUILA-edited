@@ -2548,7 +2548,7 @@ fn strip_switches(ui: &mut Ui, s: &State, n: u16, r: Rect, fx_on: bool) {
     let cell = |col: usize, row: usize| Rect::new(r.x + col as f32 * (w + 3.), r.y + row as f32 * (h + 3.), w, h);
     if n == 0 {
         let on = !s.mixer.all_fx_bypassed && s.project.mixer.iter().any(|m| m.slots_enabled);
-        effects_switch(ui, cell(0, 0), "All FX", on, Action::Mix(MHit::AllEffects),
+        effects_switch(ui, cell(0, 0), crate::prefs::language::Language::current().text("All FX"), on, Action::Mix(MHit::AllEffects),
             if on { "Bypass ALL mixer effects (keeps your individual choices)" } else { "Restore ALL mixer effects to your previous choices" });
     } else {
         let armed = s.mixer.recording.armed.contains(&n);
@@ -2683,7 +2683,7 @@ fn paint_slot_label(
     let name = match plugin {
         Some(name) => name,
         None => {
-            placeholder = format!("Slot {number}");
+            placeholder = format!("{} {number}", crate::prefs::language::Language::current().text("Slot"));
             &placeholder
         }
     };
@@ -3377,7 +3377,7 @@ fn attached_fader_section(ui: &mut Ui, s: &State, strip: Rect, active: Option<Kn
             attached_button(ui, Rect::new(strip.right()-38., strip.y, 33., 18.), "FX",
                 Action::Mix(MHit::Effects(n)), track.is_none_or(|m| m.slots_enabled) && !s.mixer.all_fx_bypassed);
             if n == 0 {
-                attached_button(ui, Rect::new(strip.x+5., strip.y, 60., 18.), "All FX",
+                attached_button(ui, Rect::new(strip.x+5., strip.y, 60., 18.), crate::prefs::language::Language::current().text("All FX"),
                     Action::Mix(MHit::AllEffects), !s.mixer.all_fx_bypassed);
             }
         }
@@ -3573,7 +3573,7 @@ fn slot_panel(ui: &mut Ui, s: &State, r: Rect, title_right: f32) {
     if r.h < 59.0 { return; }
     crate::recording_pickup::button(ui,s,n,Rect::new(r.x+6.,r.y+29.,25.,24.));
     let combo=Rect::new(r.x+35.,r.y+29.,(r.w-41.).max(24.),24.);
-    let label=s.mixer.recording.inputs.get(&n).map(|i|format!("{} - {}",i.label(),i.device)).unwrap_or_else(||"(none)".into());
+    let label=s.mixer.recording.inputs.get(&n).map(|i|format!("{} - {}",i.label(),i.device)).unwrap_or_else(||crate::prefs::language::Language::current().text("(none)").into());
     let hov=ui.hit(combo,Action::Mix(MHit::Input(n)),format!("Audio input: {label}. Selecting an input arms audio recording"));
     if s.fl_aero { os_ui::aero::glass(ui.c,combo,if hov { t.button_hi } else {t.button},5.); }
     else { rack_well(ui, combo, 3.0, t.window_border, if hov { t.button } else { t.sunken }); }
@@ -4176,6 +4176,7 @@ fn channel_controls_style(ui:&mut Ui,s:&State,n:u16,active:Option<KnobId>,r:Rect
 }
 
 fn knobs_switch(ui:&mut Ui,s:&State,n:u16,r:Rect){
+ let language=crate::prefs::language::Language::current();
  let bypass=mx::track(s,n).is_some_and(|m|m.strip_bypassed);
  let hover=ui.hit(r,Action::Mix(MHit::StripBypass(n)),if bypass {"STRIP bypassed (down) — click to restore the channel knobs. Plugin slots and parametric EQ are separate."}else{"STRIP active (up) — click to bypass the channel knobs, keeping their settings. Plugin slots and parametric EQ are separate."});
  if ui.c.graphite {
@@ -4186,7 +4187,7 @@ fn knobs_switch(ui:&mut Ui,s:&State,n:u16,r:Rect){
          let tint = if bypass { face } else { os_ui::aero::lime(ui.c) };
          os_ui::aero::glass(ui.c, button, tint, 4.);
      } else { os_ui::kit::bordered(ui.c, button, 0., ui.t.splitter_dark, face); }
-     ui.c.text_center(Font::new(8), button, ui.t.text, if bypass { "OFF" } else { "ON" });
+     ui.c.text_center(Font::new(8), button, ui.t.text, language.text(if bypass { "OFF" } else { "ON" }));
      if !bypass {
          let px = 1. / ui.c.scale;
          ui.c.fill_cell(Rect::new(button.x + px, button.bottom() - 2. * px, button.w - 2. * px, px), ui.t.accent);
@@ -4200,7 +4201,7 @@ fn knobs_switch(ui:&mut Ui,s:&State,n:u16,r:Rect){
  if ui.t.style.vintage_2005 {
      console_skin::button(ui, plate, !bypass, hover, ink);
      console_skin::lamp(ui, plate.cx(), plate.cy(), !bypass, ink, 3.0);
-     ui.c.text_center(Font::vintage(7).bold(), Rect::new(r.x-2.,r.y+36.,r.w+4.,8.), ink, if bypass { "BYP" } else { "ON" });
+     ui.c.text_center(Font::vintage(7).bold(), Rect::new(r.x-2.,r.y+36.,r.w+4.,8.), ink, language.text(if bypass { "BYP" } else { "ON" }));
      return;
  }
  if mx::view(s)!=mx::WIDE {
@@ -4219,11 +4220,12 @@ fn knobs_switch(ui:&mut Ui,s:&State,n:u16,r:Rect){
  ui.c.fill_rect(Rect::new(rocker.cx()-1.,if bypass {rocker.bottom()-5.}else{rocker.y+3.},2.,2.),ink);
  }
  if mx::view(s)==mx::WIDE {console_skin::rocker(ui,plate,!bypass,hover);}
- ui.c.text_center(console_font(ui,s,7).bold(),Rect::new(r.x-2.,r.y+36.,r.w+4.,8.),ink,if bypass{"BYP"}else{"ON"});
+ ui.c.text_center(console_font(ui,s,7).bold(),Rect::new(r.x-2.,r.y+36.,r.w+4.,8.),ink,language.text(if bypass{"BYP"}else{"ON"}));
 }
 
 
 fn headphones_controls(ui:&mut Ui,s:&State,r:Rect,compact:bool){
+ let language=crate::prefs::language::Language::current();
  let on=s.headphones.on;
  if ui.c.graphite && !compact && mx::view(s) == mx::WIDE {
      let gap = 4.;
@@ -4239,12 +4241,12 @@ fn headphones_controls(ui:&mut Ui,s:&State,r:Rect,compact:bool){
      for side in [-1., 1.] { ui.c.fill_cell(Rect::new(x + side * 4.5 - 1., y, 2., 4.), ui.t.glyph); }
      let hover = ui.hit(toggle, Action::Mix(MHit::HeadphonesToggle), "Enable or bypass headphone correction");
      let ink = console_skin::button(ui, toggle, on, hover, ui.t.accent);
-     ui.c.text_center(Font::new(9), toggle, ink, if on { "ON" } else { "OFF" });
+     ui.c.text_center(Font::new(9), toggle, ink, language.text(if on { "ON" } else { "OFF" }));
      ui.c.text_center(Font::new(8), Rect::new(r.x, icon.bottom() + 4., r.w, 12.), ui.t.text_dim, "Monitor only");
      return;
  }
  let icon=Rect::new(r.x, r.y,if compact{19.}else{38.},if compact{24.}else{34.});
- let hint=if s.headphones.name.is_empty(){"Choose headphones — searchable correction profiles for monitoring only".into()}else{format!("{} | {} | Click to choose headphones. Monitoring only; never exported.",s.headphones.name,if on{"ON"}else{"OFF"})};
+ let hint=if s.headphones.name.is_empty(){language.text("Choose headphones — searchable correction profiles for monitoring only").into()}else{format!("{} | {} | {}",s.headphones.name,language.text(if on{"ON"}else{"OFF"}),language.text("Click to choose headphones. Monitoring only; never exported."))};
  let hover=ui.hit(icon,Action::Mix(MHit::Headphones),hint);
     if !(mx::view(s)==mx::WIDE) {
  ui.c.fill_rrect(icon,4.,if hover{ui.t.button_hi}else{ui.t.s(0x263237)});
@@ -4272,6 +4274,7 @@ fn headphones_controls(ui:&mut Ui,s:&State,r:Rect,compact:bool){
 }
 
 fn master_assistant_controls(ui:&mut Ui,s:&State,r:Rect,compact:bool) {
+    let language=crate::prefs::language::Language::current();
     let on=crate::master_assistant::enabled(s);
     ui.c.text_center(console_font(ui,s,if compact {7}else{8}).bold(),Rect::new(r.x,r.y,r.w,11.),ui.t.text,if ui.c.graphite {"MASTER ASSIST"}else if compact {"MASTER"}else{"MASTER ASSIST"});
     let clean = ui.c.graphite && !compact;
@@ -4282,14 +4285,14 @@ fn master_assistant_controls(ui:&mut Ui,s:&State,r:Rect,compact:bool) {
     ui.c.fill_rrect(power,3.,if hover {ui.t.button_hi}else if on {ui.t.a(0x50694a)}else{ui.t.s(0x303b33)});
     }
     if mx::view(s)==mx::WIDE {console_skin::button(ui,power,on,hover,Color::rgb(0x9fb986));}
-    ui.c.text_center(console_font(ui,s,if compact {7}else{8}).bold(),power,if on {ui.t.accent}else{ui.t.text_dim},if compact {if on {"I"}else{"O"}}else if on {"ON"}else{"OFF"});
+    ui.c.text_center(console_font(ui,s,if compact {7}else{8}).bold(),power,if on {ui.t.accent}else{ui.t.text_dim},if compact {if on {"I"}else{"O"}}else{language.text(if on {"ON"}else{"OFF"})});
     let hover=ui.hit(open,Action::Mix(MHit::MasterAssistant),"Open Master Assistant controls — oXygen engine; normal song exports include it when enabled");
     if !(mx::view(s)==mx::WIDE) {
     ui.c.fill_rrect(open,3.,if hover {ui.t.button_hi}else{ui.t.s(0x34443a)});
     ui.c.stroke_rrect(open,3.,1.,ui.t.s(0x65765d));
     }
     if mx::view(s)==mx::WIDE {console_skin::button(ui,open,false,hover,Color::rgb(0x9fb986));}
-    ui.c.text_center(console_font(ui,s,if compact {7}else{9}).bold(),open,ui.t.text,if compact {"..."}else{"OPEN"});
+    ui.c.text_center(console_font(ui,s,if compact {7}else{9}).bold(),open,ui.t.text,if compact {"..."}else{language.text("OPEN")});
 }
 
 fn vertical_rect(left:f32,width:f32,ly:&Ly)->Rect {
