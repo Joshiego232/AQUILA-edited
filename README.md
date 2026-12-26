@@ -4,6 +4,8 @@
 
 <h1 align="center">AQUILA</h1>
 
+<p align="center">English · <a href="README.it.md">Italiano</a></p>
+
 <p align="center">
   A free, open-source music studio for macOS, Windows and Linux.<br>
   Write, record, mix and master in one window.
