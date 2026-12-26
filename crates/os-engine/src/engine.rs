@@ -9424,6 +9424,21 @@ mod tests {
     }
 
     #[test]
+    fn drawn_midi_curve_end_plays_in_the_same_bar_as_recorded_cc() {
+        for param in [ControlPoint::MODULATION, ControlPoint::BREATH, ControlPoint::EXPRESSION] {
+            let mut p = project(vec![], vec![
+                ControlPoint::new(360, 0, param, ControlPoint::RAMP | 80),
+                ControlPoint::new(408, 0, param, 0),
+            ]);
+            for mode in [PlayMode::Pattern(1), PlayMode::Song] {
+                assert_eq!(Engine::new(&p, &mut SampleLibrary::new(None), 48000, mode).end_tick(), 768);
+            }
+            p.patterns[0].length = Some(384);
+            assert_eq!(p.pattern_length(1), 384);
+        }
+    }
+
+    #[test]
     fn controls_are_scheduled_per_pattern_and_clip() {
         let pts = vec![ControlPoint::new(24, 0, ControlPoint::VOLUME, 6400), ControlPoint::new(96, 3, ControlPoint::PAN, 0)];
         let p = project(vec![long_note(0, 96, 0)], pts);
