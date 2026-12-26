@@ -426,6 +426,10 @@ pub fn convert(f: &Smf, o: &Options, ppq: u16) -> Imported {
             _ => placed.push((at(tick), bpm)),
         }
     }
+    // MIDI starts at 120 BPM until the first tempo event, including after Realign.
+    if placed.first().is_some_and(|&(tick, _)| tick > 0) {
+        placed.insert(0, (0, 120.0));
+    }
     imp.tempo = placed.first().map(|t| t.1);
     imp.tempos = placed.iter().map(|&(pos, bpm)| ControlPoint::new(pos, TEMPO_CHANNEL, TEMPO_PARAM, (bpm * 1000.0).round() as i32)).collect();
     imp.signatures.sort_by_key(|m| m.position);
@@ -1707,6 +1711,16 @@ mod tests {
     }
 
     /// Export: the piano roll's file follows §9; FILE's export brings back what an import made.
+    #[test]
+    fn late_tempo_change_keeps_the_midi_default_until_its_tick() {
+        let mut file = three(96);
+        file.tracks[0].events.retain(|e| !matches!(e.kind, Ev::Tempo(_)) || e.tick > 0);
+        let imported = convert(&file, &Options::default(), 96);
+        assert_eq!(imported.tempo.unwrap_or(120.0), 120.0);
+        assert_eq!(imported.tempos.iter().map(|c| (c.position, c.value)).collect::<Vec<_>>(),
+            [(0, 120_000), (768, 140_000)]);
+    }
+
     #[test]
     fn exports_read_back() {
         let imp = convert(&three(96), &Options::default(), 96);
