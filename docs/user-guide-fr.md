@@ -1868,6 +1868,20 @@ Cliquez sur l'étoile à côté d'un plugin pour l'enregistrer dans les favoris 
 
 Les téléchargements directs sont vérifiés par rapport au total de contrôle du catalogue avant l'ouverture. Annuler arrête le téléchargement actuel. Les téléchargements ouvrent le dossier de paquetage. Cacher les contrôles de découverte sous Paramètres > Visibilité > Navigateur > Plugin Téléchargements de filtres et favoris. Les cacher montre le navigateur de catégorie non filtré et préserve vos favoris et vos choix sauvegardés. Cacher l'onglet entier ne supprime aucun plugin installé.
 
+### Jouer avec les plugins d’autres auteurs fournis avec AQUILA
+<!-- article-id: Play the plug-ins by others that come with AQUILA -->
+Keywords: plugins fournis inclus gratuits open source synthétiseurs effets CLAP VST3 licence crédits
+
+AQUILA apporte des plugins gratuits et open source faits par d’autres : synthétiseurs, réverbérations, délais, compresseurs, égaliseurs, outils pour guitare et plus encore. Ils se trouvent dans le sélecteur de plugins, parmi ceux d’AQUILA. Cherchez-les par leur nom, par leur auteur ou par ce qu’ils font.
+
+La première fois que vous en ajoutez un, AQUILA le décompresse dans votre profil, ce qui prend un instant. Rien n’est installé ailleurs et rien n’est à télécharger. Si vous avez installé votre propre copie, AQUILA utilise celle-ci.
+
+Chacun est la version de son auteur, inchangée, sous sa propre licence. **Help**, dans la fenêtre du plugin, ouvre sa page. Les crédits fournis avec AQUILA nomment tous les auteurs, licences et sources.
+
+Un morceau qui les utilise s’ouvre sur tout ordinateur avec AQUILA. Pour ne voir que ceux d’AQUILA et ceux que vous avez installés, désactivez **Settings > Plugins > Show the plug-ins by others that come with AQUILA**.
+
+Related: Find installed plugins | Discover free plugins | Host VST3, VST2, CLAP and built-in plugins
+
 ### Parcourez les échantillons, les favoris et le Pack Starter
 <!-- article-id: Browse samples, favorites and the Starter Pack -->
 

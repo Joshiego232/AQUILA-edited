@@ -1676,6 +1676,19 @@ Click the star beside a plugin to save it to your profile's download favorites. 
 
 Direct downloads are checked against the catalog checksum before opening. Cancel stops the current download. Downloads opens the package folder. Hide the discovery controls under Settings > Visibility > Browser > Plugin Downloads filters and favorites. Hiding them shows the unfiltered category browser and preserves your saved favorites and choices. Hiding the whole tab does not remove any installed plugins.
 
+### Play the plug-ins by others that come with AQUILA
+Keywords: included bundled free open source plug-ins synthesizers effects CLAP VST3 licence credits unpack
+
+AQUILA brings along free and open-source plug-ins that others have made: synthesizers, reverbs, delays, compressors, equalizers, guitar tools and more. They stand in the plug-in picker among AQUILA's own. Find them by their name, by their maker, or by what they do.
+
+The first time you add one, AQUILA unpacks it into your profile, which takes a moment. Nothing is installed anywhere else and nothing has to be downloaded. If you have installed a copy of your own, AQUILA uses that one.
+
+Each is its maker's own version, unchanged, under a licence of its own. **Help** in the plug-in's window opens its page. The credits that come with AQUILA name every maker, licence and source.
+
+A song that uses them opens on any computer with AQUILA. To see only AQUILA's own and those you installed, turn off **Settings > Plugins > Show the plug-ins by others that come with AQUILA**.
+
+Related: Find installed plugins | Discover free plugins | Host VST3, VST2, CLAP and built-in plugins
+
 ### Browse samples, favorites and the Starter Pack
 Keywords: browser samples favorites search tags folders preview volume loop normalize start pack download cc0
 Open the Samples tab and use Add my sample folder or drag a folder into the Browser. Search and filter your library, star items for Favorites, and audition a highlighted file with Right Arrow. Preview volume and its assigned Mixer route affect listening while browsing. Drag the sound to the Channel Rack to play it as an instrument or to the Playlist to arrange audio.

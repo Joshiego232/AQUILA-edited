@@ -179,6 +179,10 @@ Every AQUILA install includes these, with no extra downloads.
 | Listening and editing | ML Meter, ML Reference (A/B against a reference song), Lemon Drop (spectrum and waveform view), ML Tesla (audio editor), ML Video Player |
 | Mastering | Master Assistant |
 
+### By others
+
+When built with `packaging/plugins/plugins.json`, AQUILA also packs 62 free, open-source CLAP and VST3 plug-in projects beside the program (synthesizers, pianos, organs, reverbs, delays, compressors, equalizers, distortion pedals, spectral and utility effects). Each sits packed until first use, then unpacks into your profile; any copy you installed yourself takes precedence. Every maker, source address and licence is listed in [CREDITS.md](CREDITS.md).
+
 ## System requirements
 
 - **Windows** 10 or 11, x86-64. ASIO and WASAPI audio.
