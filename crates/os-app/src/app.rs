@@ -359,6 +359,8 @@ pub enum Action {
     PracticeSpeed(i8),
     /// Practice key shift step (-1 = -1 st, +1 = +1 st, 0 = reset to 0 st).
     PracticeKey(i8),
+    /// Shows or hides the Studio bar's practice speed and key controls (functions search).
+    PracticeShow,
     PlaylistArea,
     MixerArea,
     RackArea,
@@ -3844,6 +3846,7 @@ impl App {
         crate::mix_lens::leave_project(self);
         self.smart_cancel();
         self.transport.silence();
+        crate::practice::switch().reset();
         self.reset_hosted();
         let s = &mut self.state;
         s.selected_channel = 0;
@@ -15378,6 +15381,10 @@ impl App {
             Action::PracticeKey(delta) => {
                 let semi = crate::practice::step_key(delta);
                 self.say(if semi > 0 { format!("Practice key: +{semi} st") } else { format!("Practice key: {semi} st") });
+            }
+            Action::PracticeShow => {
+                crate::practice::show_controls(!crate::practice::controls_enabled());
+                self.invalidate();
             }
             Action::Record => self.toggle_record(),
             Action::RecOpt(o) => self.toggle_record_option(o),
