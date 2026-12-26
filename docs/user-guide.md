@@ -2417,7 +2417,7 @@ Set **Threshold** just over what should go. The picture shows the key's loudness
 
 **Look-ahead** opens the gate 1 or 5 ms before the sound arrives, so no attack is lost. AQUILA delays the other tracks by the same amount.
 
-Another track can open the gate. Select that track, right-click the routing arrow of the insert with the gate and choose **Sidechain to this track**; the effect slot's **Sidechain input** menu picks one when there are several. A kick that opens the gate of a held bass note is the classic use. Without a sidechain the gate listens to its own insert, and with **Side chain** off it always does. **Low cut** and **High cut** leave parts of the key out, and **Listen** lets you hear the key while you set them; an export never contains it.
+Another track can open the gate once **Side chain** is on. Select that track, right-click the routing arrow of the insert with the gate and choose **Sidechain to this track**; the effect slot's **Sidechain input** menu picks one when there are several. A kick that opens the gate of a held bass note is the classic use. With **Side chain** off, as it comes, the gate listens to its own insert. **Low cut** and **High cut** leave parts of the key out, and **Listen** lets you hear the key while you set them; an export never contains it.
 
 **Duck** turns the gate round: the sound goes down by the Range while the key is over the threshold.
 

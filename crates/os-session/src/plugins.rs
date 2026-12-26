@@ -11,6 +11,8 @@
 // use), ui/plugin-window.md, plugins/host-link.md (Lemon plugins join the window strip)
 
 
+#[path = "knob_text.rs"]
+pub mod knob_text;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -1349,6 +1351,20 @@ impl Plugins {
     }
 
     /// `apply_params` on an instance not hosted yet.
+    /// Sets knobs to what the plugin itself writes beside them ("Threshold", "-38 dB"). Returns those that never read so.
+    pub fn apply_plugin_texts(p: &mut dyn os_host::Plugin, list: &[(String, String)]) -> Vec<String> {
+        let infos: Vec<os_host::ParamInfo> = (0..p.param_count()).filter_map(|i| p.param_info(i)).collect();
+        let mut missing = Vec::new();
+        for (name, text) in list {
+            let found = infos.iter().find(|i| &i.name == name).and_then(|info| knob_text::place(p, info, text).map(|at| (info.id, at)));
+            match found {
+                Some((id, at)) => { p.set_param(id, at); }
+                None => missing.push(format!("{name}: {text}")),
+            }
+        }
+        missing
+    }
+
     pub fn apply_plugin_params(p: &mut dyn os_host::Plugin, list: &[(String, f64)]) -> Vec<String> {
         let infos: Vec<os_host::ParamInfo> = (0..p.param_count()).filter_map(|i| p.param_info(i)).collect();
         for i in infos.iter().filter(|i| !i.read_only && !i.bypass) {

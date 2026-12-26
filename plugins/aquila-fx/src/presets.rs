@@ -21,10 +21,10 @@ const GATE: Presets = &[
     ("Voice/Quiet room", &[("threshold", "-46"), ("hysteresis", "6"), ("range", "-12"), ("attack", "2 ms"), ("hold", "180 ms"), ("release", "300 ms"), ("low_cut", "100 Hz")]),
     ("Voice/Between the words", &[("threshold", "-40"), ("hysteresis", "5"), ("range", "-24"), ("attack", "1 ms"), ("hold", "120 ms"), ("release", "200 ms"), ("look", "1 ms"), ("low_cut", "100 Hz")]),
     ("Guitar/Amplifier hum", &[("threshold", "-55"), ("hysteresis", "8"), ("range", "Silent"), ("attack", "0.3 ms"), ("hold", "100 ms"), ("release", "250 ms")]),
-    ("Side chain/Chopped by the drums", &[("threshold", "-30"), ("hysteresis", "2"), ("range", "Silent"), ("attack", "0.2 ms"), ("hold", "30 ms"), ("release", "40 ms")]),
-    ("Side chain/Bass on the kick", &[("threshold", "-26"), ("range", "-40"), ("attack", "1 ms"), ("hold", "60 ms"), ("release", "180 ms"), ("high_cut", "200 Hz")]),
-    ("Side chain/Under the voice", &[("mode", "Duck"), ("threshold", "-36"), ("range", "-7"), ("attack", "20 ms"), ("hold", "150 ms"), ("release", "400 ms")]),
-    ("Side chain/Under the kick", &[("mode", "Duck"), ("threshold", "-26"), ("range", "-10"), ("attack", "1 ms"), ("hold", "20 ms"), ("release", "140 ms"), ("high_cut", "200 Hz")]),
+    ("Side chain/Chopped by the drums", &[("side_chain", "On"), ("threshold", "-30"), ("hysteresis", "2"), ("range", "Silent"), ("attack", "0.2 ms"), ("hold", "30 ms"), ("release", "40 ms")]),
+    ("Side chain/Bass on the kick", &[("side_chain", "On"), ("threshold", "-26"), ("range", "-40"), ("attack", "1 ms"), ("hold", "60 ms"), ("release", "180 ms"), ("high_cut", "200 Hz")]),
+    ("Side chain/Under the voice", &[("side_chain", "On"), ("mode", "Duck"), ("threshold", "-36"), ("range", "-7"), ("attack", "20 ms"), ("hold", "150 ms"), ("release", "400 ms")]),
+    ("Side chain/Under the kick", &[("side_chain", "On"), ("mode", "Duck"), ("threshold", "-26"), ("range", "-10"), ("attack", "1 ms"), ("hold", "20 ms"), ("release", "140 ms"), ("high_cut", "200 Hz")]),
 ];
 
 const BUS_COMP: Presets = &[
@@ -35,7 +35,7 @@ const BUS_COMP: Presets = &[
     ("Drums/Even", &[("threshold", "-24"), ("ratio", "4:1"), ("attack", "1"), ("release", "0.3"), ("makeup", "5")]),
     ("Drums/Crushed, blended in", &[("threshold", "-36"), ("ratio", "10:1"), ("attack", "0.3"), ("release", "0.1"), ("makeup", "14"), ("mix", "35"), ("low_cut", "Off")]),
     ("Voices/A choir as one", &[("threshold", "-24"), ("attack", "10"), ("makeup", "3"), ("low_cut", "120 Hz")]),
-    ("Side chain/Pumping with the kick", &[("threshold", "-30"), ("ratio", "4:1"), ("attack", "1"), ("release", "0.3"), ("range", "10"), ("low_cut", "Off")]),
+    ("Side chain/Pumping with the kick", &[("side_chain", "On"), ("threshold", "-30"), ("ratio", "4:1"), ("attack", "1"), ("release", "0.3"), ("range", "10"), ("low_cut", "Off")]),
 ];
 
 const SATURATOR: Presets = &[

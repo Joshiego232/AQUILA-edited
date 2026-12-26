@@ -182,7 +182,7 @@ fn the_ids_are_their_own() {
 
 #[test]
 fn the_gate_opens_holds_and_closes_in_the_set_times() {
-    let mut gate = made::<Gate>(RATE, &[("threshold", "-40"), ("range", "-60"), ("attack", "2 ms"), ("hold", "50 ms"), ("release", "100 ms")]);
+    let mut gate = made::<Gate>(RATE, &[("side_chain", "On"), ("threshold", "-40"), ("range", "-60"), ("attack", "2 ms"), ("hold", "50 ms"), ("release", "100 ms")]);
     // A second of silence, a tone of a tenth of a second, silence. A steady sound beside it shows the gain.
     let key: Vec<f32> = (0..48_000).map(|_| 0.0).chain(tone(1000.0, 0.5, 4800)).chain((0..48_000).map(|_| 0.0)).collect();
     let (out, _) = play(&mut gate, &both(vec![0.5; key.len()]), Some(&both(key)), 64);
@@ -219,7 +219,7 @@ fn a_short_hold_is_short() {
 #[test]
 fn hysteresis_keeps_the_gate_from_chattering() {
     let openings = |hysteresis: &str| {
-        let mut gate = made::<Gate>(RATE, &[("threshold", "-20"), ("hysteresis", hysteresis), ("hold", "5 ms"), ("release", "5 ms"), ("attack", "0.02 ms")]);
+        let mut gate = made::<Gate>(RATE, &[("side_chain", "On"), ("threshold", "-20"), ("hysteresis", hysteresis), ("hold", "5 ms"), ("release", "5 ms"), ("attack", "0.02 ms")]);
         let wander = noise(9, 1.0, 400);
         let key: Vec<f32> = tone(200.0, 0.1, 96_000).iter().enumerate().map(|(n, v)| v * 10f32.powf(wander[n / 240] * 1.5 / 20.0)).collect();
         let (out, _) = play(&mut gate, &both(vec![1.0; key.len()]), Some(&both(key)), 256);
@@ -229,6 +229,16 @@ fn hysteresis_keeps_the_gate_from_chattering() {
     assert!(openings("0") > 10, "{}", openings("0"));
 }
 
+/// A host fills the side chain's port with silence when no track is sent there.
+#[test]
+fn nothing_in_the_side_chain_is_no_key_as_they_come() {
+    let (sound, silence) = (both(tone(200.0, 0.5, 48_000)), both(vec![0.0; 48_000]));
+    let mut gate = made::<Gate>(RATE, &[]);
+    assert!(rms(&play(&mut gate, &sound, Some(&silence), 512).0[24_000..]) > 0.3);
+    let held = |key: Option<&Stereo>| rms(&play(&mut made::<BusComp>(RATE, &[("ratio", "10:1")]), &sound, key, 512).0[24_000..]);
+    assert!(held(None) < 0.25 && (held(None) - held(Some(&silence))).abs() < 1e-6);
+}
+
 #[test]
 fn the_gates_key_is_filtered_and_can_be_another_track() {
     let quiet = both(vec![0.25; 24_000]);
@@ -236,13 +246,13 @@ fn the_gates_key_is_filtered_and_can_be_another_track() {
         let mut gate = made::<Gate>(RATE, changes);
         rms(&play(&mut gate, &quiet, Some(&both(tone(hz, 0.5, 24_000))), 512).0[12_000..]) / 0.25
     };
-    assert!(through(&[("high_cut", "500 Hz")], 100.0) > 0.99);
-    assert!(through(&[("high_cut", "500 Hz")], 8000.0) < 0.02);
-    assert!(through(&[("low_cut", "1000 Hz")], 60.0) < 0.02);
+    assert!(through(&[("side_chain", "On"), ("high_cut", "500 Hz")], 100.0) > 0.99);
+    assert!(through(&[("side_chain", "On"), ("high_cut", "500 Hz")], 8000.0) < 0.02);
+    assert!(through(&[("side_chain", "On"), ("low_cut", "1000 Hz")], 60.0) < 0.02);
     // Its own sound opens it when the side chain is off.
-    assert!(through(&[("side_chain", "Off"), ("high_cut", "500 Hz")], 8000.0) > 0.99);
+    assert!(through(&[("high_cut", "500 Hz")], 8000.0) > 0.99);
     // Listening gives the key, though never in an export.
-    let mut gate = made::<Gate>(RATE, &[("listen", "On")]);
+    let mut gate = made::<Gate>(RATE, &[("side_chain", "On"), ("listen", "On")]);
     let key = both(tone(300.0, 0.3, 4800));
     assert_eq!(play(&mut gate, &both(vec![0.25; 4800]), Some(&key), 512), key);
     gate.set(&with::<Gate>(&[("listen", "On")]), false);
@@ -252,11 +262,11 @@ fn the_gates_key_is_filtered_and_can_be_another_track() {
 #[test]
 fn a_gate_that_ducks_and_one_that_looks_ahead() {
     let key: Vec<f32> = tone(100.0, 0.5, 24_000).into_iter().chain(vec![0.0; 48_000]).collect();
-    let mut gate = made::<Gate>(RATE, &[("mode", "Duck"), ("range", "-12"), ("attack", "1 ms"), ("release", "100 ms")]);
+    let mut gate = made::<Gate>(RATE, &[("side_chain", "On"), ("mode", "Duck"), ("range", "-12"), ("attack", "1 ms"), ("release", "100 ms")]);
     let (out, _) = play(&mut gate, &both(vec![0.5; key.len()]), Some(&both(key.clone())), 512);
     assert!((db(f64::from(out[20_000]) / 0.5) + 12.0).abs() < 0.05 && out[70_000] == 0.5);
     // Five milliseconds ahead the gate is open when the sound arrives.
-    let mut gate = made::<Gate>(RATE, &[("look", "5 ms"), ("attack", "4 ms")]);
+    let mut gate = made::<Gate>(RATE, &[("side_chain", "On"), ("look", "5 ms"), ("attack", "4 ms")]);
     assert_eq!(gate.latency(), 240);
     let sound: Vec<f32> = (0..9600).map(|n| if n < 4800 { 0.0 } else { 0.5 }).collect();
     let (out, _) = play(&mut gate, &both(sound.clone()), None, 512);

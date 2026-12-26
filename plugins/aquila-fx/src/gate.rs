@@ -37,7 +37,8 @@ const PARAMS: [Param; 12] = [
     names("mode", "Mode", &["Gate", "Duck"], 0),
     hertz("low_cut", "Low cut", 20.0, 4000.0, 0).low("Off"),
     hertz("high_cut", "High cut", 200.0, 20_000.0, 600).high("Off"),
-    switch("side_chain", "Side chain", true),
+    // Off as it comes: a host hands over silence where no track is sent, and that would never open it.
+    switch("side_chain", "Side chain", false),
     switch("listen", "Listen", false),
 ];
 

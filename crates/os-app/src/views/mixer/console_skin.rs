@@ -25,17 +25,22 @@ impl Finish {
             };
         }
         match style_index(t.style.studio()) {
-            1 => Self::CleanModern,
+            0 => Self::Original,
             2 => Self::Analog,
-            _ => Self::Original,
+            // The Studio skin's strips, in the views that they do not draw, too.
+            _ => Self::CleanModern,
         }
     }
 }
 
-/// The Mixer style shown as chosen: the Studio skin starts on Clean Modern until one is picked.
+/// The choice of `MIXER_STYLE` that is the Studio skin's own strips.
+pub(crate) const STRIPS: usize = 3;
+
+/// The Mixer style shown as chosen. Another skin has not the Studio skin's strips: it shows the default then.
 pub(crate) fn style_index(studio: bool) -> usize {
-    use crate::prefs::{MIXER_STYLE, index, text};
-    if studio && text(MIXER_STYLE.key).is_none() { 1 } else { index(&MIXER_STYLE) }
+    use crate::prefs::{MIXER_STYLE, index};
+    let chosen = index(&MIXER_STYLE);
+    if chosen == STRIPS && !studio { MIXER_STYLE.default } else { chosen }
 }
 
 macro_rules! painter {
