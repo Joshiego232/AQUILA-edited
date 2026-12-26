@@ -15,13 +15,14 @@ use crate::dialog::{spans, Answer, Kind, Msg, Then};
 /// Fills the silences between the clips of clip `i`'s track with that clip, a stretch of plain room tone; a time
 /// selection limits where. The new clips end up selected.
 pub(super) fn fill(s: &mut State, i: usize) -> Option<String> {
-    let tone = clips(s).get(i)?.clone();
+    let mut tone = clips(s).get(i)?.clone();
     if track_info(s, tone.track).is_some_and(|track| track.locked || track.frozen.is_some()) {
         return Some("Unlock or unfreeze the track before filling its gaps".into());
     }
     let row: Vec<_> = clips(s).iter().filter(|clip| clip.track == tone.track).collect();
     let whole = row.iter().map(|clip| clip.position).min()?..row.iter().map(|clip| clip.end()).max()?;
     let range = s.project.playlist_loop.map_or(whole, |(from, to)| from..to);
+    tone.length = super::length_out_of_place(s, &tone);
     let found = if plays_plain(s, &tone) {
         fill_gaps(&s.project, &tone, clips(s), tone.track, range, s.tempo, FillOptions::default())
     } else {

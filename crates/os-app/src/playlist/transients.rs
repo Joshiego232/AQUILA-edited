@@ -100,6 +100,7 @@ pub struct Form {
     path: PathBuf,
     window: (f64, f64),
     milliseconds_per_tick: f64,
+    tempo: Option<os_model::timeline::TempoMap>,
     sensitivity: u8,
     rx: Option<mpsc::Receiver<Result<Analysis, String>>>,
     analysis: Option<Analysis>,
@@ -137,7 +138,7 @@ fn source(s: &State, index: usize) -> Result<(&Clip, &Channel), String> {
 fn analyze(
     path: &Path,
     window: (f64, f64),
-    milliseconds_per_tick: f64,
+    ticks: impl Fn(f64) -> f64,
     clip_length: u32,
     reversed: bool,
 ) -> Result<Analysis, String> {
@@ -173,7 +174,7 @@ fn analyze(
         peaks.reverse();
     }
 
-    let attack_time = |seconds: f64| (seconds * 1000. / milliseconds_per_tick).round() as u32;
+    let attack_time = |seconds: f64| ticks(seconds * 1000.).round() as u32;
     let mut attacks: Vec<_> =
         crate::vocal_align::transient_candidates_in_order(sample, start, stop, reversed)
             .into_iter()
@@ -211,13 +212,17 @@ pub fn open(app: &mut App, index: usize) -> Result<(), String> {
     let (send, receive) = mpsc::channel();
     let worker_path = path.clone();
     let length = clip.length;
+    let tempo = pl::clip_tempo(s, clip.source);
+    let (map, position, speed) = (tempo.clone(), clip.position, pl::audio_speed(s, clip.source));
+    // The ticks that so many milliseconds of the sample take from the clip's start on (`pl::clip_ticks`).
+    let ticks = move |ms: f64| map.as_ref().map_or(ms / milliseconds_per_tick, |map| map.ticks_in(position, ms / 1000. / speed));
     std::thread::Builder::new()
         .name("ML Studio transient preview".into())
         .spawn(move || {
             let _ = send.send(analyze(
                 &worker_path,
                 window,
-                milliseconds_per_tick,
+                ticks,
                 length,
                 reversed,
             ));
@@ -232,6 +237,7 @@ pub fn open(app: &mut App, index: usize) -> Result<(), String> {
         path,
         window,
         milliseconds_per_tick,
+        tempo,
         sensitivity: crate::warp::sensitivity(),
         rx: Some(receive),
         analysis: None,
@@ -337,6 +343,7 @@ fn apply(app: &mut App) -> Result<(), String> {
         || channel != &form.channel
         || pl::window(s, clip) != form.window
         || pl::to_src(s, clip.source, 1.) != form.milliseconds_per_tick
+        || pl::clip_tempo(s, clip.source) != form.tempo
         || form
             .analysis
             .as_ref()

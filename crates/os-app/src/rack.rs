@@ -1443,10 +1443,10 @@ fn moved_link(l: crate::typein::Target, m: &dyn Fn(usize) -> Option<usize>) -> O
 }
 
 /// The last row's channel goes (an undone drop that made it, `history`): `reorder` without the app, whose instrument
-/// for the row goes on the next tick (`App::plugin_tick`). A project keeps at least one channel.
+/// for the row goes on the next tick (`App::plugin_tick`). The first channel of a song that started with none too.
 pub fn remove_last(s: &mut State) {
     let n = s.project.channels.len();
-    if n < 2 {
+    if n == 0 {
         return;
     }
     let map: Vec<Option<usize>> = (0..n).map(|r| (r + 1 < n).then_some(r)).collect();

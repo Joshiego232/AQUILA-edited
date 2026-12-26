@@ -758,6 +758,8 @@ pub(super) fn merge(
     {
         let original = channel.index;
         channel.index = plan.channels[&original];
+        // Its block is in the other song's file, not in this one's.
+        channel.rack.origin = None;
         channel.misc.note_destination = channel.misc.note_destination.and_then(|id| plan.channels.get(&id).copied());
         channel.mixer_track = if options.routing {
             plan.mixer.get(&channel.mixer_track).copied().unwrap_or(0)
@@ -814,6 +816,7 @@ pub(super) fn merge(
                     .find(|existing| {
                         let mut probe = channel.clone();
                         probe.index = existing.index;
+                        probe.rack.origin = existing.rack.origin;
                         &probe == *existing && !project.plugin_modulation.iter().any(|p|p.owner==os_model::modulation::Owner::Channel(existing.index))
                     })
         {

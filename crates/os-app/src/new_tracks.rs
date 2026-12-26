@@ -269,6 +269,28 @@ mod tests {
         assert!(!empty(&app.state));
     }
 
+    /// The first instrument of a song that began with none goes with its undo, channel and plug-in too.
+    #[test]
+    fn undoing_the_first_instrument_leaves_an_empty_song() {
+        let (mut app, _) = studio();
+        let hosted = |app: &mut App, wanted: bool| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while app.plugins.hosted.contains_key(&0) != wanted {
+                app.tick();
+                app.plugin_tick();
+                assert!(std::time::Instant::now() < until, "{:?}", app.state.message);
+            }
+        };
+        for _ in 0..2 {
+            app.act(Action::NewTrack(Kind::Drums));
+            assert_eq!(app.state.project.channels.len(), 1);
+            hosted(&mut app, true);
+            crate::history::undo(&mut app.state).unwrap();
+            assert_eq!((app.state.project.channels.len(), pl::track_count(&app.state)), (0, 0));
+            hosted(&mut app, false);
+        }
+    }
+
     #[test]
     fn a_track_to_record_has_its_own_channel() {
         let (mut app, _) = studio();

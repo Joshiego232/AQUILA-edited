@@ -13,7 +13,7 @@ use os_model::{Clip, PerfSettings, Project, TimeMarker};
 
 use crate::app::State;
 use crate::app::App;
-use crate::playlist::{arr_mut, clips, markers, start_marker, to_src, track_info, window};
+use crate::playlist::{arr_mut, clip_tempo, clip_to_src, clips, markers, start_marker, track_info, window};
 
 /// How far ahead of its start a launched clip's copies are placed, in bars of 4 beats (Lemon Studio's design: the
 /// engine plays what it is given; a trigger, a stop or an edit places them again).
@@ -153,8 +153,9 @@ fn position_offset(sync: u8, at: u32, z: u32, len: u32, ppq: u32) -> u32 {
 fn placed(s: &State, c: &Clip, track: u16, at: u32, skip: u32) -> Clip {
     let mut k = c.clone();
     let (w0, w1) = window(s, c);
-    let d = to_src(s, c.source, f64::from(skip));
     k.position = at;
+    // What it would have played by then, had it begun so much earlier.
+    let d = -clip_to_src(s, &k, -f64::from(skip));
     k.length = c.length - skip;
     k.track = track;
     k.muted = false;
@@ -414,7 +415,7 @@ fn cut_at(s: &State, l: &Live, at: u32) -> Vec<Clip> {
     if let Some(c) = v.last_mut().filter(|c| c.end() > at) {
         let keep = at - c.position;
         let (w0, _) = window(s, c);
-        c.window = Some((w0, w0 + to_src(s, c.source, f64::from(keep))));
+        c.window = Some((w0, w0 + clip_to_src(s, c, f64::from(keep))));
         c.length = keep;
     }
     v
@@ -598,12 +599,17 @@ pub fn record(s: &mut State, stop: u32) -> usize {
         for c in all.iter_mut().filter(|c| c.track == t && c.position >= z && c.position < from && c.end() > from) {
             let keep = from - c.position;
             let (w0, _) = window(s, c);
-            c.window = Some((w0, w0 + to_src(s, c.source, f64::from(keep))));
+            c.window = Some((w0, w0 + clip_to_src(s, c, f64::from(keep))));
             c.length = keep;
         }
         made += v.len();
         all.extend(v.into_iter().map(|mut c| {
             c.set_group(0);
+            if clip_tempo(s, c.source).is_some() {
+                // By the Tempo track the next pass may have come before the end of its sample: it holds what was heard.
+                let (w0, w1) = window(s, &c);
+                c.window = Some((w0, w1.min(w0 + clip_to_src(s, &c, f64::from(c.length)))));
+            }
             c
         }));
     }
@@ -742,7 +748,7 @@ pub fn apply(s: &State, p: &mut Project) {
         for c in a.clips.iter_mut().filter(|c| c.track == t && c.position >= z && c.position < to && c.end() > from) {
             if c.position < from {
                 let (w0, _) = window(s, c);
-                c.window = Some((w0, w0 + to_src(s, c.source, f64::from(from - c.position))));
+                c.window = Some((w0, w0 + clip_to_src(s, c, f64::from(from - c.position))));
                 c.length = from - c.position;
             } else {
                 c.muted = true;
@@ -954,6 +960,31 @@ mod tests {
         assert_eq!(record(s, z + 384), 1);
         let on0: Vec<(u32, u32)> = clips(s).iter().filter(|c| c.track == 0 && c.position >= z).map(|c| (c.position, c.length)).collect();
         assert_eq!(on0, vec![(z + 512, 384), (z + 896, 132), (z, 384)]);
+    }
+
+    /// An audio clip launched where the song is faster has gone through less of its sample when the next pass comes: the
+    /// clips of the performance hold what was heard, and stay as long as its passes.
+    #[test]
+    fn recording_a_performance_by_the_tempo_track() {
+        let mut app = app();
+        let s = &mut app.state;
+        let z = 3072;
+        s.tempo = 90.;
+        arr_mut(s).timeline.tempo = vec![os_model::timeline::TempoPoint { tick: z, bpm: 180., ramp: false, ramp_end: None }];
+        let path = std::env::temp_dir().join(format!("aquila-launched-{}.wav", std::process::id()));
+        // A bar at 90 BPM.
+        os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&path).unwrap(), 6000, &vec![0.25; 2 * 16000]).unwrap();
+        arr_mut(s).clips.retain(|c| c.track == 0 && c.position > 0);
+        let i = crate::playlist::add_audio_clip_as(s, &path.to_string_lossy(), 0, 0, "Arranger edit").unwrap();
+        assert_eq!(clips(s)[i].length, 384);
+        trigger(s, i, Some(z), true, false);
+        assert_eq!(record(s, z + 600), 2);
+        for _ in 0..2 {
+            let on0: Vec<_> = clips(s).iter().filter(|c| c.position >= z).map(|c| (c.position, c.length, c.window.map(|(a, b)| (a.round(), b.round())))).collect();
+            assert_eq!(on0, [(z, 384, Some((0., 1333.))), (z + 384, 216, Some((0., 750.)))]);
+            crate::playlist::fit_audio(s);
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     /// §3a: a MIDI note's velocity picks the slot's sub-clip; the mouse goes round robin; Motion plays no sub-clips.

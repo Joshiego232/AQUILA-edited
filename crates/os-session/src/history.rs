@@ -162,8 +162,38 @@ pub struct Step {
     pub snap: Snap,
     /// The current side of a collaborative edit, checked before undo or redo.
     pub expected: Option<Box<Snap>>,
+    /// `History::written` when what the step holds was taken (`Blocks`).
+    pub written: u64,
     /// Its number, never reused: what the interface keeps for a step is filed under it (`crate::follow`).
     id: u64,
+}
+
+/// Which block of the song's file each channel and mixer track has, by its id (`ChannelRack::origin`,
+/// `MixerTrack::origin`). A step from before the last save names the blocks of the file that save replaced: what it
+/// brings back would be written over the blocks of others.
+pub struct Blocks {
+    channels: std::collections::HashMap<u32, Option<u16>>,
+    tracks: std::collections::HashMap<u32, Option<u16>>,
+}
+
+impl Blocks {
+    /// The blocks as they are, before step `i` is undone or redone; `None` when the file is the one the step knows.
+    pub fn before(s: &crate::session::Session, i: usize) -> Option<Blocks> {
+        (s.history.steps[i].written != s.history.written).then(|| Blocks {
+            channels: s.project.channels.iter().filter(|c| !c.id.is_none()).map(|c| (c.id.0, c.rack.origin)).collect(),
+            tracks: s.project.mixer.iter().filter(|m| !m.id.is_none()).map(|m| (m.id.0, m.origin)).collect(),
+        })
+    }
+
+    /// After it: each channel and track has its own block again, or none when the file was saved without it.
+    pub fn keep(self, p: &mut os_model::Project) {
+        for c in &mut p.channels {
+            c.rack.origin = self.channels.get(&c.id.0).copied().flatten();
+        }
+        for m in &mut p.mixer {
+            m.origin = self.tracks.get(&m.id.0).copied().flatten();
+        }
+    }
 }
 
 /// The project's undo history (`State::history`).
@@ -181,6 +211,9 @@ pub struct History {
     pub fresh: bool,
     /// A synchronous group is trimmed after its member edits are combined into one step.
     pub sequence: bool,
+    /// How many times the song's file was written: each time its blocks are the channels and mixer tracks as they are
+    /// then (`Blocks`).
+    pub written: u64,
     /// The number the next step gets (`Step::id`).
     next_id: u64,
     /// Counts steps recorded, joined, undone and redone (`changes`).
@@ -229,11 +262,13 @@ impl History {
         let previous = std::mem::take(self);
         self.sequence = true;
         self.next_id = previous.next_id;
+        self.written = previous.written;
         previous
     }
 
     pub fn take_sequence(&mut self, mut previous: Self) -> Vec<Snap> {
         previous.next_id = previous.next_id.max(self.next_id);
+        previous.written = self.written;
         let sequence = std::mem::replace(self, previous);
         sequence.steps.into_iter().take(sequence.done).map(|step| step.snap).collect()
     }
@@ -381,7 +416,7 @@ pub fn record_named(s: &mut crate::session::Session, name: Cow<'static, str>, sn
     let h = &mut s.history;
     h.steps.truncate(h.done);
     h.next_id += 1;
-    h.steps.push(Step { name, snap, expected: None, id: h.next_id });
+    h.steps.push(Step { name, snap, expected: None, written: h.written, id: h.next_id });
     h.done = h.steps.len();
     h.undid = false;
     h.run = None;
@@ -553,6 +588,15 @@ pub fn knob(s: &mut crate::session::Session, id: KnobId, wheel: bool) {
 }
 
 fn swap_step(s: &mut crate::session::Session, i: usize) {
+    let blocks = Blocks::before(s, i);
+    put_step(s, i);
+    if let Some(blocks) = blocks {
+        blocks.keep(s.project.get_mut());
+    }
+    s.history.steps[i].written = s.history.written;
+}
+
+fn put_step(s: &mut crate::session::Session, i: usize) {
     if let Snap::Commands(v) = &mut s.history.steps[i].snap {
         let v = std::mem::take(v);
         let other = crate::control::take_back_in(s, v);

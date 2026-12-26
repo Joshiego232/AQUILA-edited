@@ -75,7 +75,7 @@ pub fn enable(s: &mut State,row:u16)->String {
 fn crop(s:&State,c:Clip,a:u32,b:u32)->Clip {
     let mut out=c.clone();
     let w=pl::window(s,&c).0;
-    out.window=Some((w+pl::to_src(s,c.source,(a-c.position) as f64),w+pl::to_src(s,c.source,(b-c.position) as f64)));
+    out.window=Some((w+pl::clip_to_src(s,&c,(a-c.position) as f64),w+pl::clip_to_src(s,&c,(b-c.position) as f64)));
     out.position=a;out.length=b-a;out.set_id(0);out
 }
 fn replace(s:&mut State,p:u16,c:Clip,a:u32,b:u32) {
@@ -104,8 +104,8 @@ fn replace(s:&mut State,p:u16,c:Clip,a:u32,b:u32) {
         if result[l].end()!=result[r].position {continue;}
         let ticks=((0.003*s.tempo/60.0*s.project.ppq as f64).round() as u32).max(1).min(result[l].length/2).min(result[r].length/2);
         if ticks==0 {continue;}
-        let delta=pl::to_src(s,result[r].source,ticks as f64);
-        let ms=(ticks as f64*60000.0/(s.tempo.max(1.0)*s.project.ppq.max(1) as f64)) as f32;
+        let delta=-pl::clip_to_src(s,&result[r],-(ticks as f64));
+        let ms=-pl::song_ms(s,result[r].position,-(ticks as f64)) as f32;
         let (w0,w1)=pl::window(s,&result[r]);
         if w0>=delta && result[r].position>=ticks {
             result[r].position-=ticks;result[r].length+=ticks;result[r].window=Some((w0-delta,w1));
@@ -135,8 +135,8 @@ pub fn used(s:&State,c:&Clip)->Vec<(u32,u32)> {
     sections(s,p).into_iter().filter_map(|piece| {
         let (a,b)=(c.position.max(piece.position),c.end().min(piece.end()));
         if a>=b || piece.source!=c.source {return None;}
-        let source=pl::window(s,c).0+pl::to_src(s,c.source,(a-c.position) as f64);
-        let chosen=pl::window(s,&piece).0+pl::to_src(s,piece.source,(a-piece.position) as f64);
+        let source=pl::window(s,c).0+pl::clip_to_src(s,c,(a-c.position) as f64);
+        let chosen=pl::window(s,&piece).0+pl::clip_to_src(s,&piece,(a-piece.position) as f64);
         ((source-chosen).abs()<0.05).then_some((a,b))
     }).collect()
 }
@@ -159,15 +159,23 @@ pub fn choose_range(s:&mut State,i:usize,(a,b):(u32,u32))->String {
 /// The recorder retains one WAV. Each loop pass uses its own window into that file.
 pub(crate) fn recorded_passes(s: &State, c: &Clip, loop_span: Option<(u32, u32)>) -> Result<Vec<Clip>, String> {
     let mut takes=Vec::new();
-    if let Some((a,b))=loop_span.filter(|&(a,b)|b>a&&c.position>=a&&c.position<b) {
-        let mut used=0;
-        while used<c.length {
-            let start=if used==0 {c.position}else{a};
-            let n=(b-start).min(c.length-used);
-            let mut take=crop(s,c.clone(),c.position+used,c.position+used+n);take.position=start;takes.push(take);used+=n;
-            if takes.len()>=pl::TRACKS as usize {return Err("Recording retained as one clip: too many loop takes for the Playlist".into());}
-        }
-    }else{takes.push(c.clone());}
+    let Some((a,b))=loop_span.filter(|&(a,b)|b>a&&c.position>=a&&c.position<b) else {return Ok(vec![c.clone()]);};
+    // Each pass goes through as much of the file as the loop lasts from where it begins, by the tempo the song has there.
+    let (w0,w1)=pl::window(s,c);
+    let mut used=0.;
+    loop {
+        let mut take=c.clone();
+        if !takes.is_empty() {take.position=a;}
+        let (left,pass)=(w1-w0-used,pl::clip_to_src(s,&take,(b-take.position) as f64));
+        let ticks=pl::clip_ticks(s,&take,left).round();
+        if ticks<1. {break;}
+        let whole=ticks>=(b-take.position) as f64;
+        take.length=if whole {b-take.position}else{ticks as u32};
+        take.window=Some((w0+used,if whole {w0+used+pass}else{w1}));take.set_id(0);takes.push(take);
+        if !whole {break;}
+        used+=pass;
+        if takes.len()>=pl::TRACKS as usize {return Err("Recording retained as one clip: too many loop takes for the Playlist".into());}
+    }
     Ok(takes)
 }
 

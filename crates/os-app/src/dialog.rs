@@ -130,7 +130,7 @@ pub enum Then {
     MissingFiles,
     ImportReport(usize),
     SaveImportReport,
-    RelinkSample(usize,String),
+    RelinkSample(String),
     /// The folder the missing samples are looked for in.
     SampleFolder,
     /// FILE ▸ Export ▸ Zipped loop package...: the zip file (`crate::zipped`).

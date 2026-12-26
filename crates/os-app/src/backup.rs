@@ -212,6 +212,9 @@ impl App {
 
     /// The song is under a name of its own, or not wanted: what was kept of it until now is not offered at the next start.
     pub(crate) fn settle_recovery(&mut self) {
+        // Nor is a copy still being written, and one made while the song played needs no second part after Stop.
+        self.backup.partial = None;
+        if let Some(job) = &mut self.backup.pending { job.recovery = None; }
         if let Some((registered, epoch)) = &self.backup.registered_recovery
             && std::sync::Arc::ptr_eq(epoch, &self.state.playlist.vocal.epoch)
             && let Some((path, revision)) = recovery_candidate()
@@ -577,6 +580,40 @@ mod tests {
         assert_eq!(project(&backup).tempo, Some(123.));
         assert!(app.backup.partial.is_none());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A song saved while it plays, after an autosave or during one, is saved: no copy is offered after a Stop.
+    #[test]
+    fn a_song_saved_while_it_plays_is_not_offered_again() {
+        for during in [false, true] {
+            let dir = scratch(&format!("saved-playing-{during}"));
+            let mut app = App::new(None);
+            prefs::set_choice(&prefs::AUTOSAVE, 5);
+            let now = Instant::now();
+            app.backup_tick(now);
+            app.state.tempo = 111.;
+            app.transport.pretend_at(0., true);
+            let due = now + Duration::from_secs(61);
+            app.backup_tick(due);
+            assert!(app.backup.pending.is_some());
+            let until = Instant::now() + Duration::from_secs(10);
+            let settle = |app: &mut App| while app.backup.pending.is_some() {
+                app.backup_tick(due);
+                assert!(Instant::now() < until);
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            if !during {
+                settle(&mut app);
+                assert!(app.backup.partial.is_some() && recovery_candidate().is_some());
+            }
+            app.save_to(dir.join("Named.lmn"));
+            assert!(!app.unsaved(), "{:?}", app.state.message);
+            settle(&mut app);
+            app.transport.stop();
+            app.backup_tick(due);
+            assert!(app.backup.pending.is_none() && recovery_candidate().is_none());
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]

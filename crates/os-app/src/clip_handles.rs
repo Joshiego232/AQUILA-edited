@@ -73,7 +73,7 @@ pub fn set(c: &mut Clip, h: Handle, v: f32) {
 /// `v` for handle `h` of `c` as dragging keeps it: a fade within the clip, up to where the other fade starts.
 fn within(s: &crate::session::Session, c: &Clip, h: Handle, v: f32) -> f32 {
     let room = |other: Option<(f32, f32)>| {
-        let len = (f64::from(c.length) * crate::edit::playlist::fade_ms_per_tick(s)) as f32;
+        let len = crate::edit::playlist::clip_song_ms(s, c) as f32;
         (len - other.map_or(0.0, |f| f.0)).max(0.0)
     };
     match h {

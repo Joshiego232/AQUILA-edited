@@ -93,13 +93,14 @@ pub fn template_items(_: &State) -> Vec<PItem> {
     items
 }
 
-/// Two paths name the same file (Windows: whatever the case).
+/// Two paths name the same file, however they are spelled: a Mac opens Kick.wav as kick.wav too, and an accented letter
+/// written in one piece or in two.
 fn same_file(a: &Path, b: &Path) -> bool {
     let norm = |p: &Path| {
         let s = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().replace('\\', "/");
         if cfg!(windows) { s.to_lowercase() } else { s }
     };
-    norm(a) == norm(b)
+    norm(a) == norm(b) || ::same_file::is_same_file(a, b).unwrap_or(false)
 }
 
 /// The files under `dir`, every folder down.
@@ -144,31 +145,56 @@ pub fn as_lemon(p: &Path) -> PathBuf {
 }
 
 /// The files of data folder `dir` the project does not use (`used`: the files it refers to): those in its Samples,
-/// Recorded and Rendered folders, project files never. Sorted by path.
+/// Recorded and Rendered folders, project files never, nor what a recording that did not end well left of itself
+/// (`Recorder::part`: it is all there is of that take). Sorted by path.
 pub fn unused_files(dir: &Path, used: &[PathBuf]) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for sub in SCANNED {
         files_under(&dir.join(sub), &mut found);
     }
-    found.retain(|f| !is_project(f) && !used.iter().any(|u| same_file(f, u)));
+    // The same file is as long under each of its names: only such a pair is looked at closely.
+    let length = |f: &Path| std::fs::metadata(f).map(|m| m.len()).ok();
+    let used: Vec<_> = used.iter().map(|u| (length(u), u)).collect();
+    found.retain(|f| {
+        let long = length(f);
+        !is_project(f) && !f.extension().is_some_and(|e| e.eq_ignore_ascii_case("part")) && !used.iter().any(|(l, u)| *l == long && same_file(f, u))
+    });
     found.sort();
     found
 }
 
-/// Whether `project`, a project file's bytes, names file `f` anywhere, a plug-in's own state included: as UTF-8 or as
-/// UTF-16.
+/// The ways to write `name`: a Mac takes an accented letter in one piece and in two for the same.
+fn spellings(name: &str) -> Vec<String> {
+    let mut all = vec![name.to_owned()];
+    #[cfg(target_os = "macos")]
+    {
+        let name = objc2_foundation::NSString::from_str(name);
+        all.extend([name.precomposedStringWithCanonicalMapping().to_string(), name.decomposedStringWithCanonicalMapping().to_string()]);
+    }
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// Whether `project`, a project file's bytes in small letters (`to_ascii_lowercase`), names file `f` anywhere, a
+/// plug-in's own state included: as UTF-8 or as UTF-16, in capitals or not.
 fn named_in(project: &[u8], f: &Path) -> bool {
     let Some(name) = f.file_name().map(|n| n.to_string_lossy().into_owned()) else { return true };
-    let wide: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    // Away from a Mac a name with its accents in pieces came from one, and whether the song means it cannot be told: it stays.
+    if !cfg!(target_os = "macos") && name.contains(|c| matches!(c, '\u{300}'..='\u{36f}' | '\u{3099}' | '\u{309a}')) { return true; }
     let holds = |text: &[u8]| {
+        let text = text.to_ascii_lowercase();
         let mut rest = project;
         while let Some(at) = rest.iter().position(|b| *b == text[0]) {
-            if rest[at..].starts_with(text) { return true; }
+            if rest[at..].starts_with(&text) { return true; }
             rest = &rest[at + 1..];
         }
         false
     };
-    holds(name.as_bytes()) || holds(&wide)
+    spellings(&name).iter().any(|name| {
+        let wide: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        holds(name.as_bytes()) || holds(&wide)
+    })
 }
 
 /// Whether data folder `dir` holds a project file other than `own`: then it is not this project's alone, and Delete
@@ -329,12 +355,13 @@ impl App {
         crate::data_folder::reread(&self.state);
     }
 
-    /// The files the project refers to: its channels' samples (Lemon Sampler's own when hosted).
-    fn used_files(&self) -> Vec<PathBuf> {
+    /// The files the project refers to: its channels' samples (Lemon Sampler's own when hosted), and those of the
+    /// instruments that name theirs themselves.
+    pub(crate) fn used_files(&self) -> Vec<PathBuf> {
         let mut used = Vec::new();
         for (row, ch) in self.state.project.channels.iter().enumerate() {
             used.extend(self.plugins.sampler_path(row).filter(|p| !p.is_empty()).map(PathBuf::from));
-            used.extend(ch.sample_path.as_deref().filter(|p| !p.is_empty()).map(|p| PathBuf::from(crate::plugins::resolve_sample(p))));
+            used.extend(ch.sample_path.iter().chain(&self.own_samples(row)).filter(|p| !p.is_empty()).map(|p| PathBuf::from(crate::plugins::resolve_sample(p))));
         }
         used.extend(self.state.project.vocal_edits.iter().flat_map(|d|[&d.source,&d.rendered]).filter(|p|!p.is_empty()).map(|p|PathBuf::from(crate::plugins::resolve_sample(p))));
         used.extend(self.state.project.audio_warps.iter().flat_map(|w| [&w.source,&w.rendered]).filter(|p|!p.is_empty()).map(|p|PathBuf::from(crate::plugins::resolve_sample(p))));
@@ -347,6 +374,11 @@ impl App {
     pub(crate) fn delete_unused_ask(&mut self) {
         const TITLE: &str = "Clean up";
         let Some(path) = self.state.path.clone() else { return };
+        if self.audio_rec.is_some() {
+            // The take is a file that the project does not name yet.
+            self.state.message = Some("Finish recording before cleaning up".into());
+            return self.invalidate();
+        }
         let dir = crate::data_folder::folder(&self.state).filter(|d| d.is_dir());
         if let Some(d) = dir.as_ref().filter(|d| shared_folder(d, &path)) {
             let text = spans(&["The data folder ", &d.display().to_string(), " holds other projects too: no files were deleted."]);
@@ -357,7 +389,10 @@ impl App {
             // What the project names anywhere is in use: a drum sampler's pads, a slicer and other plug-ins keep their
             // samples in their own state.
             match crate::zipped::as_saved(self, &mut |_| {}) {
-                Ok(project) => files.retain(|f| !named_in(&project, f)),
+                Ok(project) => {
+                    let project = project.to_ascii_lowercase();
+                    files.retain(|f| !named_in(&project, f));
+                }
                 Err(e) => return self.tell(Kind::Error, TITLE, spans(&["No files were deleted.\n", &e])),
             }
         }
@@ -641,6 +676,27 @@ mod tests {
         app.delete_unused_ask();
         assert!(app.modal_open() && dir.join("Samples").join("again.wav").is_file());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What a recording that failed left of itself is no file to clean up.
+    #[test]
+    fn what_is_left_of_a_take_is_never_unused() {
+        let dir = scratch("left");
+        std::fs::create_dir_all(dir.join("Recorded")).unwrap();
+        for f in ["song_REC.wav.part", "song_REC.wav"] { std::fs::write(dir.join("Recorded").join(f), b"x").unwrap(); }
+        assert_eq!(unused_files(&dir, &[]), [dir.join("Recorded/song_REC.wav")]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A plug-in's state names a file in capitals or not, its accents in one piece or in two.
+    #[test]
+    fn a_name_is_found_however_it_is_spelled() {
+        let wide = |t: &str| t.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+        let song = [b"..Samples/Kick.WAV..".to_vec(), wide("Samples/snare.wav"), "Caff\u{e8}.wav".into(), wide("Cafe\u{301}.wav")].concat().to_ascii_lowercase();
+        let named = |name: &str| named_in(&song, Path::new(name));
+        assert!(named("kick.wav") && named("KICK.wav") && named("Snare.wav") && named("Caff\u{e8}.wav") && named("CAFE\u{301}.wav"));
+        assert!(!named("kick2.wav") && !named("nare.WAVE") && !named("Caff\u{e9}.wav"));
+        assert!(named("Caffe\u{300}.wav") && (!cfg!(target_os = "macos") || named("Caf\u{e9}.wav") && !named("Caffe\u{301}.wav")));
     }
 
     /// The rows that need a saved project are greyed out until it is saved; Save as template... and New from

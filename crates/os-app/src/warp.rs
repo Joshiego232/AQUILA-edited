@@ -297,7 +297,7 @@ pub fn open(app: &mut App, i: usize) -> Result<(), String> {
     }
     let imported_pitch=if crate::vocal::doc(&app.state,i).is_none(){saved.as_ref().and_then(|w|app.state.project.vocal_edits.iter().find(|d|!d.source_hash.is_empty()&&crate::plugins::resolve_sample(&d.rendered)==crate::plugins::resolve_sample(&w.source)).cloned())}else{None};
     let legacy_notice=crate::vocal::doc(&app.state,i).is_none()&&imported_pitch.is_none()&&saved.as_ref().is_some_and(|w|app.state.project.vocal_edits.iter().any(|d|crate::plugins::resolve_sample(&d.rendered)==crate::plugins::resolve_sample(&w.source))||app.state.project.audio_warps.iter().any(|old|old.rendered==w.source));
-    let tempo = app.state.project.tick_tempo(app.state.tempo);
+    let tempo = pl::tempo_over(&app.state, &clip);
     let ppq = app.state.project.ppq;
     let arrangement = app.state.project.arrangement_index();
     let done = Arc::new(Mutex::new(None));
@@ -850,7 +850,7 @@ pub(crate) fn refresh(app:&mut App){
     let(a,b)=pl::window(&app.state,&c);let(a,b)=(a/1000.,b/1000.);if b<=a{return;}
     let(lo,hi)=(d.original(a),d.original(b));let end=c.length as f64/app.state.project.ppq.max(1)as f64;
     let mut points=vec![(lo,0.)];points.extend(d.timing.iter().filter(|p|p.0>lo&&p.0<hi).map(|&(x,y)|(x,(y-a)/(b-a)*end)));points.push((hi,end));
-    let tempo=app.state.project.tick_tempo(app.state.tempo);let offset=c.position as f64/app.state.project.ppq.max(1)as f64;
+    let tempo=pl::tempo_over(&app.state,&c);let offset=c.position as f64/app.state.project.ppq.max(1)as f64;
     let f=app.state.playlist.warp.as_mut().unwrap();f.tempo=tempo;f.offset=offset;f.clip=ci;f.original=c;f.channel=ch;f.edit.points=points.clone();f.initial_points=points;
 }
 pub(crate) fn cancel_drag(app:&mut App)->bool{

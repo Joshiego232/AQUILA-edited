@@ -128,6 +128,7 @@ pub fn write_in(ses: &mut Session, target: &Path, before: os_model::Project, ext
     if result.is_ok() {
         // The saved file now holds the channels and mixer tracks in model order, and the plugins as written.
         crate::project_io::settle_origins(ses.project.get_mut());
+        ses.history.written += 1;
         crate::project_plugins::adopt_saved(ses.project.get_mut(), &proj);
         ses.file = Some(file);
         ses.path = Some(target.to_path_buf());
@@ -296,6 +297,8 @@ pub struct Kept {
     file: Option<os_flp::FlpFile>,
     saved: (os_model::Project, f64, Vec<u8>),
     plugin_edited: bool,
+    /// The file's blocks are the project's as they were, too (`history::Blocks`).
+    file_written: u64,
 }
 
 impl Kept {
@@ -307,11 +310,12 @@ impl Kept {
             file: ses.file.clone(),
             saved: ses.saved.clone(),
             plugin_edited: ses.plugin_edited,
+            file_written: ses.history.written,
         }
     }
 
     pub fn put(self, ses: &mut Session) {
-        (ses.path, ses.file, ses.saved, ses.plugin_edited) = (self.path, self.file, self.saved, self.plugin_edited);
+        (ses.path, ses.file, ses.saved, ses.plugin_edited, ses.history.written) = (self.path, self.file, self.saved, self.plugin_edited, self.file_written);
         ses.project = crate::locked::Locked::restored(self.project, self.written);
     }
 }

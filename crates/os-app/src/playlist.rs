@@ -40,7 +40,7 @@ use os_ui::Rect;
 use crate::app::{App, Drag, State};
 use crate::control::command::Command;
 use crate::snap::EditorSnap;
-pub use crate::edit::playlist::{clip_rate, play_window, ARRANGER_EDIT};
+pub use crate::edit::playlist::{fit_clips, play_window, Fits, ARRANGER_EDIT};
 
 /// The shown arrangement's clips and tracks have their ids, for commands (a clip just made gets its own on the next
 /// tick); only then, as a settle numbers everything new (Lemon Studio).
@@ -298,9 +298,10 @@ pub enum Cmd {
     MergeProject,
     FindMissingSamples,
     ApproveSubstitutes,
-    LocateMissingSample(u16),
-    BrowseMissingSample(u16),
-    UseMissingSample(u16,String,std::path::PathBuf),
+    /// Missing files by the path the song stores: whatever names one (`crate::missing::named_samples`) takes the new one.
+    LocateMissingSample(String),
+    BrowseMissingSample(String),
+    UseMissingSample(String,std::path::PathBuf),
     MainMenu(usize, usize),
     /// What a button outside the menus does (`crate::command_search`).
     Press(Box<crate::app::Action>),
@@ -1012,7 +1013,7 @@ pub struct PlaylistState {
     /// Where the arrangement name sits in the title bar (its rename box opens there).
     pub arr_anchor: (f32, f32),
     /// Stretch mode (Shift+M, §9b): resizing an audio clip stretches it; while a resize runs, how many beats each
-    /// audio clip's channel's whole sample lasted when it started.
+    /// audio clip's channel's whole sample lasted when it started (by the Tempo track: how many times its own length).
     pub stretch: bool,
     pub stretch_base: Vec<(u16, f64)>,
     /// The clip brush (spec: ui/playlist.md §3, issue #381): the last clip clicked or resized. New clips of its source
@@ -2122,19 +2123,16 @@ pub fn fit_audio(s: &mut State) -> bool {
     audio_fits(s).is_some_and(|fits| fit_clips(&mut s.project.arrangements, &fits))
 }
 
-/// Per audio channel, the whole sample in ticks and in ms; `None` for a channel whose sample is not loaded.
-pub type Fits = HashMap<u16, Option<(f64, f64)>>;
-
 /// The fits of every channel with clips (`fit_audio`); `None` while waveforms are loading.
 pub fn audio_fits(s: &State) -> Option<Fits> {
     if s.playlist.wave_wait {
         return None;
     }
-    let mut per = Fits::new();
+    let mut fits = Fits { clock: (s.project.ppq, s.project.bar().1, s.tempo.max(1.0)), ..Fits::default() };
     for a in &s.project.arrangements {
         for c in &a.clips {
             let ClipSource::Channel(ch) = c.source else { continue };
-            if per.contains_key(&ch) {
+            if fits.channels.contains_key(&ch) {
                 continue;
             }
             let fit = (source_kind(s, c.source) == PickKind::Audio)
@@ -2142,10 +2140,70 @@ pub fn audio_fits(s: &State) -> Option<Fits> {
                 .flatten()
                 .map(|x| (audio_ticks(s, x), sample_secs(s, x) * 1000.0))
                 .filter(|&(t, ms)| ms > 0.0 && t > 0.0 && t.is_finite());
-            per.insert(ch, fit);
+            fits.channels.insert(ch, fit);
+            if channel_of(s, ch).is_some_and(|x| x.sound.stretch_time().is_some()) {
+                fits.beats.insert(ch);
+            }
         }
     }
-    Some(per)
+    Some(fits)
+}
+
+/// An opened song, once its samples and instruments are ready. Audio clips were as long as at the song's own tempo in
+/// a song saved before they followed its Tempo track: past a faster point a whole clip (or one with a fade-out, or one
+/// on a voice that does not stop at its trim) stopped at its drawn end, while a trimmed clip on an instrument that ends
+/// voices at their trim played on to that trim or to the song's end. Each such clip holds what was heard of it, so
+/// opening does not change how the song sounds. No edit: the saved copy gets the same.
+pub(crate) fn keep_what_was_heard(app: &mut App) {
+    let s = &app.state;
+    let Some(fits) = audio_fits(s) else { return };
+    let ending_rows: std::collections::HashSet<usize> = s.session.plugins.instruments()
+        .into_iter()
+        .filter_map(|(row, inst)| inst.lock().unwrap_or_else(|e| e.into_inner()).voice_ends().then_some(row))
+        .collect();
+    let row_of = |id: u16| {
+        let slot = usize::from(id);
+        s.project.channels.get(slot).filter(|ch| ch.index == id).map(|_| slot)
+            .or_else(|| s.project.channels.iter().position(|ch| ch.index == id))
+            .or_else(|| (slot < s.project.channels.len()).then_some(slot))
+    };
+    let mut heard = Vec::new();
+    for (a, arrangement) in s.project.arrangements.iter().enumerate() {
+        let Some(map) = fits.tempo(arrangement) else { continue };
+        let fades = os_model::crossfade::playing(&s.project, &arrangement.clips, s.tempo);
+        let song_end = arrangement.clips.iter().filter(|c| !c.muted).map(Clip::end).max().unwrap_or(0);
+        for (i, c) in arrangement.clips.iter().enumerate() {
+            if c.muted || c.pitch_cents() < 0 { continue; }
+            let ClipSource::Channel(ch) = c.source else { continue };
+            let Some((ticks, ms)) = fits.channels.get(&ch).copied().flatten() else { continue };
+            if fits.length(c, None) != Some(c.length) || fits.length(c, Some(&map)) <= Some(c.length) { continue; }
+            let has_stop = if c.reversed() {
+                c.window.is_some_and(|w| w.0 > 0.0)
+            } else {
+                c.window.is_some_and(|w| w.0 >= 0.0 && w.1 >= 0.0)
+            };
+            let has_fade_out = fades[i].1.is_some_and(|f| f.0 > 0.0);
+            let ends_at_trim = has_stop && !has_fade_out && row_of(ch).is_some_and(|row| ending_rows.contains(&row));
+            let limit = if ends_at_trim {
+                if song_end > c.position { song_end } else { continue }
+            } else {
+                c.end()
+            };
+            let passed = map.seconds_in(c.position, f64::from(limit - c.position)) / secs_per_tick(s) * ms / ticks
+                * crate::edit::playlist::clip_pitch_speed(&s.session, c);
+            let (from, to) = c.window.unwrap_or((0.0, ms));
+            if passed + 1e-3 < to - from {
+                heard.push((a, i, if c.reversed() { (to - passed, to) } else { (from, from + passed) }));
+            }
+        }
+    }
+    for (a, i, window) in heard {
+        let clip = &mut app.state.project.arrangements[a].clips[i];
+        if let Some(saved) = app.saved.0.arrangements.get_mut(a).and_then(|a| a.clips.get_mut(i)).filter(|saved| *saved == clip) {
+            saved.window = Some(window);
+        }
+        clip.window = Some(window);
+    }
 }
 
 /// Automatic crossfades follow the clips and the tempo (spec: audio/audio-clips.md "Automatic crossfades"): set again
@@ -2168,26 +2226,6 @@ pub fn crossfades_switched(s: &mut State) {
         os_model::crossfade::clear(&mut s.project);
     }
     s.piano.dirty = true;
-}
-
-/// Gives the audio clips of `arrangements` their lengths from `fits` (`fit_audio`). Returns whether one changed.
-pub fn fit_clips(arrangements: &mut [os_model::Arrangement], fits: &Fits) -> bool {
-    let mut changed = false;
-    for a in arrangements {
-        for c in &mut a.clips {
-            let ClipSource::Channel(ch) = c.source else { continue };
-            let Some(&Some((t, ms))) = fits.get(&ch) else { continue };
-            let (w0, w1) = c.window.unwrap_or((0.0, ms));
-            // Scaled from the whole length, so a point that falls on half a tick stays a tie and rounds up as in FL.
-            let tick = |w: f64| (w * t / ms).round();
-            let len = (tick(w1) - tick(w0)).max(1.0) as u32;
-            if c.length != len {
-                c.length = len;
-                changed = true;
-            }
-        }
-    }
-    changed
 }
 
 /// The channel's whole sample in ticks, unrounded: the stretch time (whole 1/192 beats) or the sample's duration at
@@ -2219,8 +2257,37 @@ fn sample_secs(s: &State, ch: &os_model::Channel) -> f64 {
 }
 
 /// Seconds per tick at the project tempo (the ticks run at `Project::tick_tempo`).
-fn secs_per_tick(s: &State) -> f64 {
+pub(crate) fn secs_per_tick(s: &State) -> f64 {
     60.0 / s.project.tick_tempo(s.tempo.max(1.0)) / f64::from(ppq(s))
+}
+
+/// The tempo map of the song shown, when its Tempo track has points.
+pub(crate) fn tempo_points(s: &State) -> Option<os_model::timeline::TempoMap> {
+    s.project.arrangement().is_some_and(|a| !a.timeline.tempo.is_empty()).then(|| s.project.tempo_map(s.tempo.max(1.0)))
+}
+
+/// `tempo_points` for the clips of audio channel `src`: none for a sample fitted to beats, which is stretched at the
+/// song's own tempo and lasts its beats wherever it is.
+pub(crate) fn clip_tempo(s: &State, src: ClipSource) -> Option<os_model::timeline::TempoMap> {
+    let ClipSource::Channel(ch) = src else { return None };
+    tempo_points(s).filter(|_| source_kind(s, src) == PickKind::Audio && channel_of(s, ch).is_some_and(|c| c.sound.stretch_time().is_none()))
+}
+
+/// The milliseconds of the song that `ticks` from `tick` on last, negative for those before it.
+pub(crate) fn song_ms(s: &State, tick: u32, ticks: f64) -> f64 {
+    tempo_points(s).map_or_else(|| ticks * secs_per_tick(s), |map| map.seconds_in(tick, ticks)) * 1000.0
+}
+
+/// The quarter notes a minute that clip `c` goes by where it lies.
+pub(crate) fn tempo_over(s: &State, c: &Clip) -> f64 {
+    tempo_points(s).map_or_else(|| s.project.tick_tempo(s.tempo), |map| {
+        f64::from(c.length) / f64::from(ppq(s)) * 60.0 / map.seconds_in(c.position, f64::from(c.length.max(1)))
+    })
+}
+
+/// The ticks that audio clip `c` would be long at the song's own tempo: for what plays or measures it out of its place.
+pub(crate) fn length_out_of_place(s: &State, c: &Clip) -> u32 {
+    clip_tempo(s, c.source).map_or(c.length, |map| (map.seconds_in(c.position, f64::from(c.length)) / secs_per_tick(s)).round().max(1.0) as u32)
 }
 
 /// Natural length of a source in ticks: a pattern's length (its bars, the engine's rule: `Project::pattern_length`,
@@ -2241,6 +2308,13 @@ pub fn source_len(s: &State, src: ClipSource) -> u32 {
     }
 }
 
+/// `source_len` of a clip that starts at `tick`: an audio clip lasts its seconds at the tempo the song has there.
+pub fn source_len_at(s: &State, src: ClipSource, tick: u32) -> u32 {
+    let ClipSource::Channel(ch) = src else { return source_len(s, src) };
+    clip_tempo(s, src).zip(channel_of(s, ch).map(|c| audio_ticks(s, c)).filter(|t| *t > 0.0 && t.is_finite()))
+        .map_or_else(|| source_len(s, src), |(map, t)| (map.ticks_in(tick, t * secs_per_tick(s)).round() as u32).max(1))
+}
+
 /// Pattern `n`'s length changed from `old` (its time signature, spec: ui/pattern-time-signature.md §5): its clips that
 /// were not resized by hand (uncut, at the old natural length) take the new one, in every arrangement.
 pub fn refit_pattern_clips(s: &mut State, n: u16, old: u32) {
@@ -2255,10 +2329,10 @@ pub fn refit_pattern_clips(s: &mut State, n: u16, old: u32) {
 
 /// A clip's window in its source's unit (pattern ticks, audio ms, automation beats), filled in when unset.
 pub fn window(s: &State, c: &Clip) -> (f64, f64) {
-    c.window.unwrap_or_else(|| (0.0, to_src(s, c.source, f64::from(c.length)) * if matches!(c.source,ClipSource::Pattern(_)){c.pattern_rate()}else{1.}))
+    c.window.unwrap_or_else(|| (0.0, clip_to_src(s, c, f64::from(c.length))))
 }
 
-/// Ticks to the source's unit.
+/// Ticks to the source's unit, for an audio clip at the song's own tempo.
 pub fn to_src(s: &State, src: ClipSource, ticks: f64) -> f64 {
     match source_kind(s, src) {
         PickKind::Pattern => ticks,
@@ -2267,7 +2341,22 @@ pub fn to_src(s: &State, src: ClipSource, ticks: f64) -> f64 {
     }
 }
 
-fn clip_to_src(s:&State,c:&Clip,ticks:f64)->f64 {to_src(s,c.source,ticks)*if matches!(c.source,ClipSource::Pattern(_)){c.pattern_rate()}else{1.}}
+/// The `ticks` from clip `c`'s start on in its source's unit (negative: those before it), an audio clip's by the tempo
+/// the song has there.
+pub(crate) fn clip_to_src(s: &State, c: &Clip, ticks: f64) -> f64 {
+    match clip_tempo(s, c.source) {
+        Some(map) => map.seconds_in(c.position, ticks) * 1000.0 * audio_speed(s, c.source),
+        None => to_src(s, c.source, ticks) * if matches!(c.source, ClipSource::Pattern(_)) { c.pattern_rate() } else { 1.0 },
+    }
+}
+
+/// The ticks from clip `c`'s start on that `amount` of its source takes (`clip_to_src`, the other way).
+pub(crate) fn clip_ticks(s: &State, c: &Clip, amount: f64) -> f64 {
+    match clip_tempo(s, c.source) {
+        Some(map) => map.ticks_in(c.position, amount / 1000.0 / audio_speed(s, c.source)),
+        None => amount / clip_to_src(s, c, 1.0),
+    }
+}
 
 /// Undo snapshot of everything the playlist edits: a step of the project's undo history (`crate::history`).
 pub fn snapshot(s: &mut State) {
@@ -2532,7 +2621,7 @@ pub(crate) fn picker_drop_rows(
             return Err("Drop onto consecutive editable Playlist tracks");
         }
     }
-    if items.iter().any(|&source| tick.checked_add(picker_source_len(s, source)).is_none()) {
+    if items.iter().any(|&source| tick.checked_add(picker_source_len(s, source, tick)).is_none()) {
         return Err("A clip would extend past the last usable Playlist tick");
     }
     Ok(destinations.into_iter())
@@ -2558,29 +2647,29 @@ pub fn place_picker_sources(s: &mut State, items: &[ClipSource], track: u16, tic
     Ok(())
 }
 
-pub(crate) fn picker_source_len(s: &State, source: ClipSource) -> u32 {
+pub(crate) fn picker_source_len(s: &State, source: ClipSource, tick: u32) -> u32 {
     s.playlist.brush.as_ref().filter(|c| c.source == source && !s.playlist.brush_whole)
-        .map_or_else(|| source_len(s, source), |c| c.length)
+        .map_or_else(|| source_len_at(s, source, tick), |c| c.length)
 }
 
 fn new_placement(s: &State, track: u16, tick: u32) -> Clip {
     let src = source_for(s, track);
     match s.playlist.brush.as_ref().filter(|b| b.source == src) {
         Some(brush) => {
-            let mut c = Clip { length: picker_source_len(s, src), muted: false, ..copy_placement(brush, track, tick) };
+            let mut c = Clip { length: picker_source_len(s, src, tick), muted: false, ..copy_placement(brush, track, tick) };
             // A shortened pattern stops at its visible end, also when the pattern grows.
             if matches!(src, ClipSource::Pattern(_)) && !s.playlist.brush_whole && c.window.is_none() {
                 c.window = Some((0.0, f64::from(c.length)));
             }
             c
         }
-        None => Clip { position: tick, track, ..fresh_clip(s, src, source_len(s, src)) },
+        None => Clip { position: tick, track, ..fresh_clip(s, src, source_len_at(s, src, tick)) },
     }
 }
 
 /// Clip `c` becomes the brush (§3).
 pub fn set_brush(s: &mut State, c: Clip) {
-    s.playlist.brush_whole = c.window.is_none() && c.length == source_len(s, c.source);
+    s.playlist.brush_whole = c.window.is_none() && c.length == source_len_at(s, c.source, c.position);
     s.playlist.brush = Some(c);
 }
 
@@ -3151,7 +3240,8 @@ pub fn slice(s: &mut State, tick: u32, t0: u16, t1: u16) -> usize {
 /// Move the content of a clip by `dt` ticks inside it (Slip tool).
 pub fn slip(s: &mut State, i: usize, orig: &Clip, dt: i64) {
     let (w0, w1) = window(s, orig);
-    let d = clip_to_src(s, orig, -dt as f64);
+    // Both ways by the clip's own ticks: the Tempo track may say otherwise of those before it.
+    let d = clip_to_src(s, orig, dt.unsigned_abs() as f64) * -dt.signum() as f64;
     let (mut a, mut b) = (w0 + d, w1 + d);
     if a < 0.0 {
         b -= a;
@@ -3167,7 +3257,7 @@ pub fn slip(s: &mut State, i: usize, orig: &Clip, dt: i64) {
 pub fn resize_right(s: &mut State, i: usize, orig: &Clip, len: u32) {
     let (w0, _) = window(s, orig);
     let end = crate::playlist_controls::zero_crossing(s, orig.source, w0 + clip_to_src(s, orig, f64::from(len)));
-    let len = ((end - w0) / clip_to_src(s, orig, 1.0)).round().max(1.0) as u32;
+    let len = clip_ticks(s, orig, end - w0).round().max(1.0) as u32;
     // An audio clip without trims plays its whole sample (`fit_audio`), and an uncut pattern clip its whole pattern
     // whatever its length (spec: audio/song-structure.md): resized, either gets a window and plays only that. An
     // unset automation window already means "from the start for the clip's length".
@@ -3200,6 +3290,19 @@ pub fn stretch_clip(s: &mut State, i: usize, orig: &Clip, pos: u32, len: u32) ->
     }}
     let ClipSource::Channel(ch) = orig.source else { return false };
     let Some(&(_, base)) = s.playlist.stretch_base.iter().find(|b| b.0 == ch) else { return false };
+    if let Some(map) = clip_tempo(s, orig.source) {
+        // By the Tempo track a sample lasts seconds: `base` times its own length, and as much longer as the clip.
+        let at = if pos != orig.position { orig.end().saturating_sub(len) } else { pos };
+        let longer = map.seconds_in(at, f64::from(len)) / map.seconds_in(orig.position, f64::from(orig.length.max(1)));
+        if let Some(c) = s.project.channels.iter_mut().find(|c| c.index == ch) {
+            c.sound.stretch[2] = ((base * longer).clamp(1.0 / 64.0, 64.0).log2() * 10000.0).round() as i32 as u32;
+        }
+        if let Some(c) = arr_mut(s).clips.get_mut(i) {
+            (c.position, c.length) = (at, len);
+        }
+        s.piano.dirty = true;
+        return true;
+    }
     // Up to Lemon Sampler's longest TIME.
     let beats = (base * f64::from(len) / f64::from(orig.length.max(1))).clamp(1.0 / 192.0, 4096.0);
     if let Some(c) = s.project.channels.iter_mut().find(|c| c.index == ch) {
@@ -3220,10 +3323,10 @@ pub fn stretch_clip(s: &mut State, i: usize, orig: &Clip, pos: u32, len: u32) ->
 pub fn resize_left(s: &mut State, i: usize, orig: &Clip, dt: i64) {
     let (w0, w1) = window(s, orig);
     // The window start may not go below the source start.
-    let min_dt = -(w0 / clip_to_src(s, orig, 1.0)).floor() as i64;
+    let min_dt = clip_ticks(s, orig, -w0).ceil() as i64;
     let dt = dt.max(min_dt).max(-i64::from(orig.position)).min(i64::from(orig.length) - 1);
     let start = crate::playlist_controls::zero_crossing(s, orig.source, w0 + clip_to_src(s, orig, dt as f64));
-    let dt = ((start-w0) / clip_to_src(s, orig, 1.0)).round() as i64;
+    let dt = clip_ticks(s, orig, start - w0).round() as i64;
     let dt = dt.max(min_dt).max(-i64::from(orig.position)).min(i64::from(orig.length) - 1);
     let d = clip_to_src(s, orig, dt as f64);
     let is_automation = source_kind(s, orig.source) == PickKind::Automation;
@@ -3254,8 +3357,8 @@ pub fn with_edges(s: &State, g: &PGeom, c: &Clip, left: f32, right: f32) -> Clip
     drawn.length = (end - pos) as u32;
     if c.window.is_some() || dl != 0 {
         let (w0, w1) = window(s, c);
-        let from = (w0 + to_src(s, c.source, (pos - i64::from(c.position)) as f64)).max(0.0);
-        drawn.window = Some((from, w1 + to_src(s, c.source, dr as f64)));
+        let at = |tick: i64| clip_to_src(s, c, (tick - i64::from(c.position)) as f64);
+        drawn.window = Some(((w0 + at(pos)).max(0.0), w1 + at(end) - at(i64::from(c.end()))));
     }
     drawn
 }
@@ -3795,6 +3898,9 @@ pub fn make_unique_sample(s: &mut State, i: usize) -> String {
     let mut p = s.project.clone();
     p.tempo = Some(s.tempo);
     let mut alone = c.clone();
+    // At the song's own tempo: the Tempo track says how it is where the clip lies, not at the start.
+    alone.length = length_out_of_place(s, &c);
+    let length = alone.length;
     alone.position = 0;
     alone.track = 0;
     alone.muted = false;
@@ -3806,6 +3912,7 @@ pub fn make_unique_sample(s: &mut State, i: usize) -> String {
     }
     if let Some(arr) = p.arrangement_mut() {
         arr.clips = vec![alone];
+        arr.timeline.tempo.clear();
         for t in &mut arr.tracks {
             t.enabled = true;
         }
@@ -3814,7 +3921,7 @@ pub fn make_unique_sample(s: &mut State, i: usize) -> String {
     let mut lib = os_engine::SampleLibrary::new(crate::factory_folder::dir());
     let mut e = os_engine::Engine::new(&p, &mut lib, rate, os_engine::PlayMode::Song);
     let mut audio = e.render_all(512);
-    let want = (os_engine::laws::tick_to_frame(f64::from(c.length), p.ppq, p.tick_tempo(s.tempo), rate) as usize) * 2;
+    let want = (os_engine::laws::tick_to_frame(f64::from(length), p.ppq, p.tick_tempo(s.tempo), rate) as usize) * 2;
     audio.resize(want.max(2), 0.0);
     let dir = s.path.as_ref().and_then(|p| p.parent()).map(|d| d.join("Rendered")).unwrap_or_else(|| std::env::temp_dir().join("AQUILA").join("Rendered"));
     if let Err(e) = std::fs::create_dir_all(&dir) {
@@ -4199,7 +4306,7 @@ fn place_imported_audio(
     let window=crate::browser_preview::import_window(path);
     let secs=wave.secs();
     let fit=crate::loop_fit::dropped_beats(path,s.tempo);
-    let len = fitted_drop_length(s,secs,window,fit);
+    let len = fitted_drop_length(s,tick,secs,window,fit);
     let track=audio_drop_track(s,from,tick,len,&[]).ok_or("No available Playlist track below this position")?;
     let route = route_empty_lane.then(|| empty_audio_lane_insert(s, track)).flatten();
     let i = add_audio_clip_fitted(s, path, tick, "Arranger edit", fit, route, |_| track)
@@ -4273,7 +4380,8 @@ fn timeline_audio_drop_assigns_and_names_empty_lanes_without_stealing_routes() {
     }
 }
 
-pub fn audio_drop_length_for_window(s:&State,secs:f64,window:Option<(f64,f64)>)->u32{
+pub fn audio_drop_length_for_window(s:&State,tick:u32,secs:f64,window:Option<(f64,f64)>)->u32{
+    if let Some(map)=tempo_points(s){return map.ticks_in(tick,window.map_or(secs,|(a,b)|(b-a)/1000.)).round().clamp(1.,u32::MAX as f64) as u32;}
     if let Some((a,b))=window{return ((b-a)/1000.*s.tempo/60.*f64::from(s.project.ppq)).round().clamp(1.,u32::MAX as f64) as u32;}
     let ticks=secs/secs_per_tick(s);
     if ticks>0. && ticks.is_finite(){(ticks.round() as u32).max(1)}else{bar(s)}
@@ -4303,7 +4411,7 @@ pub(crate) fn place_audio_sequence(s: &mut State, paths: &[String], separate: bo
         let secs = s.playlist.wave(path).ok_or("Could not read one of the files as audio")?.secs();
         let window = crate::browser_preview::import_window(path);
         let fit = crate::loop_fit::dropped_beats(path, s.tempo);
-        let length = fitted_drop_length(s, secs, window, fit);
+        let length = fitted_drop_length(s, tick, secs, window, fit);
         let row = audio_drop_track(s, track, tick, length, &reserved)
             .filter(|&row| separate || plan.is_empty() || row == track)
             .ok_or("No room for the audio sequence from the selected Playlist track")?;
@@ -4365,13 +4473,13 @@ pub fn add_audio_clip(s: &mut State, path: &str, track: u16, tick: u32) -> Optio
     let secs=s.playlist.wave(path)?.secs();
     let fit=crate::loop_fit::dropped_beats(path,s.tempo);
     let i=add_audio_clip_fitted(s, path, tick, "Arranger edit", fit, None, |_| track)?;
-    if let Some(window)=crate::browser_preview::import_window(path){let length=fitted_drop_length(s,secs,Some(window),fit);let clip=&mut arr_mut(s).clips[i];clip.window=Some(window);clip.length=length;}
+    if let Some(window)=crate::browser_preview::import_window(path){let length=fitted_drop_length(s,tick,secs,Some(window),fit);let clip=&mut arr_mut(s).clips[i];clip.window=Some(window);clip.length=length;}
     Some(i)
 }
 
-fn fitted_drop_length(s:&State,secs:f64,window:Option<(f64,f64)>,fit:Option<f64>)->u32 {
+fn fitted_drop_length(s:&State,tick:u32,secs:f64,window:Option<(f64,f64)>,fit:Option<f64>)->u32 {
     fit.map(|beats| (beats*f64::from(s.project.ppq)*window.map_or(1.,|(a,b)|((b-a)/1000./secs).clamp(0.,1.))).round().clamp(1.,u32::MAX as f64) as u32)
-        .unwrap_or_else(||audio_drop_length_for_window(s,secs,window))
+        .unwrap_or_else(||audio_drop_length_for_window(s,tick,secs,window))
 }
 
 /// `add_audio_clip` as the undo step `name` (One-click audio recording's "Recorded items").
@@ -5297,7 +5405,7 @@ fn pick(app: &mut App, c: PickCmd, ch: u16) -> Option<String> {
     match c {
         PickCmd::Preview => {
             // The source as one clip of its own length (the fitted length, else that of a clip of it).
-            let fit = audio_fits(s).and_then(|f| f.get(&ch).copied().flatten()).map(|(t, _)| t.round().max(1.0) as u32);
+            let fit = audio_fits(s).and_then(|f| f.channels.get(&ch).copied().flatten()).map(|(t, _)| t.round().max(1.0) as u32);
             let len = fit.or_else(|| clips(s).iter().find(|c| c.source == src).map(|c| c.length))?;
             app.preview_clip(&Clip::new(0, len, 0, src));
         }
@@ -5723,13 +5831,15 @@ pub(crate) fn clip_has_fade_handles(s: &State, g: &PGeom, c: &Clip) -> bool {
             && crate::workspace_visibility::shown(PATTERN_FADES))
 }
 
-/// Pixels of `ms` milliseconds of a clip's fades: the song's time at the tempo, as the engine plays them
-/// (spec: audio/audio-clips.md "Fades and clip gain"), whatever the channel's pitch or stretch.
-pub fn ms_px(s: &State, g: &PGeom, ms: f32) -> f32 {
-    (f64::from(ms) / fade_ms_per_tick(s)) as f32 * g.ppt
+/// Pixels of `ms` milliseconds of a clip's fades from tick `from` on, or before it when negative: the song's time at the
+/// tempo it has there, as the engine plays them (spec: audio/audio-clips.md "Fades and clip gain"), whatever the
+/// channel's pitch or stretch.
+pub fn ms_px(s: &State, g: &PGeom, from: u32, ms: f32) -> f32 {
+    let ticks = tempo_points(s).map_or_else(|| f64::from(ms) / fade_ms_per_tick(s), |map| map.ticks_in(from, f64::from(ms) / 1000.0));
+    ticks as f32 * g.ppt
 }
 
-/// Milliseconds of a fade per tick at the tempo.
+/// Milliseconds of a fade per tick at the song's own tempo.
 pub fn fade_ms_per_tick(s: &State) -> f64 {
     secs_per_tick(s) * 1000.0
 }
@@ -5739,8 +5849,8 @@ pub fn fade_ms_per_tick(s: &State) -> f64 {
 /// stored fade plays.
 pub fn fade_xs(s: &State, g: &PGeom, c: &Clip) -> (f32, f32) {
     let body = g.body(c);
-    let fin = c.stored_fade_in().map_or(0.0, |f| ms_px(s, g, f.0)).min(body.w);
-    let fout = c.stored_fade_out().map_or(0.0, |f| ms_px(s, g, f.0)).min(body.w);
+    let fin = c.stored_fade_in().map_or(0.0, |f| ms_px(s, g, c.position, f.0)).min(body.w);
+    let fout = c.stored_fade_out().map_or(0.0, |f| -ms_px(s, g, c.end(), -f.0)).min(body.w);
     (snap(f64::from(body.x) + f64::from(fin)), snap(f64::from(body.right()) - f64::from(fout)))
 }
 
@@ -6511,6 +6621,9 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
                                 // in): its stretched length, and the channel's pitch where that applies (OS: the clip then
                                 // stays under the mouse).
                                 let x = channel_of(s, ch)?;
+                                if clip_tempo(s, c.source).is_some() {
+                                    return Some((ch, x.sound.stretch_multiplier()));
+                                }
                                 let secs = sample_secs(s, x);
                                 let k = to_src(s, c.source, 1.0);
                                 (secs > 0.0 && k > 0.0).then(|| (ch, secs * 1000.0 / k / f64::from(ppq(s))))
@@ -7055,14 +7168,18 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
             let (fx_in, fx_out) = fade_xs(s, &g, &c);
             // A fade reaches at most to where the other one starts.
             let px = if out { (body.right() - x).clamp(0.0, body.right() - fx_in) } else { (x - body.x).clamp(0.0, fx_out - body.x) };
-            let ms = (f64::from(px / g.ppt) * fade_ms_per_tick(s)) as f32;
+            let ms = |s: &State, c: &Clip, px: f32| {
+                let ticks = f64::from(px / g.ppt);
+                if out { -song_ms(s, c.end(), -ticks) as f32 } else { song_ms(s, c.position, ticks) as f32 }
+            };
+            let wanted = ms(s, &c, px);
             for i in targets {
                 let Some(other) = clips(s).get(i).cloned() else {continue};
                 let (left,right) = fade_xs(s,&g,&other);
                 let body = g.body(&other);
                 let room = if out {body.right()-left} else {right-body.x};
-                let limit = (f64::from(room.max(0.)/g.ppt)*fade_ms_per_tick(s)) as f32;
-                let on = (px>=2. && limit>0.).then_some(ms.min(limit));
+                let limit = ms(s, &other, room.max(0.));
+                let on = (px>=2. && limit>0.).then_some(wanted.min(limit));
                 let edge=&mut arr_mut(s).clips[i];
                 if out {edge.set_fade_out(on.map(|v|(v,edge.fade_out_tension())));}
                 else {edge.set_fade_in(on.map(|v|(v,edge.fade_in_tension())));}
@@ -8206,9 +8323,9 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
         Cmd::MergeProject=>{crate::project_merge::open(app);return None;},
         Cmd::FindMissingSamples=>{crate::missing::pick_folder(app);return None;},
         Cmd::ApproveSubstitutes=>{crate::import_report::approve(app);return None;},
-        Cmd::LocateMissingSample(row)=>{crate::import_report::locate(app,row as usize);return None;},
-        Cmd::BrowseMissingSample(row)=>{crate::import_report::browse(app,row as usize);return None;},
-        Cmd::UseMissingSample(row,old,path)=>{crate::import_report::relink(app,row as usize,&old,&path);return None;},
+        Cmd::LocateMissingSample(old)=>{crate::import_report::locate(app,&old);return None;},
+        Cmd::BrowseMissingSample(old)=>{crate::import_report::browse(app,&old);return None;},
+        Cmd::UseMissingSample(old,path)=>{crate::import_report::relink(app,&old,&path);return None;},
 
         Cmd::InputBinding(action) => { crate::input_bindings::edit(app, action); return None; }
         Cmd::Score(command) => { crate::notation::run(app, command); return None; }
@@ -10576,6 +10693,160 @@ mod tests {
         let n = press(&mut app, x, y);
         let c = &clips(&app.state)[n];
         assert_eq!((c.source, c.length), (ClipSource::Pattern(1), 96), "the resized clip's length");
+    }
+
+    /// A song at 90 BPM that goes on at 180 from bar 9, and so many seconds of sound on row 0 from `bar` on.
+    fn faster_from_bar_nine(name: &str, secs: usize, bar: u32) -> (App, std::path::PathBuf) {
+        let mut app = App::new(None);
+        app.state.session.project = crate::locked::Locked::new(crate::app::test_project());
+        app.state.tempo = 90.;
+        let s = &mut app.state;
+        let bar_ticks = s.project.bar_ticks();
+        arr_mut(s).clips.clear();
+        arr_mut(s).timeline.tempo = vec![os_model::timeline::TempoPoint { tick: 8 * bar_ticks, bpm: 180., ramp: false, ramp_end: None }];
+        let path = std::env::temp_dir().join(format!("aquila-tempo-track-{name}-{}.wav", std::process::id()));
+        os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&path).unwrap(), 6000, &vec![0.25; secs * 12000]).unwrap();
+        s.playlist.controls.zero_crossing = false;
+        add_audio_clip_as(s, &path.to_string_lossy(), 0, (bar - 1) * bar_ticks, "Arranger edit").unwrap();
+        (app, path)
+    }
+
+    /// An audio clip lasts its seconds by the Tempo track: dropped, cut, trimmed, slipped and stretched it is as long as
+    /// what it plays, and each piece goes on where the one before it stopped.
+    #[test]
+    fn audio_clips_last_their_seconds_by_the_tempo_track() {
+        // Two bars at 90 and eight at 180.
+        let (mut app, path) = faster_from_bar_nine("clips", 16, 7);
+        let s = &mut app.state;
+        let bar = s.project.bar_ticks();
+        let whole = clips(s)[0].clone();
+        assert_eq!((whole.position, whole.length, whole.window), (6 * bar, 10 * bar, None));
+        assert!(!fit_audio(s));
+        let map = s.project.tempo_map(90.);
+        let at = |tick: u32| (map.seconds(f64::from(tick)) - map.seconds(f64::from(6 * bar))) * 1000.;
+        let near = |a: (f64, f64), b: (f64, f64)| assert!((a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6, "{a:?} for {b:?}");
+        for cut in [7 * bar + 100, 8 * bar, 9 * bar + 50] {
+            let right = split(s, 0, cut).unwrap();
+            for (i, from, to) in [(0, 6 * bar, cut), (right, cut, 16 * bar)] {
+                let c = &clips(s)[i];
+                assert_eq!((c.position, c.end()), (from, to));
+                near(c.window.unwrap(), (at(from), at(to)));
+            }
+            assert!(!fit_audio(s), "the pieces are as long as they last");
+            arr_mut(s).clips = vec![whole.clone()];
+        }
+        resize_right(s, 0, &whole, 3 * bar);
+        near(clips(s)[0].window.unwrap(), (0., at(9 * bar)));
+        assert!(!fit_audio(s) && clips(s)[0].length == 3 * bar);
+        let short = clips(s)[0].clone();
+        resize_right(s, 0, &short, 10 * bar);
+        near(clips(s)[0].window.unwrap(), (0., 16000.));
+        resize_left(s, 0, &whole, i64::from(2 * bar + 96));
+        let trimmed = clips(s)[0].clone();
+        assert_eq!((trimmed.position, trimmed.end()), (8 * bar + 96, 16 * bar));
+        near(trimmed.window.unwrap(), (at(8 * bar + 96), 16000.));
+        assert!(!fit_audio(s));
+        // Back to its first sound, and no further.
+        resize_left(s, 0, &trimmed, -i64::from(8 * bar));
+        assert_eq!(clips(s)[0].position, 6 * bar);
+        near(clips(s)[0].window.unwrap(), (0., 16000.));
+        // A beat later inside a clip that lies at 180: a third of a second.
+        arr_mut(s).clips = vec![trimmed.clone()];
+        slip(s, 0, &trimmed, 96);
+        let (from, to) = trimmed.window.unwrap();
+        near(clips(s)[0].window.unwrap(), (from - 1000. / 3., to - 1000. / 3.));
+        assert!(!fit_audio(s));
+        // Its fades are drawn by the same clock, and what plays it alone goes by the song's own tempo.
+        arr_mut(s).clips[0].set_fade_in(Some((1000., 0.)));
+        let c = clips(s)[0].clone();
+        let g = PGeom::new(s, Rect::new(0., 0., 4000., 400.));
+        assert!((fade_xs(s, &g, &c).0 - g.body(&c).x - 288. * g.ppt).abs() <= 1., "three beats");
+        assert_eq!(length_out_of_place(s, &whole), 6 * bar);
+        arr_mut(s).clips = vec![whole.clone()];
+        make_unique_sample(s, 0);
+        assert!(!fit_audio(s) && clips(s)[0].length == 10 * bar, "all of it is in the new file");
+        let made = s.project.channels.last().unwrap().sample_path.clone().unwrap();
+        std::fs::remove_file(made).unwrap();
+
+        // Stretched, it still lasts seconds: at 180 throughout, twice as many bars are twice the time.
+        arr_mut(s).clips = vec![Clip { position: 8 * bar, length: 12 * bar, ..whole.clone() }];
+        assert!(!fit_audio(s));
+        let c = clips(s)[0].clone();
+        let ClipSource::Channel(ch) = c.source else { panic!() };
+        s.playlist.stretch_base = vec![(ch, s.project.channel(ch).unwrap().sound.stretch_multiplier())];
+        assert!(stretch_clip(s, 0, &c, c.position, 24 * bar));
+        assert_eq!((clips(s)[0].length, s.project.channel(ch).unwrap().sound.stretch_multiplier()), (24 * bar, 2.));
+        assert!(!fit_audio(s));
+        // A sample fitted to beats keeps them wherever it is.
+        s.project.channels.iter_mut().find(|c| c.index == ch).unwrap().sound.set_stretch_time(16.);
+        assert!(fit_audio(s) && clips(s)[0].length == 4 * bar);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// Songs saved before audio clips followed the Tempo track open as they were heard through the hosted sampler:
+    /// past a faster point a whole clip or a faded trimmed clip stopped at its drawn end, while an unfaded trimmed clip
+    /// played to its trim or to the song's end. A pitched-down clip is left alone rather than shortened past what was
+    /// heard, and a song saved since opens as it is.
+    #[test]
+    fn older_songs_with_tempo_points_open_as_they_were_heard() {
+        let (mut app, path) = faster_from_bar_nine("older", 16, 9);
+        let dir = tempfile::tempdir().unwrap();
+        let s = &mut app.state;
+        let bar = s.project.bar_ticks();
+        let new = clips(s)[0].clone();
+        assert_eq!(new.length, 12 * bar);
+        let old = |position, window: Option<(f64, f64)>, reversed: bool, fade_out: Option<(f32, f32)>, pitch: i32| {
+            let mut c = Clip { position, window, ..new.clone() };
+            c.length = window.map_or(6 * bar, |(a, b)| ((b - a) / 1000. * 144.).round() as u32);
+            c.set_reversed(reversed);
+            c.set_fade_out(fade_out);
+            c.set_pitch_cents(pitch);
+            c
+        };
+        let clips_then = [
+            old(0, None, false, None, 0),
+            old(8 * bar, None, false, None, 0),
+            old(14 * bar, Some((4000., 12000.)), false, None, 0),
+            old(14 * bar, Some((4000., 12000.)), false, Some((100., 0.)), 0),
+            old(20 * bar, Some((4000., 12000.)), true, None, 0),
+            old(8 * bar, None, false, None, -1200),
+        ];
+        let open = |app: &mut App, file: &std::path::Path| {
+            app.save_to(file.to_path_buf());
+            let mut back = App::new(None);
+            back.state.session.plugins = crate::plugins::Plugins::default();
+            back.state.session.plugins.available = crate::plugins::builtin();
+            back.state.session.plugins.set_rate(48000);
+            back.open(file.to_path_buf());
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while back.loading() {
+                back.plugin_tick();
+                assert!(std::time::Instant::now() < until, "{:?}", back.state.message);
+            }
+            back.tick();
+            back
+        };
+        arr_mut(s).clips = clips_then.to_vec();
+        let back = open(&mut app, &dir.path().join("Older.lmn"));
+        let found = |app: &App| clips(&app.state).iter().map(|c| (c.position, c.length, c.window.map(|(a, b)| (a.round(), b.round())), c.pitch_cents())).collect::<Vec<_>>();
+        let expected = [
+            (0, 6 * bar, None, 0),
+            (8 * bar, 6 * bar, Some((0., 8000.)), 0),
+            // Pitched-down clip is not trimmed below what fit_clips would keep audible.
+            (8 * bar, 12 * bar, None, -1200),
+            // Unfaded trimmed clip played past its old 3-bar box to the end of its trim at bar 20.
+            (14 * bar, 6 * bar, Some((4000., 12000.)), 0),
+            // Faded trimmed clip faded to silence at its old 3-bar box end.
+            (14 * bar, 3 * bar, Some((4000., 8000.)), 0),
+            // Reversed trimmed clip hit the song's end at bar 23.
+            (20 * bar, 3 * bar, Some((8000., 12000.)), 0),
+        ];
+        assert_eq!(found(&back), expected);
+        assert!(!back.unsaved(), "opening is no edit");
+        arr_mut(&mut app.state).clips = vec![new];
+        let back = open(&mut app, &dir.path().join("Newer.lmn"));
+        assert_eq!(found(&back), [(8 * bar, 12 * bar, None, 0)]);
+        std::fs::remove_file(path).unwrap();
     }
 
     /// Audio clips have independent Playlist names; renaming one preserves the shared rack channel.

@@ -36,8 +36,8 @@ pub enum FillError {
 }
 
 /// Plan fresh playlist clips for the active arrangement, leaving ID assignment to the caller.
-/// Pass the live base tempo. Playlist refitting uses that clock even on a tempo track,
-/// so any differing speed inside the requested range needs rendered audio (InvalidTiming).
+/// Pass the live base tempo, and the tone as long as it is at that. The copies are counted by that clock even on a
+/// tempo track, so any differing speed inside the requested range needs rendered audio (InvalidTiming).
 /// Supply a normal-speed audio clip already trimmed to the recorded selection. The caller
 /// checks the decoded file. Source windows and fades use milliseconds.
 pub fn fill_gaps(

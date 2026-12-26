@@ -93,17 +93,21 @@ pub fn apply(app: &App) {
     os_engine::sample::set_search_folders(search_folders(&app.state, &app.missing.picked));
 }
 
-/// The channels whose sample is not found (sampler and audio clip channels, and a 3x Osc's custom shape): row and the
-/// path the project stores.
-pub fn missing_samples(s: &State) -> Vec<(usize, String)> {
+/// The samples the song names: the row of the channel (sampler and audio clip channels, a 3x Osc's custom shape, drum
+/// samplers and slicers, edited vocals) and the path the project stores.
+pub fn named_samples(s: &State) -> Vec<(usize, String)> {
     s.project
         .channels
         .iter()
         .enumerate()
         .flat_map(|(row, ch)| ch.sample_path.clone().filter(|p| !p.trim().is_empty()).into_iter().chain(crate::own_samples::stored(ch)).map(move |p| (row, p)))
         .chain(s.project.vocal_edits.iter().filter_map(|d|s.project.channels.iter().position(|c|c.index==d.channel).map(|row|(row,d.source.clone()))))
-        .filter(|(_, p)| !Path::new(&crate::plugins::resolve_sample(p)).is_file())
         .collect()
+}
+
+/// Those of them that are not found.
+pub fn missing_samples(s: &State) -> Vec<(usize, String)> {
+    named_samples(s).into_iter().filter(|(_, p)| !Path::new(&crate::plugins::resolve_sample(p)).is_file()).collect()
 }
 
 /// The file name of a stored sample path (either slash).

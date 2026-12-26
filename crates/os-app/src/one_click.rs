@@ -706,6 +706,51 @@ mod tests {
         let _=std::fs::remove_file(path);
     }
 
+    /// A take is as long as it lasted by the tempo points, and so is each of its passes round a loop.
+    #[test]
+    fn a_take_lasts_its_time_by_the_tempo_points() {
+        let song = || {
+            let mut app = app();
+            app.state.tempo = 90.;
+            let bar = app.state.project.bar_ticks();
+            let point = |bar_number: u32, bpm| os_model::timeline::TempoPoint { tick: (bar_number - 1) * bar, bpm, ramp: false, ramp_end: None };
+            // Twice as fast from bar 9 to bar 16.
+            crate::playlist::arr_mut(&mut app.state).timeline.tempo = vec![point(9, 180.), point(17, 90.)];
+            crate::playlist::arr_mut(&mut app.state).clips.clear();
+            (app, bar)
+        };
+        let path = std::env::temp_dir().join(format!("aquila-take-tempo-{}.wav", std::process::id()));
+        // Eight bars at 180, three times: 32 seconds.
+        let pass = 8 * 4 * 60 * 6000 / 180;
+        os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&path).unwrap(), 6000, &vec![0.25; 3 * 2 * pass]).unwrap();
+        let d = crate::mixer_recording::Destination { attached: false, mixer: 1, row: 0, start: 0, length: 1, name: "Vocal".into(), color: None };
+        let mode = crate::record::AudioMode::CompTakes;
+        let found = |app: &App| {
+            let mut found: Vec<_> = crate::playlist::clips(&app.state).iter().filter(|c| c.muted || crate::comping::for_mixer(&app.state, 1).is_none())
+                .map(|c| (c.track, c.position, c.length, c.window.map(|(a, b)| (a.round(), b.round())))).collect();
+            found.sort_by_key(|c| c.0);
+            found.into_iter().map(|(_, position, length, window)| (position, length, window)).collect::<Vec<_>>()
+        };
+        // Straight on: eight bars at 180, and two times as long at 90.
+        let (mut app, bar) = song();
+        let message = app.place_take(&path, 3 * pass as u64, 6000, 8 * bar, Some(&d), None, mode);
+        assert_eq!(found(&app), [(8 * bar, 16 * bar, None)], "{message}");
+        assert!(!crate::playlist::fit_audio(&mut app.state));
+        // Round the eight bars: three takes, each with its own part of the file, though the song is slower after them.
+        let (mut app, bar) = song();
+        let message = app.place_take(&path, 3 * pass as u64, 6000, 8 * bar, Some(&d), Some((8 * bar, 16 * bar)), mode);
+        for _ in 0..2 {
+            let passes = found(&app);
+            assert_eq!(crate::playlist::clips(&app.state).len(), 3, "{message}");
+            assert!(crate::playlist::clips(&app.state).iter().all(|c| (c.position, c.length) == (8 * bar, 8 * bar)));
+            let mut windows: Vec<_> = crate::playlist::clips(&app.state).iter().map(|c| c.window.map(|(a, b)| (a.round(), b.round())).unwrap()).collect();
+            windows.sort_by(|a, b| a.0.total_cmp(&b.0));
+            assert_eq!(windows, [(0., 10667.), (10667., 21333.), (21333., 32000.)], "{passes:?}");
+            assert!(!crate::playlist::fit_audio(&mut app.state));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn playlist_shows_the_captured_wave_before_stop_then_places_the_take() {
         let _one = RECORDING.lock().unwrap_or_else(|e| e.into_inner());
@@ -867,6 +912,43 @@ mod tests {
         assert_eq!(clip.position, 0);
         assert!(app.state.history.entries(&app.state.session.settings).iter().any(|e| e.1 == RECORDED));
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// Clean up leaves a take alone while it is recorded: its file is in the song's folder, and the song does not name
+    /// it yet.
+    #[test]
+    fn cleaning_up_waits_for_the_take() {
+        let _one = RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app();
+        app.state.project.data_folder = Some(os_model::DataFolder { choice: os_model::DataFolder::RELATIVE, folder: String::new() });
+        app.save_to(dir.path().join("Song.lmn"));
+        app.one_click_begin(Input { device: "Test ASIO".into(), asio: true, first: 0, stereo: true }, None, false).unwrap();
+        app.transport.pretend_at(0.0, true);
+        app.state.rec.armed = true;
+        app.one_click_tick();
+        capture().push(4800, |_, _| 0.5);
+        let files = || std::fs::read_dir(dir.path().join("Recorded")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert!(matches!(files().as_slice(), [f] if f.ends_with(".wav.part")), "{:?}", files());
+        let clean_up = |app: &mut App| {
+            app.delete_unused_ask();
+            assert!(app.state.dialogs.is_empty() && app.state.message.as_deref() == Some("Finish recording before cleaning up"), "{:?}", app.state.message);
+        };
+        clean_up(&mut app);
+        app.transport.stop();
+        app.one_click_tick();
+        // Stopped, and its file still being made.
+        clean_up(&mut app);
+        let until = Instant::now() + std::time::Duration::from_secs(20);
+        while app.audio_rec.is_some() {
+            app.one_click_tick();
+            assert!(Instant::now() < until, "{:?}", app.state.message);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(crate::playlist::clips(&app.state).len(), 1, "{:?}", app.state.message);
+        app.delete_unused_ask();
+        assert!(app.state.dialogs.is_empty(), "the song names it now");
+        assert!(matches!(files().as_slice(), [f] if f.ends_with("_REC.wav")), "{:?}", files());
     }
 
     #[test]

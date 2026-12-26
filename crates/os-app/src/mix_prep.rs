@@ -306,7 +306,11 @@ fn open(app: &mut App, mut indices: Vec<usize>, routes: bool, assistant: bool) -
     let sources = form
         .rows
         .iter()
-        .map(|r| r.source.clone())
+        .map(|r| {
+            // Measured at the song's own tempo.
+            let length = pl::length_out_of_place(&app.state, &r.source.clip);
+            Source { clip: Clip { length, ..r.source.clip.clone() }, ..r.source.clone() }
+        })
         .collect::<Vec<_>>();
     let (tempo, ppq) = (form.tempo, form.ppq);
     std::thread::spawn(move || {

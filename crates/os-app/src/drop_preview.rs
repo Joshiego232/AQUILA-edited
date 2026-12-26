@@ -458,6 +458,7 @@ pub fn plan(s: &State, paths: &[String], from: u16, tick: u32) -> Vec<Placement>
         };
         let length = pl::audio_drop_length_for_window(
             s,
+            tick,
             w.secs(),
             s.sample_drop.windows.get(path).copied().flatten(),
         );

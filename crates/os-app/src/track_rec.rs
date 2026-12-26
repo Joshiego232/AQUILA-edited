@@ -114,7 +114,9 @@ impl App {
     }
 
     /// Every tick: starts a take when the armed tracks start recording, ends it when they stop, and places its files
-    /// once they are made.
+    /// once they are made. AQUILA records the armed tracks its own way (`mixer_recording`) and has nothing for this
+    /// recorder to take in (`Transport::record_tracks`): it is not ticked, or each take would end twice, once empty.
+    #[allow(dead_code)]
     pub(crate) fn track_rec_tick(&mut self) {
         let live = self.track_rec_live();
         match &self.track_rec {

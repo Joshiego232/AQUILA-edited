@@ -1005,7 +1005,7 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
         let items = crate::clip_picker::selected(s, pl::source(s));
         if let Ok(rows) = pl::picker_drop_rows(s, &g.rows, &items, track, tick) {
             for (row, source) in rows.zip(items) {
-                let len = pl::picker_source_len(s, source);
+                let len = pl::picker_source_len(s, source, tick);
                 let ghost = os_model::Clip::new(tick, len, row, source);
                 let bounds = g.clip_rect(&ghost);
                 let face = fine.map_or(bounds, |layout| layout.clip_rect(&g, &ghost, bounds)).intersect(&grid);
@@ -2405,10 +2405,13 @@ fn waveform(ui: &mut Ui, s: &State, g: &PGeom, c: &Clip, ch: u16, body: Body, co
     let (w0, w1) = pl::window(s, c);
     let rev = c.reversed();
     let ppt = f64::from(g.ppt);
-    let ms_per_tick = pl::to_src(s, c.source, 1.0) * crate::edit::playlist::clip_pitch_speed(&s.session, c);
+    let pitch_speed = crate::edit::playlist::clip_pitch_speed(&s.session, c);
+    let ms_per_tick = pl::clip_to_src(s, c, 1.0) * pitch_speed;
+    // By the Tempo track the ticks do not all go through as much of the sample.
+    let tempo = pl::clip_tempo(s, c.source).map(|map| (map, 1000.0 * pl::audio_speed(s, c.source) * pitch_speed));
     // The sample's millisecond `d` px into the body, or `None` past the window.
-    let at = move |d: f64| -> Option<f64> {
-        let ms = d / ppt * ms_per_tick;
+    let at = |d: f64| -> Option<f64> {
+        let ms = tempo.as_ref().map_or_else(|| d / ppt * ms_per_tick, |(map, speed)| map.seconds_in(c.position, d / ppt) * speed);
         (ms <= w1 - w0 + 1e-9).then_some(if rev { w1 - ms } else { w0 + ms })
     };
     let frames_per_ms = f64::from(w.rate) / 1000.0;
@@ -2429,14 +2432,15 @@ fn waveform(ui: &mut Ui, s: &State, g: &PGeom, c: &Clip, ch: u16, body: Body, co
     // From the clip's start (the body starts a pixel in).
     let side = body.x - g.x64(f64::from(c.position));
     // The fades count the song's milliseconds (`pl::ms_px`), the window the sample's.
-    let fade_ms = pl::fade_ms_per_tick(s);
-    let total_ms = f64::from(c.length) * fade_ms;
+    let (fade_ms, points) = (pl::fade_ms_per_tick(s), pl::tempo_points(s));
+    let song_ms = |ticks: f64| points.as_ref().map_or_else(|| ticks * fade_ms, |map| map.seconds_in(c.position, ticks) * 1000.0);
+    let total_ms = song_ms(f64::from(c.length));
     let (fin, fout, gain) = (c.stored_fade_in(), c.stored_fade_out(), f64::from(c.gain()));
     let normalize = channel.sound.fx.normalize && w.frames > 3 && w.source_peak.is_finite() && w.source_peak > 0.0;
     let normalization_gain = if normalize { f64::from(w.source_peak).recip() } else { 1.0 };
     // Gain of the fades `d` px into the body (the engine's law, os_model::fade_curve).
     let shape = |d: f64| -> f64 {
-        let ms = (side + d) / ppt * fade_ms;
+        let ms = song_ms((side + d) / ppt);
         let mut k = gain;
         if let Some((l, t)) = fin {
             k *= os_model::fade_curve(ms / f64::from(l), f64::from(t));

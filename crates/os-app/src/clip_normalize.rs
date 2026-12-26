@@ -34,6 +34,8 @@ impl Mode {
 struct Input {
     index: usize,
     clip: Clip,
+    /// Its length at the song's own tempo, at which it is measured.
+    length: u32,
     channel: Channel,
     path: String,
 }
@@ -97,7 +99,7 @@ fn measure(
     library: &mut os_engine::SampleLibrary,
 ) -> Result<Option<f64>, String> {
     let (mut engine, rate) = analysis_engine(
-        input.clip.clone(),
+        Clip { length: input.length, ..input.clip.clone() },
         &input.channel,
         &input.path,
         batch.tempo,
@@ -113,7 +115,7 @@ fn measure(
         None
     };
     while let Some((audio, tick, _, _, _)) = engine.next_tick() {
-        if tick >= f64::from(input.clip.length) {
+        if tick >= f64::from(input.length) {
             break;
         }
         match mode {
@@ -166,6 +168,7 @@ impl Batch {
                     crate::plugins::resolve_sample(channel.sample_path.as_deref().unwrap_or(""));
                 Some(Input {
                     index,
+                    length: pl::length_out_of_place(s, &clip),
                     clip,
                     channel,
                     path,

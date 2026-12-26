@@ -223,7 +223,7 @@ pub fn options(app: &mut App) {
         let name = path.rsplit(['\\', '/']).next().unwrap_or(&path);
         items.push(PItem::new(
             format!("Locate {name} (channel {})...", row + 1),
-            Cmd::LocateMissingSample(row as u16),
+            Cmd::LocateMissingSample(path),
         ));
     }
     app.state.playlist.popup = Some(Popup {
@@ -251,26 +251,18 @@ pub fn approve(app: &mut App) {
     app.state.piano.dirty = true;
     app.invalidate();
 }
-pub fn locate(app: &mut App, row: usize) {
-    let Some(old) = app
-        .state
-        .project
-        .channels
-        .get(row)
-        .and_then(|c| c.sample_path.clone())
-    else {
-        return;
-    };
-    let candidates = os_engine::sample::candidates(&old);
+/// The file for missing file `old`: a choice of those with its name, or the file dialog.
+pub fn locate(app: &mut App, old: &str) {
+    let candidates = os_engine::sample::candidates(old);
     if candidates.len() > 1 {
         let mut items = vec![PItem::new(
             "Browse for another file...",
-            Cmd::BrowseMissingSample(row as u16),
+            Cmd::BrowseMissingSample(old.to_owned()),
         )];
         for path in candidates.into_iter().take(32) {
             items.push(PItem::new(
                 path.to_string_lossy().into_owned(),
-                Cmd::UseMissingSample(row as u16, old.clone(), path),
+                Cmd::UseMissingSample(old.to_owned(), path),
             ));
         }
         app.state.playlist.popup = Some(Popup {
@@ -283,27 +275,18 @@ pub fn locate(app: &mut App, row: usize) {
         });
         app.invalidate();
     } else {
-        browse(app, row);
+        browse(app, old);
     }
 }
-pub fn browse(app: &mut App, row: usize) {
-    let Some(old) = app
-        .state
-        .project
-        .channels
-        .get(row)
-        .and_then(|c| c.sample_path.clone())
-    else {
-        return;
-    };
-    let folder = os_engine::sample::candidates(&old)
+pub fn browse(app: &mut App, old: &str) {
+    let folder = os_engine::sample::candidates(old)
         .first()
         .and_then(|p| p.parent().map(Path::to_owned));
     let dlg = crate::filedlg::FileDlg::new(
         crate::filedlg::Mode::Open,
         "Choose the missing sample",
         "audio",
-        Then::RelinkSample(row, old),
+        Then::RelinkSample(old.to_owned()),
     )
     .filter(
         "Audio",
@@ -312,16 +295,10 @@ pub fn browse(app: &mut App, row: usize) {
     .start(folder.as_deref());
     app.file_dialog(dlg);
 }
-pub fn relink(app: &mut App, row: usize, old: &str, path: &Path) {
-    if !path.is_file()
-        || app
-            .state
-            .project
-            .channels
-            .get(row)
-            .and_then(|c| c.sample_path.as_deref())
-            != Some(old)
-    {
+/// File `path` takes the place of `old` wherever the song names it: as a channel's sample, on a drum sampler's pads, in a
+/// slicer, or as the recording that a tuned vocal was made of, whose render stays.
+pub fn relink(app: &mut App, old: &str, path: &Path) {
+    if !path.is_file() || !crate::missing::named_samples(&app.state).iter().any(|(_, named)| named == old) {
         return;
     }
     crate::playlist::snapshot(&mut app.state);
@@ -338,7 +315,11 @@ pub fn relink(app: &mut App, row: usize, old: &str, path: &Path) {
             }
         }
     }
-    crate::audio_edits::moved(app.state.project.get_mut(), &mut |stored| (stored == old).then(|| new.clone()));
+    let mut there = |stored: &str| (stored == old).then(|| new.clone());
+    for row in 0..app.state.project.channels.len() {
+        app.rename_own_samples(row, &mut there);
+    }
+    crate::audio_edits::moved(app.state.project.get_mut(), &mut there);
     app.state.piano.dirty = true;
     app.invalidate();
 }
@@ -410,7 +391,7 @@ mod tests {
         app.state.project.channels[0].sample_path = Some(old.clone());
         os_engine::sample::set_thread_search_folders(vec![a.clone(), b.clone()]);
         let before = app.state.project.channels[0].clone();
-        locate(&mut app, 0);
+        locate(&mut app, &old);
         assert_eq!(
             app.state
                 .playlist
@@ -423,7 +404,7 @@ mod tests {
                 .count(),
             2
         );
-        relink(&mut app, 0, &old, &b.join("Kick.wav"));
+        relink(&mut app, &old, &b.join("Kick.wav"));
         assert!(
             app.state.project.channels[0]
                 .sample_path

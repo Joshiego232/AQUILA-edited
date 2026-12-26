@@ -346,8 +346,9 @@ struct PatternLoc {
     start: Option<usize>,
     controls: Option<usize>,
     notes: Option<usize>,
-    /// Index of the event 65 that starts the metadata block.
+    /// Index of the event 65 that starts the metadata block, and just past its last event.
     meta_start: Option<usize>,
+    meta_end: usize,
     name: Option<usize>,
     color: Option<usize>,
     /// Loop length pairs (160, 161) after the notes.
@@ -568,10 +569,13 @@ fn scan(events: &[Event]) -> Result<Layout, ProjectError> {
                             id::PAT_LENGTH => loc.length = Some(k),
                             id::MARKER_NAME => in_marker = false,
                             id::PAT_START | id::CH_START | id::ARR_START => break,
+                            // The song's own: a file that had no channels at first can hold them behind such a block.
+                            id::AUTO_LINK | id::LINK_FORMULA | id::GROUP_NAME | id::CURRENT_GROUP => break,
                             _ => {}
                         }
                         k += 1;
                     }
+                    loc.meta_end = k;
                 }
                 if is_meta {
                     l.meta_end = Some(k);
@@ -886,8 +890,9 @@ fn load_current(file: &FlpFile) -> Result<Project, ProjectError> {
         let d = events[i].data().unwrap_or(&[]);
         let ch = u16::from_le_bytes([d[2], d[3]]);
         let target = u32::from_le_bytes(d[8..12].try_into().unwrap());
-        // A clip drives every target it has a link for, in file order (spec: flp/events/automation.md "Event 227").
-        if let Some(a) = p.automations.iter_mut().find(|a| a.channel == ch) {
+        // A clip drives every target it has a link for, in file order (spec: flp/events/automation.md "Event 227"),
+        // once: saves that could not read a link back wrote it again each time.
+        if let Some(a) = p.automations.iter_mut().find(|a| a.channel == ch).filter(|a| !a.targets.contains(&target)) {
             a.targets.push(target);
         }
     }
@@ -3023,7 +3028,10 @@ pub fn apply(project: &Project, file: &mut FlpFile) -> Result<(), ProjectError> 
     // project information added there.
     inserts.extend(settings.into_iter().rev());
     let rack = l.rack(events.len());
-    let groups_at = l.groups.first().copied().or(l.current_group).or(l.links.first().copied()).unwrap_or(rack);
+    // Links and groups go before the rack, and before the metadata of patterns that stands there when the file had no
+    // channels at first: such a block reads on until a pattern, a channel or the Playlist starts.
+    let before_rack = l.patterns.values().filter_map(|p| p.meta_start).fold(rack, usize::min);
+    let groups_at = l.groups.first().copied().or(l.current_group).unwrap_or_else(|| l.links.first().map_or(before_rack, |&i| i.min(before_rack)));
     // The initial values (event 216; spec: ui/settings-choices.md "Advanced: Initialize controls automatically"): the
     // records written as the model has them, the ones Lemon Studio doesn't understand included, which the model keeps
     // as read. A file without the event gets it once there is a value, after 146 (or the group names) as FL's prelude
@@ -3150,6 +3158,13 @@ pub fn apply(project: &Project, file: &mut FlpFile) -> Result<(), ProjectError> 
                 (None, false) => {}
             }
         }
+        // A layer's children (events 94, behind the target and before the zip flag, so put in after it here): a clone has
+        // children of its own, while its block is a copy of the first layer's.
+        if ch.layer_children != old.layer_children {
+            removals.extend((loc.start + 1..loc.end).filter(|&k| events[k].id == id::CH_LAYER_CHILD));
+            let at = loc.target.map_or(loc.end, |i| i + 1);
+            inserts.extend(ch.layer_children.iter().rev().map(|&c| (at, Event::new(id::CH_LAYER_CHILD, Value::U16(c)))));
+        }
         let group = ch.rack.group.unwrap_or(project.unsorted_group());
         if group != old.rack.group.unwrap_or(current.unsorted_group()) {
             match loc.group {
@@ -3207,7 +3222,7 @@ pub fn apply(project: &Project, file: &mut FlpFile) -> Result<(), ProjectError> 
         let at = l.channels.last().map_or(rack, |c| c.end + 1);
         let mut block = Vec::new();
         for ch in &project.channels[current.channels.len()..] {
-            block.extend(channel_block_events(ch, project.automation(ch.index), project.unsorted_group(), enc)?);
+            block.extend(channel_block_events(ch, project.automation(ch.index), project.unsorted_group(), enc));
         }
         inserts.extend(block.into_iter().rev().map(|e| (at, e)));
     }
@@ -3227,7 +3242,7 @@ pub fn apply(project: &Project, file: &mut FlpFile) -> Result<(), ProjectError> 
                 (None, None) => {}
             }
         }
-        let at = l.ctl_links.last().map_or(rack, |&(i, f)| f.unwrap_or(i) + 1);
+        let at = l.ctl_links.last().map_or(before_rack, |&(i, f)| f.unwrap_or(i) + 1);
         for c in project.controller_links.iter().skip(l.ctl_links.len()).rev() {
             if let Some(s) = &c.formula {
                 inserts.push((at, formula(s)));
@@ -3240,13 +3255,18 @@ pub fn apply(project: &Project, file: &mut FlpFile) -> Result<(), ProjectError> 
         }
     }
 
-    // Automation data of existing automation channels, and the links of every automation clip.
+    // Automation data of existing automation channels, and the links of every automation clip. A block that was of
+    // another kind of channel gets the data it lacks, or loses the data that is no longer anyone's.
+    for (loc, ch) in l.channels.iter().zip(&project.channels) {
+        removals.extend(loc.auto.filter(|_| ch.kind != ChannelKind::Automation && project.automation(ch.index).is_none()));
+    }
     for a in &project.automations {
         let old = current.automation(a.channel);
         if let Some(pos) = current.channels.iter().position(|c| c.index == a.channel) {
             if old != Some(a) {
-                if let Some(i) = l.channels[pos].auto {
-                    set_data(&mut events[i], encode_automation(a));
+                match l.channels[pos].auto {
+                    Some(i) => set_data(&mut events[i], encode_automation(a)),
+                    None => inserts.push((l.channels[pos].end, Event::new(id::AUTO_DATA, Value::var(encode_automation(a))))),
                 }
             }
         }
@@ -3258,7 +3278,7 @@ pub fn apply(project: &Project, file: &mut FlpFile) -> Result<(), ProjectError> 
         for (&i, t) in links.iter().zip(&a.targets) {
             patch_bytes(&mut events[i], 8, &t.to_le_bytes());
         }
-        let at = links.last().map_or(rack, |&i| i + 1);
+        let at = links.last().map_or(before_rack, |&i| i + 1);
         inserts.extend(a.targets.iter().skip(links.len()).rev().map(|&t| (at, link_event(a.channel, t))));
         removals.extend(links.iter().skip(a.targets.len()));
     }
@@ -3268,6 +3288,11 @@ pub fn apply(project: &Project, file: &mut FlpFile) -> Result<(), ProjectError> 
     // after the first channel's block.
     let mut new_note_blocks: Vec<(u16, Vec<Event>)> = Vec::new();
     let mut new_meta_blocks: Vec<(u16, Vec<Event>)> = Vec::new();
+    // A pattern the song has no more (made, saved and undone) takes its blocks with it, or it would be back on opening.
+    for (_, loc) in l.patterns.iter().filter(|(n, _)| project.patterns.iter().all(|p| p.number != **n)) {
+        removals.extend(loc.start.into_iter().chain(loc.controls).chain(loc.notes).chain(loc.loops.iter().copied()));
+        removals.extend(loc.meta_start.into_iter().flat_map(|from| from..loc.meta_end));
+    }
     for pat in &project.patterns {
         let old = current.patterns.iter().find(|p| p.number == pat.number);
         let loc = l.patterns.get(&pat.number);
@@ -3396,8 +3421,8 @@ pub fn apply(project: &Project, file: &mut FlpFile) -> Result<(), ProjectError> 
     }
     if l.channels.is_empty() {
         // Everything goes to one place, where what is put in last comes first, and a metadata block reads on until a
-        // pattern, a channel or the Playlist starts: the project's own events and the links, the notes, the metadata,
-        // then the channels.
+        // pattern, a channel or the Playlist starts: the project's own events and the links (these before a metadata
+        // block the file has already), the notes, the metadata, then the channels.
         let links = inserts.split_off(after_channels);
         let channels = inserts.split_off(before_channels);
         inserts = channels.into_iter().chain(metadata).chain(notes).chain(links).chain(inserts).collect();
@@ -3993,7 +4018,7 @@ fn restructure(project: &Project, file: &mut FlpFile) -> Result<(), ProjectError
                 });
                 region.extend(b);
             }
-            None => region.extend(channel_block_events(ch, project.automation(ch.index), project.unsorted_group(), enc)?),
+            None => region.extend(channel_block_events(ch, project.automation(ch.index), project.unsorted_group(), enc)),
         }
         if let Some(g) = gaps.get(i) {
             region.extend(g.iter().cloned());
@@ -4198,18 +4223,11 @@ fn ara_channel(ch: &Channel) -> bool {
         && matches!(ch.plugin.as_deref(), Some("ML Studio ARA" | "Lemon ARA"))
 }
 
-/// One channel block; unrepresented settings retain the file format defaults.
-fn channel_block_events(ch: &Channel, auto: Option<&Automation>, unsorted: u32, enc: TextEnc) -> Result<Vec<Event>, ProjectError> {
+/// One channel block; unrepresented settings retain the file format defaults. Whatever channel a file can hold is
+/// written, one of an unknown type or without its plugin or curve too: an undo can bring it back to a song that was
+/// saved without it, and the song must still save.
+fn channel_block_events(ch: &Channel, auto: Option<&Automation>, unsorted: u32, enc: TextEnc) -> Vec<Event> {
     let plugin = (ch.kind == ChannelKind::Plugin || ara_channel(ch)).then_some(ch.plugin.as_deref()).flatten().filter(|p| !p.is_empty());
-    if matches!(ch.kind, ChannelKind::Other(_)) || (ch.kind == ChannelKind::Plugin && plugin.is_none()) {
-        return Err(ProjectError::Mismatch(format!(
-            "channel {}: creating unknown channels or plugin channels without a plugin is not supported",
-            ch.index
-        )));
-    }
-    if ch.kind == ChannelKind::Automation && auto.is_none() {
-        return Err(ProjectError::Mismatch(format!("automation channel {} has no automation data", ch.index)));
-    }
     let mut b = vec![
         Event::new(id::CH_START, Value::U16(ch.index)),
         Event::new(id::CH_TYPE, Value::U8(channel_type_code(ch.kind))),
@@ -4222,10 +4240,11 @@ fn channel_block_events(ch: &Channel, auto: Option<&Automation>, unsorted: u32, 
     if let Some(n) = &ch.name {
         b.push(Event::new(id::DISPLAY_NAME, Value::var(encode_text(n, enc))));
     }
-    if plugin.is_some() {
-        b.push(Event::new(id::PLUGIN_ICON, Value::U32(0)));
+    // The icon and the colour that is not the user's as the file had them, for a channel that comes back to it.
+    if plugin.is_some() || ch.rack.icon != 0 {
+        b.push(Event::new(id::PLUGIN_ICON, Value::U32(ch.rack.icon)));
     }
-    let color = ch.color.map_or(CHANNEL_COLOR_DEFAULT, |c| bgr_from_rgb(clamp_channel_color(c), 0));
+    let color = ch.color.map(clamp_channel_color).or(ch.rack.stored_color).map_or(CHANNEL_COLOR_DEFAULT, |c| bgr_from_rgb(c, 0));
     b.push(Event::new(id::COLOR, Value::U32(color)));
     b.push(Event::new(id::CH_COLOR_FLAG, Value::U8(u8::from(ch.color.is_some()))));
     if let Some(st) = ch.plugin_state.as_ref().filter(|_| plugin.is_some()) {
@@ -4263,7 +4282,16 @@ fn channel_block_events(ch: &Channel, auto: Option<&Automation>, unsorted: u32, 
     let add = write_misc(&mut b, ch, &old);
     let end = b.len() - 1;
     b.splice(end..end, add);
-    Ok(b)
+    // And a sampler's sound settings: a block is whole from the start, no later save completes it.
+    if ch.kind.is_sampler() {
+        let loc = scan_channel(&b, 0, b.len() - 1);
+        let old = load_channel(&b, &loc, enc);
+        let mut inserts = Vec::new();
+        // The block names the channel's own sample already: there is nothing to take out of it.
+        write_sampler(&mut b, &loc, ch, &old, &mut inserts, &mut Vec::new());
+        for (at, e) in inserts { b.insert(at, e); }
+    }
+    b
 }
 
 /// Builds a new FLP file from the model: project info, tempo, patterns (notes, control points, names, colors),
@@ -4363,7 +4391,7 @@ pub fn create(project: &Project) -> Result<FlpFile, ProjectError> {
         ev.extend(c.formula.as_deref().map(|s| Event::new(id::LINK_FORMULA, Value::var(encode_text(s, enc)))));
     }
     for (i, ch) in project.channels.iter().enumerate() {
-        ev.extend(channel_block_events(ch, project.automation(ch.index), project.unsorted_group(), enc)?);
+        ev.extend(channel_block_events(ch, project.automation(ch.index), project.unsorted_group(), enc));
         if i == 0 {
             for pat in &patterns {
                 if pat.name.is_some() || pat.color.is_some() || pat.length.is_some() || pat.loop_mode.is_some() || !pat.markers.is_empty() {
@@ -4782,6 +4810,58 @@ mod tests {
         assert!(reopened(&file).channels.is_empty());
     }
 
+    /// Automation clips, filter groups and controller links added to a song whose file had no channels at first: they
+    /// are there when it is opened again, whether its patterns had a name before its first channel or got one with it.
+    #[test]
+    fn a_song_that_had_no_channels_keeps_its_links_and_groups() {
+        use os_model::target::{mixer, MIXER_VOLUME};
+        for named_before in [false, true] {
+            let mut p = Project { patterns: vec![Pattern { number: 1, name: named_before.then(|| "Verse".into()), ..Pattern::default() }], ..new_project() };
+            let channels = std::mem::take(&mut p.channels);
+            p.arrangements.push(default_arrangement());
+            let mut file = create(&p).unwrap();
+            let save = |p: &mut Project, file: &mut FlpFile| {
+                apply(p, file).unwrap();
+                *file = FlpFile::parse(&file.to_bytes().unwrap()).unwrap();
+                *p = settled(p.clone());
+            };
+            save(&mut p, &mut file);
+            // The first save with channels, one of them an automation clip.
+            p.channels = channels;
+            p.channels.push(Channel { kind: ChannelKind::Automation, ..sampler(2, "First", 0) });
+            p.automations.push(new_automation(2, mixer(1, MIXER_VOLUME), 0.5, 4.0));
+            p.patterns[0].name = Some("Verse".into());
+            save(&mut p, &mut file);
+            assert_eq!(load(&file).unwrap().automations, p.automations);
+            // And a later one.
+            p.channels.push(Channel { kind: ChannelKind::Automation, ..sampler(3, "Second", 0) });
+            p.automations.push(new_automation(3, mixer(2, MIXER_VOLUME), 0.25, 4.0));
+            p.controller_links.push(os_model::ControllerLink::new(0x7000 + 64, 1, mixer(3, MIXER_VOLUME)));
+            p.controller_links[0].formula = Some("1-Input".into());
+            (p.groups, p.current_group) = (vec!["Drums".into(), "Unsorted".into()], Some(0));
+            for c in &mut p.channels { c.rack.group = Some(0); }
+            save(&mut p, &mut file);
+            let back = load(&file).unwrap();
+            assert_eq!((&back.automations, &back.controller_links), (&p.automations, &p.controller_links));
+            assert_eq!((&back.groups, back.current_group, back.channels[3].rack.group), (&p.groups, Some(0), Some(0)));
+            assert_eq!(back.patterns, p.patterns);
+
+            // The links as they were written until now: behind the metadata, once more at every save.
+            let events = events_of_mut(&mut file).unwrap();
+            let links: Vec<Event> = events.extract_if(.., |e| e.id == id::AUTO_LINK || e.id == id::LINK_FORMULA).collect();
+            let rack = events.iter().position(|e| e.id == id::CH_START).unwrap();
+            let clips: Vec<Event> = links.iter().filter(|e| e.data().is_some_and(|d| d[1] == 0)).cloned().collect();
+            events.splice(rack..rack, clips.iter().cloned().chain(links));
+            let mut p = load(&file).unwrap();
+            assert_eq!((&p.automations, &p.controller_links), (&back.automations, &back.controller_links));
+            p.tempo = Some(90.0);
+            apply(&p, &mut file).unwrap();
+            let written = events_of(&file).unwrap().iter().filter(|e| e.id == id::AUTO_LINK).count();
+            assert_eq!(written, 3, "each link once again");
+            assert_eq!(reopened(&file).automations, back.automations);
+        }
+    }
+
     #[test]
     fn a_track_keeps_where_it_is_recorded_from() {
         use os_model::{InputMonitoring, MixerRecording, RecordingPoint};
@@ -4914,6 +4994,36 @@ mod tests {
         assert_eq!(again.patterns[0].notes.len(), 2);
     }
 
+    /// A pattern that was saved and is then undone leaves the file whole, notes, loops, name and markers, and the others
+    /// stay where they were; the same in a file that had no channels at first.
+    #[test]
+    fn a_pattern_that_is_gone_leaves_the_file() {
+        let named = |number, name: &str| Pattern { number, name: Some(name.into()), markers: vec![TimeMarker::new(96, "Here")], ..Pattern::default() };
+        let mut p = new_project();
+        p.patterns[0].loops = vec![(0, 5)];
+        p.patterns.extend([named(3, "Chorus"), Pattern { notes: vec![Note::step(1, 24)], ..named(4, "End") }]);
+        p.patterns.sort_by_key(|x| x.number);
+        for pat in &mut p.patterns {
+            pat.notes.sort_by_key(|n| n.position);
+        }
+        let ids = |file: &FlpFile| events_of(file).unwrap().iter().map(|e| e.id).collect::<Vec<_>>();
+        for gone in [vec![2], vec![3], vec![1, 4], vec![1, 2, 3, 4]] {
+            let mut file = create(&p).unwrap();
+            let mut left = settled(p.clone());
+            left.patterns.retain(|x| !gone.contains(&x.number));
+            apply(&left, &mut file).unwrap();
+            assert_eq!(reopened(&file).patterns, left.patterns);
+            assert_eq!(ids(&file), ids(&create(&left).unwrap()));
+        }
+        let mut bare = Project { channels: vec![], arrangements: vec![default_arrangement()], patterns: vec![named(1, "Verse"), named(2, "Chorus"), named(3, "End")], ..new_project() };
+        let mut file = create(&bare).unwrap();
+        for gone in [None, Some(1), Some(3), Some(2)] {
+            bare.patterns.retain(|x| Some(x.number) != gone);
+            apply(&bare, &mut file).unwrap();
+            assert_eq!(reopened(&file).patterns, bare.patterns);
+        }
+    }
+
     #[test]
     #[ignore = "requires private COMMUNITY_PROJECT fixture; never bundle user projects"]
     fn community_reported_project_replacement_roundtrip() {
@@ -4960,18 +5070,8 @@ mod tests {
         }
     }
 
-    /// A sampler channel's settings that Lemon Sampler edits are saved (spec: plugins/lemon-sampler.md §7): a block
-    /// made by `create` holds none of their events, so they are added; saving again patches them in place; another
-    /// channel's events are left alone.
-    #[test]
-    fn sampler_settings_are_saved() {
-        let mut p = new_project();
-        let mut file = FlpFile::parse(&create(&p).unwrap().to_bytes().unwrap()).unwrap();
-        // The file's blocks are the model's channels, as after a save.
-        for (i, c) in p.channels.iter_mut().enumerate() {
-            c.rack.origin = Some(i as u16);
-        }
-        let ch = &mut p.channels[0];
+    /// Settings of a sampler channel that no new channel has.
+    fn shape(ch: &mut Channel) {
         let vol = &mut ch.envelopes[Envelope::VOLUME];
         (vol.enabled, vol.attack, vol.sustain, vol.release_tension) = (true, 50, 100, -101);
         (vol.flags, vol.lfo_amount, vol.lfo_speed, vol.lfo_shape) = (3, -64, 40000, 2);
@@ -4996,6 +5096,45 @@ mod tests {
         (ch.sound.loop_points, ch.sound.start_offset_bits) = (Some([694, 18000]), 0.125f64.to_bits());
         (ch.misc.root, ch.misc.fine, ch.misc.add_key, ch.misc.key_range) = (48, -35, true, [37, 60]);
         ch.envelopes[Envelope::PAN].flags = 0x20;
+    }
+
+    /// The sampler and audio clip channels a song gets after its first save are whole in the file at the next one: no
+    /// later save has to complete them. The same for those a new file starts with.
+    #[test]
+    fn new_sampler_channels_are_saved_whole() {
+        let mut p = settled(new_project());
+        let mut file = create(&p).unwrap();
+        let first = p.channels.len();
+        for (kind, stretch) in [(ChannelKind::Sampler, [0; 4]), (ChannelKind::Sampler, [768f32.to_bits(), 0, 10000, 5]), (ChannelKind::AudioClip, [768f32.to_bits(), 0, 10000, 5]), (ChannelKind::AudioClip, [0; 4])] {
+            let mut ch = Channel { kind, ..sampler(p.channels.len() as u16, "New", 0) };
+            shape(&mut ch);
+            ch.sound.stretch = stretch;
+            p.channels.push(ch);
+        }
+        // An audio clip channel as it is made, too.
+        let mut plain = Channel { kind: ChannelKind::AudioClip, ..sampler(p.channels.len() as u16, "Plain", 0) };
+        plain.sound.sampler_flags = Some(ChannelSound::AUDIO_CLIP_FLAGS);
+        p.channels.push(plain);
+        apply(&p, &mut file).unwrap();
+        for back in [reopened(&file), reopened(&create(&p).unwrap())] {
+            for (c, want) in back.channels.iter().zip(&p.channels).skip(first) {
+                assert_eq!((c.envelopes, &c.sound, c.misc), (want.envelopes, &want.sound, want.misc), "{:?}", want.kind);
+            }
+        }
+    }
+
+    /// A sampler channel's settings that Lemon Sampler edits are saved (spec: plugins/lemon-sampler.md §7): a block
+    /// made by `create` holds none of their events, so they are added; saving again patches them in place; another
+    /// channel's events are left alone.
+    #[test]
+    fn sampler_settings_are_saved() {
+        let mut p = new_project();
+        let mut file = FlpFile::parse(&create(&p).unwrap().to_bytes().unwrap()).unwrap();
+        // The file's blocks are the model's channels, as after a save.
+        for (i, c) in p.channels.iter_mut().enumerate() {
+            c.rack.origin = Some(i as u16);
+        }
+        shape(&mut p.channels[0]);
         apply(&p, &mut file).unwrap();
         let file = FlpFile::parse(&file.to_bytes().unwrap()).unwrap();
         let back = load(&file).unwrap();
@@ -8035,6 +8174,56 @@ mod tests {
         let mut again = file.clone();
         apply(&back, &mut again).unwrap();
         assert_eq!(again.to_bytes().unwrap(), file.to_bytes().unwrap());
+    }
+
+    /// A cloned layer has children of its own (Clone (Complete)), though its block is a copy of the first layer's; a
+    /// layer's children can go and come back beside its other settings.
+    #[test]
+    fn a_layers_children_are_saved() {
+        let mut p = new_project();
+        p.channels.push(Channel { kind: ChannelKind::Layer, layer_children: vec![0, 1], ..sampler(2, "Layer", 0) });
+        let mut file = create(&p).unwrap();
+        let mut p = load(&file).unwrap();
+        p.reorder_channels(&[0, 1, 2, 0, 1, 2]);
+        p.channels[5].layer_children = vec![3, 4];
+        p.channels[5].rack.zipped = true;
+        apply(&p, &mut file).unwrap();
+        let children = |p: &Project| [2, 5].map(|i| p.channels[i].layer_children.clone());
+        let back = reopened(&file);
+        assert_eq!((children(&back), back.channels[5].rack.zipped), ([vec![0, 1], vec![3, 4]], true));
+        for some in [vec![], vec![4], vec![4, 0, 3]] {
+            p = settled(p);
+            p.channels[5].layer_children = some.clone();
+            p.channels[5].rack.zipped = !p.channels[5].rack.zipped;
+            apply(&p, &mut file).unwrap();
+            let back = reopened(&file);
+            assert_eq!((children(&back), back.channels[5].rack.zipped), ([vec![0, 1], some], p.channels[5].rack.zipped));
+        }
+    }
+
+    /// An automation clip keeps its curve on a block that another kind of channel had, and leaves none behind; a
+    /// channel of whatever type a file can hold is written where the file has no block for it.
+    #[test]
+    fn a_block_takes_the_curve_of_its_channel() {
+        let mut p = new_project();
+        p.channels.push(Channel { kind: ChannelKind::Automation, ..sampler(2, "Volume", 0) });
+        p.automations.push(new_automation(2, os_model::target::channel(0, 0), 0.5, 4.0));
+        let mut file = create(&p).unwrap();
+        let mut p = settled(p);
+        p.channels.swap(1, 2);
+        for (i, c) in p.channels.iter_mut().enumerate() { (c.index, c.rack.origin) = (i as u16, Some(i as u16)); }
+        p.automations[0].channel = 1;
+        apply(&p, &mut file).unwrap();
+        let back = reopened(&file);
+        assert_eq!(back.automations, p.automations);
+        assert_eq!(back.channels.iter().map(|c| c.kind).collect::<Vec<_>>(), [ChannelKind::Sampler, ChannelKind::Automation, ChannelKind::Sampler]);
+        for odd in [Channel { kind: ChannelKind::Other(1), ..sampler(3, "Old", 0) }, Channel { kind: ChannelKind::Plugin, ..sampler(3, "Gone", 0) }, Channel { kind: ChannelKind::Automation, ..sampler(3, "Bare", 0) }] {
+            let (mut p, mut file) = (p.clone(), file.clone());
+            p.channels.push(odd.clone());
+            apply(&p, &mut file).unwrap();
+            let back = reopened(&file);
+            assert_eq!((back.channels[3].kind, back.channels[3].name.as_ref()), (odd.kind, odd.name.as_ref()));
+        }
     }
 }
 

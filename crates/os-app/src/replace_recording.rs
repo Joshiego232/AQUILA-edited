@@ -142,50 +142,56 @@ pub(crate) fn monitor(s: &State, project: &mut Project, lanes: &[(u16, u32)]) {
     }
 }
 
+/// A stretch of the Playlist and the part of the recording that is heard there, from `offset` on in even ticks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Span {
     start: u32,
     end: u32,
-    offset: u32,
+    offset: f64,
+    length: f64,
+}
+
+/// The Playlist's ticks as a recording goes through them: all as long as one is at the song's own tempo.
+struct Even(Option<(os_model::timeline::TempoMap, f64)>);
+
+impl Even {
+    fn new(s: &State) -> Even {
+        Even(pl::tempo_points(s).map(|map| (map, pl::secs_per_tick(s))))
+    }
+
+    fn of(&self, tick: u32) -> f64 {
+        self.0.as_ref().map_or(f64::from(tick), |(map, secs)| map.seconds(f64::from(tick)) / secs)
+    }
+
+    fn tick(&self, even: f64) -> Result<u32, String> {
+        let tick = self.0.as_ref().map_or(even, |(map, secs)| map.tick(even * secs)).round();
+        (tick <= f64::from(u32::MAX)).then_some(tick as u32).ok_or_else(|| "Recording exceeds the Playlist length".into())
+    }
 }
 
 /// Only the last revolution can be audible. Even thousands of loop passes reduce
 /// to at most two windows of the one recorded WAV, including a partial final pass.
-fn spans(start: u32, len: u32, looping: Option<(u32, u32)>) -> Result<Vec<Span>, String> {
-    if let Some((a, b)) = looping.filter(|&(a, b)| a <= start && start < b && len > b - start) {
+fn spans(clock: &Even, start: u32, len: f64, looping: Option<(u32, u32)>) -> Result<Vec<Span>, String> {
+    let span = |start: f64, length: f64, offset: f64| -> Result<Span, String> {
+        Ok(Span { start: clock.tick(start)?, end: clock.tick(start + length)?, offset, length })
+    };
+    let looping = looping.filter(|&(a, b)| a <= start && start < b).map(|(a, b)| (clock.of(a), clock.of(b)));
+    let start = clock.of(start);
+    if let Some((a, b)) = looping.filter(|&(_, b)| len > b - start) {
         let width = b - a;
-        let skip = len.saturating_sub(width);
-        let from = a + ((u64::from(start - a) + u64::from(skip)) % u64::from(width)) as u32;
+        let skip = (len - width).max(0.);
+        let from = a + (start - a + skip) % width;
         let first = b - from;
-        let rest = len - skip - first;
-        let mut result = Vec::with_capacity(2);
-        if rest > 0 {
-            result.push(Span {
-                start: a,
-                end: a + rest,
-                offset: skip + first,
-            });
-        }
-        result.push(Span {
-            start: from,
-            end: b,
-            offset: skip,
-        });
-        Ok(result)
+        let rest = [span(a, len - skip - first, skip + first), span(from, first, skip)];
+        // A pass that ends as the loop does leaves nothing of the next.
+        rest.into_iter().filter(|part| part.as_ref().map_or(true, |part| part.end > part.start)).collect()
     } else {
-        Ok(vec![Span {
-            start,
-            end: start
-                .checked_add(len)
-                .ok_or("Recording exceeds the Playlist length")?,
-            offset: 0,
-        }])
+        Ok(vec![span(start, len, 0.)?])
     }
 }
 
-fn edge(s: &State, ticks: u32) -> (f32, f32) {
-    let ms = 60000.0 / (s.tempo.max(1.) * f64::from(s.project.ppq.max(1)));
-    ((ms * f64::from(ticks) * 0.5).min(3.) as f32, 0.)
+fn edge(s: &State, c: &Clip) -> (f32, f32) {
+    ((pl::song_ms(s, c.position, f64::from(c.length)) * 0.5).min(3.) as f32, 0.)
 }
 
 /// Use the same source-time conversion as Playlist Slice, including slip and stretch.
@@ -193,7 +199,7 @@ fn edge(s: &State, ticks: u32) -> (f32, f32) {
 fn trim(s: &State, c: &Clip, a: u32, b: u32) -> Clip {
     let mut part = c.clone();
     let (left, right) = pl::window(s, c);
-    let at = |tick| left + pl::to_src(s, c.source, f64::from(tick - c.position));
+    let at = |tick| left + pl::clip_to_src(s, c, f64::from(tick - c.position));
     part.position = a;
     part.length = b - a;
     part.window = Some((
@@ -201,10 +207,10 @@ fn trim(s: &State, c: &Clip, a: u32, b: u32) -> Clip {
         if b == c.end() { right } else { at(b) },
     ));
     if a != c.position {
-        part.set_fade_in(Some(edge(s, part.length)));
+        part.set_fade_in(Some(edge(s, &part)));
     }
     if b != c.end() {
-        part.set_fade_out(Some(edge(s, part.length)));
+        part.set_fade_out(Some(edge(s, &part)));
     }
     part
 }
@@ -217,6 +223,7 @@ pub(crate) fn place(
     looping: Option<(u32, u32)>,
 ) -> Result<(), String> {
     let mut by_row = HashMap::new();
+    let clock = Even::new(s);
     for take in &takes {
         let d = &take.destination;
         if !writable(s, d.row, d.mixer) || by_row.contains_key(&d.row) {
@@ -226,9 +233,9 @@ pub(crate) fn place(
         s.playlist
             .wave(&path)
             .ok_or("Could not read the recorded WAV")?;
-        let length =
-            pl::audio_drop_length_for_window(s, take.frames as f64 / f64::from(rate), None);
-        by_row.insert(d.row, spans(start, length, looping)?);
+        let secs = take.frames as f64 / f64::from(rate);
+        let length = if clock.0.is_some() { secs / pl::secs_per_tick(s) } else { f64::from(pl::audio_drop_length_for_window(s, start, secs, None)) };
+        by_row.insert(d.row, spans(&clock, start, length, looping)?);
     }
     let mut keep = Vec::with_capacity(pl::clips(s).len() + takes.len() * 2);
     let mut edited = Vec::new();
@@ -343,11 +350,12 @@ pub(crate) fn place(
             let mut c = Clip::new(span.start, span.end - span.start, row, src);
             c.set_gain(1.);
             c.window = Some((
-                pl::to_src(s, src, f64::from(span.offset)),
-                pl::to_src(s, src, f64::from(span.offset + c.length)),
+                pl::to_src(s, src, span.offset),
+                pl::to_src(s, src, span.offset + span.length),
             ));
-            c.set_fade_in(Some(edge(s, c.length)));
-            c.set_fade_out(Some(edge(s, c.length)));
+            let edge = edge(s, &c);
+            c.set_fade_in(Some(edge));
+            c.set_fade_out(Some(edge));
             s.playlist.sel.push(pl::clips(s).len());
             pl::arr_mut(s).clips.push(c);
         }
@@ -467,14 +475,56 @@ fn replace_recording_loop_windows_match_latest_tick() {
             for t in 0..len {
                 expected[((start - 10 + t) % 7) as usize] = Some(t);
             }
-            for w in spans(start, len, Some((10, 17))).unwrap() {
+            for w in spans(&Even(None), start, f64::from(len), Some((10, 17))).unwrap() {
+                assert_eq!(w.length, f64::from(w.end - w.start));
                 for tick in w.start..w.end {
                     let slot = &mut actual[(tick - 10) as usize];
                     assert!(slot.is_none());
-                    *slot = Some(w.offset + tick - w.start);
+                    *slot = Some(w.offset as u32 + tick - w.start);
                 }
             }
             assert_eq!(actual, expected);
         }
+    }
+}
+
+/// A recording over an older one replaces as much of it as it lasts by the tempo points, and is heard to its end; round
+/// a loop the last revolution stays.
+#[test]
+fn replace_recording_lasts_its_time_by_the_tempo_points() {
+    let mut app = crate::app::App::new(None);
+    *app.state.project = crate::app::test_project();
+    app.state.tempo = 90.;
+    let s = &mut app.state;
+    let bar = s.project.bar_ticks();
+    pl::arr_mut(s).clips.clear();
+    pl::arr_mut(s).timeline.tempo = vec![os_model::timeline::TempoPoint { tick: 8 * bar, bpm: 180., ramp: false, ramp_end: None }];
+    let dir = tempfile::tempdir().unwrap();
+    // Sixteen bars, eight at each tempo, and takes of eight bars at 180 and of twelve.
+    let wave = |name: &str, secs: usize| {
+        let path = dir.path().join(name);
+        os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&path).unwrap(), 6000, &vec![0.25; secs * 12000]).unwrap();
+        path
+    };
+    pl::add_audio_clip_as(s, &wave("old.wav", 32).to_string_lossy(), 0, 0, "Arranger edit").unwrap();
+    s.project.channels.last_mut().unwrap().mixer_track = 1;
+    assert_eq!(pl::clips(s)[0].length, 16 * bar);
+    let take = |path: PathBuf, frames| Take { destination: Destination { row: 0, mixer: 1, name: "Vocal".into(), start: 8 * bar, length: 1, attached: false, color: None }, path, frames };
+    let found = |s: &State| {
+        let mut found: Vec<_> = pl::clips(s).iter().map(|c| (c.position, c.length, c.window.map(|(a, b)| (a.round(), b.round())).unwrap())).collect();
+        found.sort_by_key(|c| c.0);
+        found
+    };
+    place(s, vec![take(wave("take.wav", 11), 64_000)], 6000, 8 * bar, None).unwrap();
+    for _ in 0..2 {
+        assert_eq!(found(s), [(0, 8 * bar, (0., 21333.)), (8 * bar, 8 * bar, (0., 10667.))]);
+        pl::fit_audio(s);
+    }
+    crate::history::undo(s).unwrap();
+    // A revolution and a half: what was sung last over each bar.
+    place(s, vec![take(wave("loop.wav", 16), 96_000)], 6000, 8 * bar, Some((8 * bar, 16 * bar))).unwrap();
+    for _ in 0..2 {
+        assert_eq!(found(s), [(0, 8 * bar, (0., 21333.)), (8 * bar, 4 * bar, (10667., 16000.)), (12 * bar, 4 * bar, (5333., 10667.))]);
+        pl::fit_audio(s);
     }
 }

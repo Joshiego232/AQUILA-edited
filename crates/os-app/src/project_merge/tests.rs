@@ -210,6 +210,31 @@ fn menu_file_picker_merge_undo_redo_and_saved_project_reopen() {
     std::fs::remove_file(saved).unwrap();
 }
 
+/// A channel from another song gets a block of its own in this one's file, not a copy of the block that has its place.
+#[test]
+fn merged_channels_are_new_in_the_songs_file() {
+    let mut app = destination();
+    let saved = path("blocks").with_extension("lmn");
+    app.state.project.channels[1].envelopes[os_model::Envelope::VOLUME].enabled = true;
+    app.save_to(saved.clone());
+    let here = app.state.project.channels.len();
+    let project = os_flp::project::load(&os_flp::project::create(&source_project()).unwrap()).unwrap();
+    let source = fixture(project, path("blocks-source.lmn"));
+    let mut chosen = Selection::default();
+    chosen[Category::Arrangements as usize].insert(0);
+    let options = Options { samples: false, ..Options::default() };
+    let all = model::dependencies(&source.project, &chosen, &options);
+    let plan = model::prepare(&app.state, &source, &all, &options).unwrap();
+    let (merged, _) = model::merge(&app.state, app.state.project.clone(), &source, plan, &options).unwrap();
+    *app.state.project = merged;
+    app.save_to(saved.clone());
+    let reopened = Source::open(saved.clone()).unwrap().project;
+    let told = |p: &Project| p.channels.iter().map(|c| (c.name.clone(), c.kind, c.envelopes)).collect::<Vec<_>>();
+    assert!(app.state.project.channels.len() > here);
+    assert_eq!(told(&reopened), told(&app.state.project));
+    std::fs::remove_file(saved).unwrap();
+}
+
 #[test]
 fn merging_separate_tabs_and_media_leaves_destination_samples_intact() {
     let mut app = destination();

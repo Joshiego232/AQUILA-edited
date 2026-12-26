@@ -836,6 +836,7 @@ fn the_mixer_s_edits_are_undoable() {
         run(a, MCmd::Trim { non_empty: false });
     });
     // Arming is no step, and undoing the track's input leaves it armed (track-io.md §2.3).
+    a.state.mixer.recording.inputs.insert(2, crate::capture::Input { device: "Test ASIO".into(), asio: true, first: 0, stereo: true });
     let steps = a.state.session.history.at();
     run(&mut a, MCmd::ArmTrack(2, true));
     assert_eq!(a.state.session.history.at(), steps, "arming is no step");

@@ -38,6 +38,16 @@ pub(crate) fn stored(ch: &Channel) -> Vec<String> {
 }
 
 impl App {
+    /// The paths of row `row`: as the project stores them, and those its instrument plays now.
+    pub(crate) fn own_samples(&self, row: usize) -> Vec<String> {
+        let Some(ch) = self.state.project.channels.get(row) else { return Vec::new() };
+        let mut found = stored(ch);
+        if let Some(state) = self.plugins.drums_file_state(row).or_else(|| self.plugins.slicer_file_state(row)) {
+            found.extend(stored(&Channel { plugin_state: Some(state), ..ch.clone() }));
+        }
+        found
+    }
+
     /// The paths of row `row` go where `to` says, in the project and in the instrument that plays them. Whether any did.
     pub(crate) fn rename_own_samples(&mut self, row: usize, to: &mut dyn FnMut(&str) -> Option<String>) -> bool {
         let Some(ch) = self.state.project.channels.get(row).filter(|ch| drums::is_fpc(ch) || slicer::is_slicer(ch)) else { return false };
@@ -98,6 +108,67 @@ mod tests {
         app.delete_unused_ask();
         let crate::dialog::Body::Msg(m) = &app.state.dialogs.last().unwrap().body else { panic!() };
         assert_eq!(m.then, crate::dialog::Then::DeleteUnused(vec![dir.join("Samples/old.wav")]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A Mac opens a file whose name on the disk has other capitals, or its accents in pieces, by the name the song
+    /// knows: it is in use, and so is the song itself.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cleaning_up_knows_a_file_by_any_spelling() {
+        let dir = folder("spelling");
+        let mut app = song(&dir);
+        let samples = dir.join("Samples");
+        // A channel's own sample, a pad's and a slicer's.
+        std::fs::write(samples.join("Caffe\u{300}.wav"), wav(441)).unwrap();
+        let row = crate::app::add_channel(&mut app.state.project);
+        app.state.project.channels[row].sample_path = Some(text(&samples.join("Caff\u{e8}.wav")));
+        app.save_to(dir.join("Song.lmn"));
+        for (from, to) in [("Samples/hit.wav", "Samples/Hit.wav"), ("Samples/loop.wav", "Samples/LOOP.wav"), ("Song.lmn", "song.lmn")] { std::fs::rename(dir.join(from), dir.join(to)).unwrap(); }
+        // A disk that tells capitals apart holds other files under these names.
+        if samples.join("hit.wav").exists() {
+            assert_eq!(crate::project_files::unused_files(&dir, &app.used_files()), [samples.join("old.wav")]);
+            app.delete_unused_ask();
+            let crate::dialog::Body::Msg(m) = &app.state.dialogs.last().unwrap().body else { panic!() };
+            assert_eq!(m.then, crate::dialog::Then::DeleteUnused(vec![samples.join("old.wav")]));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Locate, in the import report, finds a file for what its row names: a pad's sample that two folders have, and the
+    /// recording that a tuned vocal was made of, not the render that the channel plays.
+    #[test]
+    fn locate_mends_pads_and_the_recordings_of_tuned_vocals() {
+        use crate::playlist::{run, Cmd};
+        let dir = folder("locate");
+        let mut app = song(&dir);
+        let there = ["A", "B"].map(|name| dir.join(name));
+        for d in &there {
+            std::fs::create_dir_all(d).unwrap();
+            for name in ["hit.wav", "take.wav"] { std::fs::write(d.join(name), wav(441)).unwrap(); }
+        }
+        std::fs::remove_file(dir.join("Samples/hit.wav")).unwrap();
+        let (row, render) = (crate::app::add_channel(&mut app.state.project), text(&dir.join("Samples/old.wav")));
+        app.state.project.channels[row].sample_path = Some(render.clone());
+        let channel = app.state.project.channels[row].index;
+        app.state.project.vocal_edits.push(os_model::vocal::Edit {
+            channel, source: text(&dir.join("Samples/take.wav")), source_hash: String::new(), rendered: render.clone(), render_key: String::new(),
+            rate: 44100, frames: 441, f0: Default::default(), notes: vec![], curve: vec![], timing: vec![], enabled: true, strength: 1., formant: 0.,
+        });
+        os_engine::sample::set_thread_search_folders(there.to_vec());
+        for name in ["hit.wav", "take.wav"] {
+            crate::import_report::options(&mut app);
+            let locate = app.state.playlist.popup.take().unwrap().items.into_iter().find(|i| i.label.starts_with(&format!("Locate {name} "))).expect(name).cmd;
+            run(&mut app, locate);
+            let picks: Vec<Cmd> = app.state.playlist.popup.take().expect("a choice").items.into_iter().map(|i| i.cmd).filter(|c| matches!(c, Cmd::UseMissingSample(..))).collect();
+            assert_eq!(picks.len(), 2, "{name}");
+            run(&mut app, picks[1].clone());
+        }
+        assert!(crate::missing::missing_samples(&app.state).is_empty());
+        let new = |name: &str| text(&there[1].join(name).canonicalize().unwrap());
+        assert_eq!(paths(&app)[0], new("hit.wav"));
+        let edit = &app.state.project.vocal_edits[0];
+        assert_eq!((&edit.source, &edit.rendered, app.state.project.channels[row].sample_path.as_ref()), (&new("take.wav"), &render, Some(&render)));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

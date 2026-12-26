@@ -12,8 +12,9 @@
 use crate::icon::ICONS;
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use os_model::timeline::TempoMap;
 use os_model::{
     target, AutoMode, AutoPoint, Arrangement, Automation, Channel, ChannelKind, Clip, ClipSource, PlaylistTrack, Rgb, TimeMarker,
 };
@@ -350,11 +351,11 @@ pub fn audio_fits(s: &crate::session::Session) -> Option<Fits> {
     if s.samples.wait {
         return None;
     }
-    let mut per = Fits::new();
+    let mut fits = Fits { clock: (s.project.ppq, s.project.bar().1, s.tempo().max(1.0)), ..Fits::default() };
     for a in &s.project.arrangements {
         for c in &a.clips {
             let ClipSource::Channel(ch) = c.source else { continue };
-            if per.contains_key(&ch) {
+            if fits.channels.contains_key(&ch) {
                 continue;
             }
             let fit = (source_kind(s, c.source) == PickKind::Audio)
@@ -362,10 +363,13 @@ pub fn audio_fits(s: &crate::session::Session) -> Option<Fits> {
                 .flatten()
                 .map(|x| (audio_ticks(s, x), sample_secs(s, x) * 1000.0))
                 .filter(|&(t, ms)| ms > 0.0 && t > 0.0 && t.is_finite());
-            per.insert(ch, fit);
+            fits.channels.insert(ch, fit);
+            if channel_of(s, ch).is_some_and(|x| x.sound.stretch_time().is_some()) {
+                fits.beats.insert(ch);
+            }
         }
     }
-    Some(per)
+    Some(fits)
 }
 
 /// The project's automatic crossfades were switched (`App::toggle_auto_crossfades`): turned off, the crossfades'
@@ -442,10 +446,23 @@ pub fn refit_pattern_clips(s: &mut crate::session::Session, n: u16, old: u32) {
 
 /// A clip's window in its source's unit (pattern ticks, audio ms, automation beats), filled in when unset.
 pub fn window(s: &crate::session::Session, c: &Clip) -> (f64, f64) {
-    c.window.unwrap_or_else(|| (0.0, to_src(s, c.source, f64::from(c.length))))
+    c.window.unwrap_or_else(|| (0.0, clip_to_src(s, c, f64::from(c.length))))
 }
 
-/// Ticks to the source's unit.
+/// The first `ticks` of clip `c` in its source's unit: an audio clip goes through its sample by the seconds that the
+/// Tempo track gives them there, but for a sample fitted to beats, which is stretched at the song's own tempo.
+pub fn clip_to_src(s: &crate::session::Session, c: &Clip, ticks: f64) -> f64 {
+    let ClipSource::Channel(ch) = c.source else { return to_src(s, c.source, ticks) };
+    if source_kind(s, c.source) != PickKind::Audio
+        || s.project.arrangement().is_none_or(|a| a.timeline.tempo.is_empty())
+        || channel_of(s, ch).is_none_or(|x| x.sound.stretch_time().is_some())
+    {
+        return to_src(s, c.source, ticks);
+    }
+    s.project.tempo_map(s.tempo()).seconds_in(c.position, ticks) * 1000.0 * audio_speed(s, c.source)
+}
+
+/// Ticks to the source's unit, for an audio clip at the song's own tempo.
 pub fn to_src(s: &crate::session::Session, src: ClipSource, ticks: f64) -> f64 {
     match source_kind(s, src) {
         PickKind::Pattern => ticks,
@@ -560,8 +577,8 @@ pub fn split(s: &mut crate::session::Session, i: usize, tick: u32) -> Option<usi
     }
     let (w0, w1) = play_window(s, &c);
     let left_len = tick - c.position;
-    let (rate, rev) = clip_rate(s, &c);
-    let cut = rate * f64::from(left_len);
+    let rev = clip_rate(s, &c).1;
+    let cut = clip_to_src(s, &c, f64::from(left_len)) * if source_kind(s, c.source) == PickKind::Audio { clip_pitch_speed(s, &c) } else { 1.0 };
     let mut left = c.clone();
     left.length = left_len;
     let mut right = c.clone();
@@ -836,6 +853,14 @@ pub fn fade_ms_per_tick(s: &crate::session::Session) -> f64 {
     secs_per_tick(s) * 1000.0
 }
 
+/// Milliseconds of the song that clip `c` lasts, by the Tempo track when it has points.
+pub fn clip_song_ms(s: &crate::session::Session, c: &Clip) -> f64 {
+    if s.project.arrangement().is_none_or(|a| a.timeline.tempo.is_empty()) {
+        return f64::from(c.length) * fade_ms_per_tick(s);
+    }
+    s.project.tempo_map(s.tempo()).seconds_in(c.position, f64::from(c.length)) * 1000.0
+}
+
 /// Whether a clip's fade-in (`out` false) or fade-out belongs to the automatic crossfades: the switch is on and the
 /// edge's bit is clear. Its length follows the overlaps, and a fade-out's tension too (spec: audio/audio-clips.md
 /// "Automatic crossfades"), so it has no tension handle of its own.
@@ -995,8 +1020,45 @@ pub fn pastel(seed: &str) -> Rgb {
     Rgb { r: r.round() as u8, g: g.round() as u8, b: b.round() as u8 }
 }
 
-/// Per audio channel, the whole sample in ticks and in ms; `None` for a channel whose sample is not loaded.
-pub type Fits = HashMap<u16, Option<(f64, f64)>>;
+/// What the song's audio clips last (`audio_fits`).
+#[derive(Debug, Clone, Default)]
+pub struct Fits {
+    /// Per audio channel, the whole sample in ticks at the song's own tempo and in ms; `None` for a channel whose
+    /// sample is not loaded.
+    pub channels: HashMap<u16, Option<(f64, f64)>>,
+    /// The channels whose sample is fitted to beats: it lasts them wherever it is, the others their seconds.
+    pub beats: HashSet<u16>,
+    /// The timebase, the steps per beat and the tempo that those ticks run at.
+    pub clock: (u16, u16, f64),
+}
+
+impl Fits {
+    /// The tempo map of arrangement `a`, when its Tempo track has points.
+    pub fn tempo(&self, a: &Arrangement) -> Option<TempoMap> {
+        let (ppq, steps, tempo) = self.clock;
+        (!a.timeline.tempo.is_empty()).then(|| TempoMap::new(ppq, steps, tempo, &a.timeline.tempo))
+    }
+
+    /// The ticks of clip `c` between its trims, at the song's own tempo or by the tempo `map` where it lies; `None`
+    /// when it is no audio clip or its sample is not loaded.
+    pub fn length(&self, c: &Clip, map: Option<&TempoMap>) -> Option<u32> {
+        let ClipSource::Channel(ch) = c.source else { return None };
+        let (t, ms) = self.channels.get(&ch).copied().flatten()?;
+        let (w0, w1) = c.window.unwrap_or((0.0, ms));
+        // Scaled from the whole length, so a point that falls on half a tick stays a tie and rounds up as in FL.
+        let tick = |w: f64| w * t / ms;
+        let own = tick(w1) - tick(w0);
+        let there = map.filter(|_| !self.beats.contains(&ch)).map(|map| {
+            let (ppq, steps, tempo) = self.clock;
+            map.ticks_in(c.position, own * 240.0 / (f64::from(ppq.max(1)) * f64::from(steps.max(1)) * tempo))
+        });
+        let len = match there {
+            Some(ticks) if (ticks - own).abs() > 1e-6 => ticks.round(),
+            _ => tick(w1).round() - tick(w0).round(),
+        };
+        Some(len.max(1.0) as u32)
+    }
+}
 
 /// The number a new group gets: the lowest from 1 up that none of `used` holds (§3a, checked in FL).
 pub fn free_group(used: &[u16]) -> u16 {
@@ -1033,17 +1095,14 @@ pub fn fit_all(s: &mut crate::session::Session) -> bool {
     true
 }
 
+/// Gives the audio clips of `arrangements` their lengths from `fits` (`fit_audio`), each by the tempo the song has where
+/// it lies. Returns whether one changed.
 pub fn fit_clips(arrangements: &mut [os_model::Arrangement], fits: &Fits) -> bool {
     let mut changed = false;
     for a in arrangements {
+        let map = fits.tempo(a);
         for c in &mut a.clips {
-            let ClipSource::Channel(ch) = c.source else { continue };
-            let Some(&Some((t, ms))) = fits.get(&ch) else { continue };
-            let (w0, w1) = c.window.unwrap_or((0.0, ms));
-            // Scaled from the whole length, so a point that falls on half a tick stays a tie and rounds up as in FL.
-            let tick = |w: f64| (w * t / ms).round();
-            let len = (tick(w1) - tick(w0)).max(1.0) as u32;
-            if c.length != len {
+            if let Some(len) = fits.length(c, map.as_ref()).filter(|&len| len != c.length) {
                 c.length = len;
                 changed = true;
             }

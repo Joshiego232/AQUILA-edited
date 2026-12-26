@@ -3132,6 +3132,7 @@ impl App {
             }
             // The saved file now holds the channels and mixer tracks in model order, and the plugins as written.
             settle_origins(&mut s.session.project);
+            s.session.history.written += 1;
             crate::project_plugins::adopt_saved(&mut s.session.project, &proj);
             for (track, index, original) in ml_dsp {
                 if let Some(slot) = s.session.project.mixer.iter_mut().find(|m| m.index == track)
@@ -3169,7 +3170,7 @@ impl App {
             self.smart_checkpoint();
         }
         let s = &mut self.state;
-        let keep = (s.session.project.clone(), s.session.path.clone(), s.session.file.clone(), s.message.take(), self.saved.clone(), s.session.plugin_edited);
+        let keep = (s.session.project.clone(), s.session.path.clone(), s.session.file.clone(), s.message.take(), self.saved.clone(), s.session.plugin_edited, s.session.history.written);
         // A copy is not the last used project (spec: ui/settings-choices.md "Miscellaneous: ... Startup project"), nor a
         // recent one (spec: ui/recent-projects.md §2).
         let (last, recent) = (crate::templates::last_kept(), crate::recent::list());
@@ -3182,7 +3183,7 @@ impl App {
             Some(m) if m.starts_with("Saved") => Ok(()),
             m => Err(m.map_or_else(String::new, |m| m.trim_start_matches("Save failed: ").to_string())),
         };
-        (*s.session.project, s.session.path, s.session.file, s.message, self.saved, s.session.plugin_edited) = keep;
+        (*s.session.project, s.session.path, s.session.file, s.message, self.saved, s.session.plugin_edited, s.session.history.written) = keep;
         Some(done)
     }
 
@@ -3524,7 +3525,7 @@ impl App {
             }
             Then::SaveImportReport=>{if let Some(path)=file{crate::import_report::save_report(self,&path);}},
             Then::ImportReport(page)=>{if let Reply::Button(a)=reply{crate::import_report::answer(self,page,a);}},
-            Then::RelinkSample(row,old)=>{if let Some(path)=file{crate::import_report::relink(self,row,&old,&path);}},
+            Then::RelinkSample(old)=>{if let Some(path)=file{crate::import_report::relink(self,&old,&path);}},
             Then::SampleFolder => {
                 if let Some(p) = file {
                     crate::missing::search(self, p);
@@ -4066,6 +4067,7 @@ impl App {
         if decoded && self.sync_samplers(Some(deadline)) && self.host_plugins(deadline) && self.loading.as_mut().is_some_and(|l| l.builds_done()) {
             self.loading = None;
             self.state.playlist.wave_wait = false;
+            crate::playlist::keep_what_was_heard(self);
             crate::layout::restore_project_plugins(self);
             // What was not found is listed now (spec: ui/project-loading.md §6).
             crate::missing::loaded(self);
@@ -7272,6 +7274,7 @@ impl App {
     pub fn preview_clip(&self, c: &os_model::Clip) {
         let mut p = crate::rack::play_project(&self.state);
         let mut clip = c.clone();
+        clip.length = crate::playlist::length_out_of_place(&self.state, c);
         clip.position = 0;
         clip.track = 0;
         clip.muted = false;

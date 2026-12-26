@@ -44,14 +44,11 @@ fn region_lines(s: &State, i: usize) -> Vec<u32> {
     let ss = &s.session;
     let Some(c) = clips(ss).get(i).cloned() else { return Vec::new() };
     let (w0, w1) = crate::playlist::play_window(ss, &c);
-    let (rate, rev) = crate::playlist::clip_rate(ss, &c);
-    if rate <= 0.0 {
-        return Vec::new();
-    }
+    let (speed, rev) = (crate::edit::playlist::clip_pitch_speed(ss, &c), c.reversed());
     let mut out: Vec<u32> = regions(ss, &c)
         .into_iter()
         .flat_map(|(a, b)| [a, b])
-        .map(|m| f64::from(c.position) + (if rev { w1 - m } else { m - w0 }) / rate)
+        .map(|m| f64::from(c.position) + crate::playlist::clip_ticks(s, &c, (if rev { w1 - m } else { m - w0 }) / speed))
         .filter(|&t| t > f64::from(c.position) && t < f64::from(c.end()))
         .map(|t| t.round() as u32)
         .filter(|&t| t > c.position && t < c.end())
@@ -105,6 +102,8 @@ pub fn chop(s: &mut State, idx: &[usize], unit: Unit, seed: u64) -> usize {
     let plan: Vec<(usize, Vec<u32>)> = idx.iter().map(|&i| (i, cuts(s, i, unit))).collect();
     let ppq = crate::edit::playlist::ppq(&s.session).max(1);
     arr_edit(s, ARRANGER_EDIT, |s| {
+        // The session cuts by the project's tempo, which is the one shown only after a save.
+        s.session.project.tempo = Some(s.tempo);
         let mut n = 0;
         let mut sel = s.playlist.sel.clone();
         for (i, ticks) in plan {

@@ -221,7 +221,11 @@ pub fn open(app: &mut App, anchor: usize) {
     let skipped = (!skipped.is_empty()).then(|| format!("Skipping clips · {}", skipped.join(" · ")));
     let tempo = s.tempo;
     let ppq = s.project.ppq;
-    let work = sources.clone();
+    let mut work = sources.clone();
+    for source in &mut work {
+        // Measured at the song's own tempo.
+        source.clip.length = pl::length_out_of_place(s, &source.clip);
+    }
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let result = (|| {
@@ -433,11 +437,16 @@ pub(crate) fn pieces(
     tempo: f64, ppq: u16,
 ) -> Vec<Clip> {
     let ticks_per_block = BLOCK_MS / 1000. * tempo / 60. * f64::from(ppq);
+    let map = pl::clip_tempo(s, original.source);
+    let ticks = |blocks: usize| map.as_ref().map_or_else(|| blocks as f64 * ticks_per_block,
+        |map| map.ticks_in(original.position, blocks as f64 * BLOCK_MS / 1000.));
+    // Source milliseconds in one of the song's.
+    let speed = pl::to_src(s, original.source, 1.) / (60000. / tempo / f64::from(ppq));
     let (w0, _) = pl::window(s, original);
     let mut pieces = Vec::new();
     for (start, end) in ranges(peaks, settings) {
-        let start = (start as f64 * ticks_per_block).floor().max(0.) as u32;
-        let end = (end as f64 * ticks_per_block)
+        let start = ticks(start).floor().max(0.) as u32;
+        let end = ticks(end)
             .ceil()
             .min(f64::from(original.length)) as u32;
         if end <= start {
@@ -450,22 +459,22 @@ pub(crate) fn pieces(
         let mut clip = original.clone();
         clip.position += start;
         clip.length = end - start;
-        let ms = |ticks| pl::to_src(s, original.source, f64::from(ticks));
+        let ms = |ticks| pl::clip_to_src(s, original, f64::from(ticks));
         clip.window = Some((w0 + ms(start), w0 + ms(end)));
         if !pieces.is_empty() {
             clip.set_id(0);
         }
-        let duration = ms(end - start) as f32;
+        let duration = (ms(end) - ms(start)) as f32;
         let [fade_in, fade_out] = settings.edge_fades.unwrap_or([settings.values[2], settings.values[4]]);
         let in_ms = if start == 0 {
             original.stored_fade_in().map_or(0., |v| v.0)
         } else {
-            (fade_in * ms(1) / (60000. / tempo / f64::from(ppq))) as f32
+            (fade_in * speed) as f32
         };
         let out_ms = if end == original.length {
             original.stored_fade_out().map_or(0., |v| v.0)
         } else {
-            (fade_out * ms(1) / (60000. / tempo / f64::from(ppq))) as f32
+            (fade_out * speed) as f32
         };
         clip.set_fade_in(Some((
             in_ms.min(duration / 2.),

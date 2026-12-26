@@ -1013,10 +1013,10 @@ impl Snap {
                     crate::playlist::crossfades_switched(s);
                 }
             }
-            // Rows past `from` go, then the step's own rows come back (the rack never goes empty).
+            // Rows past `from` go, then the step's own rows come back.
             Snap::Tail(t) => {
                 let Tail { from, chans, groups, filter, unsorted_at, sel, selected, modulation } = *t;
-                while s.project.channels.len() > from.max(1) {
+                while s.project.channels.len() > from {
                     crate::rack::remove_last(s);
                 }
                 if s.project.channels.len() == from {
@@ -1171,6 +1171,8 @@ fn from_session(snap: session_history::Snap) -> Snap {
 }
 
 pub fn end_sequence(s: &mut State, previous: History, name: &'static str) {
+    // Its first part was taken from the file of then, whatever is saved in between.
+    let written = previous.written;
     let mut snaps = s.history.take_sequence(previous).into_iter().map(from_session);
     let Some(first) = snaps.next() else { return };
     let snap = if name == CUSTOM_ACTION && matches!(first, Snap::MixerInsert { .. }) {
@@ -1179,6 +1181,7 @@ pub fn end_sequence(s: &mut State, previous: History, name: &'static str) {
         Snap::Steps(std::iter::once(first).chain(snaps).collect(), false)
     };
     record(s, name, snap);
+    if let Some(step) = s.history.steps.last_mut() { step.written = written; }
 }
 
 pub fn wrap_attached_instrument(s: &mut State, playlist: crate::playlist::Snapshot, n: u16, selected: u16) {
@@ -1428,12 +1431,15 @@ fn permitted(s: &State, i: usize) -> bool {
     }
 }
 fn swap_app(s: &mut State, i: usize, snap: Snap, redo: bool) {
+    let blocks = session_history::Blocks::before(&s.session, i);
     let opposite = to_session(snap.now(s));
     let expected = s.collaborating.then(|| Box::new(to_session(snap.clone())));
     snap.put(s);
+    if let Some(blocks) = blocks { blocks.keep(&mut s.session.project); }
     let h = &mut s.history;
     h.steps[i].snap = opposite;
     h.steps[i].expected = expected;
+    h.steps[i].written = h.written;
     h.after_app_swap(redo);
 }
 
@@ -1627,6 +1633,105 @@ mod tests {
             redo(s).unwrap();
             let names: Vec<_> = s.project.channels[start..].iter().map(|c| c.name.as_deref().unwrap()).collect();
             assert_eq!(names, ["One", "Two", "Three"]);
+        }
+    }
+
+    /// Each channel says which block of the song's file is its own, and none when the file has none for it.
+    fn know_their_blocks(app: &App) {
+        let file = os_flp::project::load(app.state.file.as_ref().unwrap()).unwrap();
+        let names = |p: &os_model::Project| p.channels.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+        for c in &app.state.project.channels {
+            let own = names(&file).iter().position(|n| *n == c.name);
+            assert_eq!(c.rack.origin.map(usize::from), own, "{:?} in {:?}", c.name, names(&file));
+        }
+    }
+
+    /// A step undone or done again after the song was saved: every channel goes back to its own place in the file, an
+    /// automation clip keeps its curve and a sampler its sound.
+    #[test]
+    fn undo_across_a_save_keeps_every_channel_in_its_own_block() {
+        let dir = tempfile::tempdir().unwrap();
+        let edits: [(&str, fn(&mut App)); 4] = [
+            ("Delete", |app| crate::rack::delete_step(app, &[0])),
+            ("Move", |app| { app.state.rack.select_only(1); crate::rack::move_selected(app, 1); }),
+            ("Clone", |app| crate::rack::clone_rows(app, &[0])),
+            // A step that the app itself puts back.
+            ("Add", |app| {
+                let s = &mut app.state;
+                let tail = Snap::Tail(Box::new(Tail::now(s, s.project.channels.len())));
+                record(s, "Add channel", tail);
+                let mut ch = s.project.channels[0].clone();
+                (ch.id, ch.name, ch.rack.origin) = (os_model::Id::NONE, Some("New".into()), None);
+                crate::rack::push_channel(s, ch);
+            }),
+        ];
+        for (name, edit) in edits {
+            let mut app = App::new(None);
+            app.state.session.project = crate::locked::Locked::new(crate::app::test_project());
+            app.state.project.channels.truncate(2);
+            app.state.project.automations.push(os_flp::project::new_automation(2, os_model::target::mixer(1, os_model::target::MIXER_VOLUME), 0.25, 8.0));
+            for name in ["Volume", "Pluck"] {
+                let row = crate::app::add_channel(&mut app.state.project);
+                app.state.project.channels[row].name = Some(name.into());
+            }
+            app.state.project.channels[2].kind = os_model::ChannelKind::Automation;
+            app.state.project.channels[3].sound.cutoff = 70;
+            app.state.project.channels[3].envelopes[os_model::Envelope::VOLUME].enabled = true;
+            let song = dir.path().join(format!("{name}.lmn"));
+            app.save_to(song.clone());
+            // What the file has of each channel, whatever order they are in.
+            let told = |p: &os_model::Project| p.channels.iter().map(|c| (c.name.clone(), c.kind, c.envelopes, c.sound.cutoff, p.automation(c.index).map(|a| (a.targets.clone(), a.points.clone())))).collect::<Vec<_>>();
+            let saved = |app: &mut App| {
+                app.save_to(song.clone());
+                let mut back = App::new(None);
+                back.open(song.clone());
+                assert_eq!(told(&back.state.project), told(&app.state.project), "{name}: {:?}", app.state.message);
+            };
+            let before = told(&app.state.project);
+            edit(&mut app);
+            app.state.session.control.settle(&mut app.state.session.project);
+            let after = told(&app.state.project);
+            assert_ne!(before, after, "{name}");
+            saved(&mut app);
+            for _ in 0..2 {
+                undo(&mut app.state).unwrap();
+                assert_eq!(told(&app.state.project), before, "{name}");
+                know_their_blocks(&app);
+                saved(&mut app);
+                redo(&mut app.state).unwrap();
+                assert_eq!(told(&app.state.project), after, "{name}");
+                know_their_blocks(&app);
+                saved(&mut app);
+            }
+            // A copy leaves the song's own file as it was: what is undone after it has its block there still.
+            app.save_copy(dir.path().join("Copy.lmn")).unwrap().unwrap();
+            undo(&mut app.state).unwrap();
+            know_their_blocks(&app);
+            redo(&mut app.state).unwrap();
+            crate::rack::delete_step(&mut app, &[0]);
+            app.save_copy(dir.path().join("Copy.lmn")).unwrap().unwrap();
+            undo(&mut app.state).unwrap();
+            know_their_blocks(&app);
+        }
+    }
+
+    /// The first channel of a song that began with none goes with its undo.
+    #[test]
+    fn undoing_a_songs_first_channel_leaves_none() {
+        let mut app = App::new(None);
+        app.start_no_tracks();
+        assert!(app.state.project.channels.is_empty());
+        for snap in [Snap::Rack(Box::new(RackSide::now(&app.state, 0))), Snap::Tail(Box::new(Tail::now(&app.state, 0))), Snap::Channel { row: 0, ch: None }] {
+            let s = &mut app.state;
+            record(s, "Add channel", snap);
+            crate::rack::push_channel(s, crate::app::test_project().channels[0].clone());
+            for _ in 0..2 {
+                undo(s).unwrap();
+                assert!(s.project.channels.is_empty());
+                redo(s).unwrap();
+                assert_eq!(s.project.channels.len(), 1);
+            }
+            undo(s).unwrap();
         }
     }
 

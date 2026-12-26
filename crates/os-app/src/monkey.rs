@@ -188,8 +188,8 @@ impl Walk {
     }
 }
 
-/// A song as its file has it: notes, clips and points by their place in time, no pattern with nothing in it, and what is
-/// left open as it is then taken.
+/// A song as its file has it: notes, clips and points by their place in time, curves by their channel, no pattern with
+/// nothing in it, and what is left open as it is then taken.
 fn in_the_files_order(mut song: os_model::Project) -> os_model::Project {
     song.main_volume.get_or_insert(12800);
     let unsorted = song.unsorted_group();
@@ -201,6 +201,7 @@ fn in_the_files_order(mut song: os_model::Project) -> os_model::Project {
         pattern.controls.sort_by_key(|c| c.position);
     }
     for arrangement in &mut song.arrangements { arrangement.clips.sort_by_key(|c| c.position); }
+    song.automations.sort_by_key(|a| a.channel);
     song
 }
 
@@ -268,6 +269,66 @@ fn monkey() {
         }
     }
     assert!(fell.is_empty(), "seeds that fell: {fell:?}");
+}
+
+/// The rack edited, undone, done again and saved at random, the song from nothing or with channels at first: whatever
+/// the order, each save's file holds the song as it is then.
+#[test]
+fn saves_among_undos_hold_the_song() {
+    use os_model::{target, Envelope, Note};
+    let dir = tempfile::tempdir().unwrap();
+    for seed in 1..=16u64 {
+        let mut rng = Rng::new(seed);
+        let mut app = App::new(None);
+        app.start_no_tracks();
+        if seed % 2 == 0 { app.state.session.project.channels = crate::app::test_project().channels; }
+        let song = dir.path().join(format!("{seed}.lmn"));
+        app.save_to(song.clone());
+        let mut done = Vec::new();
+        for _ in 0..60 {
+            let rows = app.state.project.channels.len();
+            let row = rng.below(rows);
+            done.push((rng.below(12), row));
+            match done.last().unwrap().0 {
+                0 | 1 => {
+                    // A sampler that sounds like no new one, with a note in a pattern that has a name.
+                    let s = &mut app.state;
+                    let (tail, number) = (crate::history::Snap::Tail(Box::new(crate::history::Tail::now(s, rows))), 1 + rng.below(3) as u16);
+                    let pattern = crate::history::Snap::Patterns { patterns: s.project.patterns.clone(), current: s.pattern };
+                    crate::history::record(s, "Add channel", crate::history::Snap::Several(vec![tail, pattern]));
+                    let mut ch = crate::app::test_project().channels[0].clone();
+                    ch.name = Some(format!("Sampler {}", done.len()));
+                    (ch.sound.cutoff, ch.envelopes[Envelope::VOLUME].enabled, ch.sound.sampler_flags) = (rng.below(256) as i32, true, Some(8));
+                    crate::rack::push_channel(s, ch);
+                    let pattern = crate::patterns::pat_mut(s, number);
+                    pattern.name.get_or_insert_with(|| format!("Pattern {number}"));
+                    pattern.notes.push(Note::step(rows as u16, 24));
+                    s.piano.dirty = true;
+                }
+                2 | 3 => {
+                    let on = if rows > 0 && rng.below(2) == 0 { target::channel(row as u16, target::CHANNEL_VOLUME) } else { target::mixer(1, target::MIXER_VOLUME) };
+                    let ch = crate::playlist::create_automation(&mut app.state, on, &format!("Clip {}", done.len()), 0.25);
+                    app.state.project.automation_mut(ch).unwrap().points[1].value = rng.below(100) as f64 / 100.0;
+                }
+                4 if rows > 1 => crate::rack::delete_step(&mut app, &[row]),
+                5 if rows > 1 => { app.state.rack.select_only(row); crate::rack::move_selected(&mut app, if row == 0 { 1 } else { -1 }); }
+                6 if rows > 0 => crate::rack::clone_rows(&mut app, &[row]),
+                7 | 8 => { crate::history::undo(&mut app.state); }
+                9 => { crate::history::redo(&mut app.state); }
+                _ => {
+                    app.save_to(song.clone());
+                    let file = os_flp::FlpFile::parse(&std::fs::read(&song).unwrap()).unwrap();
+                    let back = os_flp::project::load(&file).unwrap();
+                    let mut now = in_the_files_order((*app.state.session.project).clone());
+                    // What a save adds of its own.
+                    (now.info, now.work_time, now.data_folder) = (back.info.clone(), back.work_time, back.data_folder.clone());
+                    if let Some(where_) = different(&now, &back) { panic!("seed {seed}: {where_}, after {done:?}"); }
+                }
+            }
+            app.tick();
+            app.plugin_tick();
+        }
+    }
 }
 
 fn reason(e: &(dyn std::any::Any + Send)) -> String {

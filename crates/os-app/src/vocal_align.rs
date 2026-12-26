@@ -171,7 +171,8 @@ impl Batch {
         let tempo = s.project.tick_tempo(s.tempo);
         let ppq = s.project.ppq.max(1);
         if s.project.automations.iter().any(|a| a.targets.contains(&os_model::target::TEMPO)
-            && pl::clips(s).iter().any(|c| c.source == ClipSource::Channel(a.channel))) {
+            && pl::clips(s).iter().any(|c| c.source == ClipSource::Channel(a.channel)))
+            || inputs.iter().any(|v| pl::length_out_of_place(s, &v.clip) != v.clip.length) {
             return Err("Vocal Align currently requires a constant project tempo".into());
         }
         if !tempo.is_finite() || tempo <= 0. {

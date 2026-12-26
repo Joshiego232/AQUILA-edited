@@ -389,6 +389,18 @@ impl TempoMap {
         f64::from(s.point.tick) + ticks
     }
 
+    /// The seconds that `ticks` from `tick` on last; negative for those before it.
+    pub fn seconds_in(&self, tick: u32, ticks: f64) -> f64 {
+        let from = f64::from(tick);
+        self.seconds(from + ticks) - self.seconds(from)
+    }
+
+    /// The ticks that `seconds` from `tick` on take; negative for those before it.
+    pub fn ticks_in(&self, tick: u32, seconds: f64) -> f64 {
+        let from = f64::from(tick);
+        self.tick(self.seconds(from) + seconds) - from
+    }
+
     pub fn frame(&self, tick: u64, rate: u32) -> u64 {
         (self.seconds(tick as f64) * f64::from(rate)).round_ties_even() as u64
     }

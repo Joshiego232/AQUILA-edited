@@ -155,7 +155,7 @@ impl App {
                 let label=format!("{} - {}",i.device,i.label());
                 crate::capture::set_last_input(&i);
                 self.state.mixer.recording.inputs.insert(t,i);
-                self.state.mixer.recording.armed.insert(t);
+                self.set_armed(t,true);
                 audio_filter(); self.state.rec.armed=true; self.state.song_mode=true;
                 self.invalidate();
                 if let Err(e) = self.sync_input_monitor() { return Some(e); }
@@ -163,27 +163,32 @@ impl App {
             }
             None=> {
                 self.state.mixer.recording.inputs.remove(&t);
-                self.state.mixer.recording.armed.remove(&t); if self.state.mixer.recording.armed.is_empty() && Opt::Smart.on(){auto_filter();}
+                self.set_armed(t,false); if self.state.mixer.recording.armed.is_empty() && Opt::Smart.on(){auto_filter();}
                 self.invalidate(); self.sync_input_monitor().err()
             }
         }
     }
+    /// Record records track `t`, or no more; "Render armed tracks" writes the same ones.
+    fn set_armed(&mut self, t: u16, on: bool) {
+        let armed = &mut self.state.mixer.recording.armed;
+        if on { armed.insert(t); } else { armed.remove(&t); }
+        self.arm_tracks(&[t], on);
+    }
     /// Arms or disarms `tracks` to record; one without an input asks for it.
     pub(crate) fn arm_to_record(&mut self, tracks: &[u16], on: bool) -> Option<String> {
-        // The tracks that "Render armed tracks" writes are the same ones.
-        self.arm_tracks(tracks, on);
         tracks.iter().filter(|t| crate::mixer::track(&self.state, **t).is_some()).copied().collect::<Vec<_>>().into_iter()
             .fold(None, |said, t| if self.state.mixer.recording.armed.contains(&t) == on { said } else { self.arm_mixer_disk(t).or(said) })
     }
     pub(crate) fn arm_mixer_disk(&mut self,t:u16)->Option<String> {
         if crate::mixer::locked(&self.state, t) { return Some(crate::mixer::LOCK_MESSAGE.into()); }
         if self.audio_rec.is_some(){return Some("Stop the current take before changing its recording arm".into());}
-        if self.state.mixer.recording.armed.remove(&t) {
+        if self.state.mixer.recording.armed.contains(&t) {
+            self.set_armed(t,false);
             if self.state.mixer.recording.armed.is_empty() && Opt::Smart.on(){auto_filter();}
             self.invalidate(); return self.sync_input_monitor().err();
         }
         if crate::recording_pickup::settings(&self.state,t).point!=os_model::RecordingPoint::External {
-            self.state.mixer.recording.armed.insert(t);audio_filter();self.state.rec.armed=true;self.state.song_mode=true;
+            self.set_armed(t,true);audio_filter();self.state.rec.armed=true;self.state.song_mode=true;
             self.invalidate();return self.sync_input_monitor().err();
         }
         match self.state.mixer.recording.inputs.get(&t).cloned() {
@@ -368,6 +373,47 @@ mod tests {
         let take = pl::clips(&app.state).iter().find(|clip| crate::comping::parent(&app.state, clip.track) == Some(leader)).unwrap();
         assert!(take.muted && !pl::track_on(&app.state, take.track));
         assert_eq!(render(&app.state.project), all);
+    }
+
+    /// A track armed from its menu is recorded once, and what is said at the end is what happened. "Render armed tracks"
+    /// writes the tracks that Record records, however they were armed.
+    #[test]
+    fn an_armed_track_says_what_was_recorded() {
+        let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(None);
+        *app.state.project = crate::app::test_project();
+        (app.state.project.tempo, app.state.tempo) = (Some(120.), 120.);
+        app.state.project.data_folder = Some(os_model::DataFolder { choice: os_model::DataFolder::SPECIFIED, folder: dir.path().to_string_lossy().into_owned() });
+        let marked = |app: &App| crate::disk_rec_menu::armed_tracks(&app.state);
+        // Without an input there is nothing to record yet: it is asked for.
+        assert_eq!(app.arm_to_record(&[1, 2], true), None);
+        assert!(app.state.playlist.popup.take().is_some() && marked(&app).is_empty());
+        for t in [1, 2] { app.state.mixer.recording.inputs.insert(t, Input { device: "Test ASIO".into(), asio: true, first: 0, stereo: false }); }
+        app.arm_to_record(&[1, 2], true);
+        assert_eq!(marked(&app), [1, 2], "{:?}", app.state.message);
+        // Its record button takes one away again.
+        app.arm_mixer_disk(2);
+        assert_eq!((marked(&app), app.state.mixer.recording.armed.iter().copied().collect::<Vec<_>>()), (vec![1], vec![1]));
+        app.prepare_mixer_take().unwrap();
+        app.transport.pretend_at(0., true);
+        app.transport.pretend_seconds(0.);
+        app.record_tick();
+        crate::capture::push_inputs(true, 6000, |_, _| 0.25);
+        app.record_tick();
+        app.transport.stop();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while app.audio_rec.is_some() {
+            app.record_tick();
+            assert!(std::time::Instant::now() < until, "{:?}", app.state.message);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        app.record_tick();
+        assert!(app.track_rec.is_none());
+        assert!(app.state.message.as_deref().is_some_and(|m| m.starts_with("Recorded ")), "{:?}", app.state.message);
+        assert_eq!(pl::clips(&app.state).len(), 1);
+        app.arm_to_record(&[1], false);
+        assert!(marked(&app).is_empty());
     }
 
     #[test]
