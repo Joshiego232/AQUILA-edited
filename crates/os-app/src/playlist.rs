@@ -2752,6 +2752,13 @@ fn placement_locked(s: &State, clip: &Clip) -> bool {
     track_info(s, clip.track).is_some_and(|track| track.locked) || clip_position_locked(s, clip)
 }
 
+const FROZEN_EDIT_MESSAGE: &str = "Unlock or unfreeze the affected tracks before moving a region.";
+
+fn frozen_clip(s: &State, clip: &Clip) -> bool {
+    source_kind(s, clip.source) != PickKind::Automation
+        && track_info(s, clip.track).is_some_and(|track| track.frozen.is_some())
+}
+
 /// Delete clips by index (selection indices are remapped). They ripple away (spec: ui/animations.md §4.10).
 pub fn delete(s: &mut State, mut idx: Vec<usize>) {
     idx = compound::linked_selection(s, idx);
@@ -2932,6 +2939,10 @@ pub fn clone_clips(s: &mut State, orig: &[(usize, Clip)]) -> Vec<(usize, Clip)> 
     for (i, o) in orig {
         let i = *i;
         if let Some(c)=arr_mut(s).clips.get_mut(i){c.position=o.position;c.track=o.track;}
+    }
+    if orig.iter().any(|(_, c)| frozen_clip(s, c)) {
+        s.message = Some(FROZEN_EDIT_MESSAGE.into());
+        return Vec::new();
     }
     let indices = copy_indices(s, orig.iter().map(|&(i, _)| i).collect());
     if let Err(message) = crate::clip_effects::check_placements(s, indices.iter().map(|&i| clips(s)[i].source)) {
@@ -3373,6 +3384,10 @@ pub fn duplicate(s: &mut State) {
     let idx = copy_indices(s, targets(s));
     let cs: Vec<Clip> = idx.iter().filter_map(|&i| clips(s).get(i).cloned()).collect();
     let (Some(a), Some(b)) = (cs.iter().map(|c| c.position).min(), cs.iter().map(Clip::end).max()) else { return };
+    if cs.iter().any(|c| frozen_clip(s, c)) {
+        s.message = Some(FROZEN_EDIT_MESSAGE.into());
+        return;
+    }
     if let Err(message) = crate::clip_effects::check_placements(s, cs.iter().map(|c| c.source)) {
         s.message = Some(message.into());
         return;
@@ -3428,10 +3443,14 @@ pub fn paste(s: &mut State) {
             let rank = dest + rows.rank(clip.track) - first_row;
             if rank >= TRACKS { return; }
             clip.track = rows.row(rank.into());
-            if rows.strip(clip.track) || track_info(s, clip.track).is_some_and(|t| t.locked || t.frozen.is_some()) {
+            if rows.strip(clip.track) || track_info(s, clip.track).is_some_and(|t| t.locked) {
                 return;
             }
         }
+    }
+    if placed.iter().any(|(_, clip)| frozen_clip(s, clip)) {
+        s.message = Some(FROZEN_EDIT_MESSAGE.into());
+        return;
     }
     snapshot_placement(s, "Playlist edit", placed.iter().map(|(_, clip)| clip.source));
     let start = clips(s).len();
@@ -3457,6 +3476,10 @@ pub fn insert_space(s: &mut State) -> (u32, u32) {
     let (r0, r1) = s.project.playlist_loop.filter(|r| r.1 > r.0).unwrap_or_else(|| (s.playlist.pos, s.playlist.pos + bar(s)));
     if clips(s).iter().any(|clip| clip.end() > r0 && placement_locked(s, clip)) {
         s.message = Some(CLIP_LOCK_MESSAGE.into());
+        return (r0, r0);
+    }
+    if clips(s).iter().any(|clip| clip.end() > r0 && frozen_clip(s, clip)) {
+        s.message = Some(FROZEN_EDIT_MESSAGE.into());
         return (r0, r0);
     }
     let len = r1 - r0;
@@ -3489,6 +3512,10 @@ pub fn delete_space(s: &mut State) -> bool {
     let Some((r0, r1)) = s.project.playlist_loop.filter(|r| r.1 > r.0) else { return false };
     if clips(s).iter().any(|clip| clip.end() > r0 && placement_locked(s, clip)) {
         s.message = Some(CLIP_LOCK_MESSAGE.into());
+        return false;
+    }
+    if clips(s).iter().any(|clip| clip.end() > r0 && frozen_clip(s, clip)) {
+        s.message = Some(FROZEN_EDIT_MESSAGE.into());
         return false;
     }
     let len = r1 - r0;
@@ -6607,6 +6634,10 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
                     return compound::press(app, id, track, start);
                 }
                 // FL's name for placing the current source's clip (spec: ui/settings-choices.md "Undo history").
+                if track_info(s, track).is_some_and(|t| t.frozen.is_some()) && source_kind(s, source(s)) != PickKind::Automation {
+                    s.message = Some(FROZEN_EDIT_MESSAGE.into());
+                    return;
+                }
                 if let Err(message) = crate::clip_effects::check_placements(s, [source(s)]) {
                     s.message = Some(message.into());
                     return;
@@ -6759,6 +6790,10 @@ pub(crate) fn paint_to(app: &mut App, g: &PGeom, template: &Clip, visited: [i64;
         *span = [first.min(visited[0]), last.max(visited[1])];
     }
     let s = &mut app.state;
+    if frozen_clip(s, template) {
+        s.message = Some(FROZEN_EDIT_MESSAGE.into());
+        return;
+    }
     let initial_count = clips(s).len();
     let repaint_playlist = s.playlist_motion.borrow().active();
     let repaint_workspace = crate::attached_mixer::active(s) || !pattern;
@@ -7021,8 +7056,10 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
                 if crate::attached_mixer::active(s) {
                     !attached_destination_editable(s, &g.rows, row)
                 } else {
-                    (is_automation(s, clip) || compound::is_collapsed(s, clip)) && (g.rows.strip(row)
-                        || track_info(s, row).is_some_and(|t| t.locked || t.frozen.is_some()))
+                    let frozen = track_info(s, row).is_some_and(|t| t.frozen.is_some());
+                    (frozen && (source_kind(s, clip.source) != PickKind::Automation || compound::is_collapsed(s, clip)))
+                        || (is_automation(s, clip) || compound::is_collapsed(s, clip))
+                            && (g.rows.strip(row) || track_info(s, row).is_some_and(|t| t.locked))
                 }
             }) {
                 dk = 0;

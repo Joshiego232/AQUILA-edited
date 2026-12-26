@@ -266,9 +266,12 @@ pub fn unfreeze(s: &mut State, row: u16) -> String {
     let Some(original) = pl::track_info(s, row).and_then(|t| t.frozen.clone()) else {
         return "This track is not frozen".into();
     };
+    let original: Vec<_> = original.into_iter().filter(|c| !automation(&s.project, c)).collect();
+    let kept_auto: Vec<_> = pl::clips(s).iter().filter(|c| c.track == row && automation(&s.project, c)).cloned().collect();
     pl::snapshot_as(s, "Unfreeze track");
     let a = pl::arr_mut(s);
     a.clips.retain(|c| c.track != row);
+    a.clips.extend(kept_auto);
     a.clips.extend(original.into_iter().map(|c| Clip { track: row, ..c }));
     a.tracks[row as usize].frozen = None;
     s.playlist.sel.clear();
@@ -675,6 +678,38 @@ mod tests {
             (restored.position, restored.length, restored.source, restored.window),
             (source[0].position, source[0].length, source[0].source, source[0].window)
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn frozen_track_refuses_late_edits_and_keeps_automation() {
+        let (mut app, dir) = fixture("freeze-edits");
+        let source = pl::clips(&app.state).to_vec();
+        app.render_track(0, Mode::Freeze);
+        finish(&mut app);
+        let frozen = pl::clips(&app.state).to_vec();
+        assert!(pl::track_info(&app.state, 0).unwrap().frozen.is_some());
+        app.state.project.playlist_loop = Some((0, 48));
+        pl::insert_space(&mut app.state);
+        assert!(app.state.message.as_deref().is_some_and(|m| m.contains("unfreeze")), "{:?}", app.state.message);
+        assert_eq!(pl::clips(&app.state), frozen);
+        app.state.playlist.sel = (0..frozen.len()).collect();
+        pl::duplicate(&mut app.state);
+        assert!(app.state.message.as_deref().is_some_and(|m| m.contains("unfreeze")), "{:?}", app.state.message);
+        assert_eq!(pl::clips(&app.state), frozen);
+        assert!(!pl::delete_space(&mut app.state));
+        assert!(app.state.message.as_deref().is_some_and(|m| m.contains("unfreeze")), "{:?}", app.state.message);
+        assert_eq!(pl::clips(&app.state), frozen);
+        crate::history::undo(&mut app.state).unwrap();
+        assert_eq!(pl::clips(&app.state), source);
+        assert!(pl::track_info(&app.state, 0).unwrap().frozen.is_none());
+        crate::history::redo(&mut app.state).unwrap();
+        app.state.project.channels[1].kind = ChannelKind::Automation;
+        let curve = Clip::new(0, 48, 0, ClipSource::Channel(1));
+        pl::arr_mut(&mut app.state).clips.push(curve.clone());
+        assert!(unfreeze(&mut app.state, 0).starts_with("Track unfrozen"));
+        assert!(pl::clips(&app.state).iter().any(|c| *c == curve), "automation must survive unfreeze");
+        let restored: Vec<_> = pl::clips(&app.state).iter().filter(|c| c.track == 0 && !automation(&app.state.project, c)).cloned().collect();
+        assert_eq!(restored, source);
         let _ = std::fs::remove_dir_all(dir);
     }
     #[test]
