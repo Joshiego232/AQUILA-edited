@@ -154,3 +154,72 @@ BYP	HORS	ANUL	AUS	DESL	ESCL	우회	スルー	旁通
 OPEN	OUVRE	ABRIR	ÖFFNEN	ABRIR	APRI	열기	開く	打开
 Choose headphones — searchable correction profiles for monitoring only	Choisir un casque — profils de correction avec recherche, uniquement pour l’écoute	Elegir auriculares — perfiles de corrección con búsqueda solo para escucha	Kopfhörer wählen — durchsuchbare Korrekturprofile nur zum Abhören	Escolher fones — perfis de correção pesquisáveis apenas para monitoração	Scegli cuffie — profili di correzione ricercabili solo per l’ascolto	헤드폰 선택 — 검색 가능한 보정 프로필, 모니터링 전용	ヘッドフォンを選択 — 検索可能な補正プロファイル、モニター専用	选择耳机 — 可搜索的校正配置文件，仅用于监听
 Click to choose headphones. Monitoring only; never exported.	Cliquez pour choisir un casque. Écoute seule ; jamais exporté.	Haz clic para elegir auriculares. Solo escucha; nunca se exporta.	Klicken, um Kopfhörer zu wählen. Nur Abhöre; wird nie exportiert.	Clique para escolher fones. Só monitoração; nunca exportado.	Fai clic per scegliere le cuffie. Solo ascolto; mai esportato.	클릭하여 헤드폰 선택. 모니터링 전용이며 내보내지 않습니다.	クリックしてヘッドフォンを選択。モニター専用で書き出されません。	点击选择耳机。仅用于监听；从不导出。
+Console	Console	Consola	Konsole	Console	Console	콘솔	コンソール	控制台
+Mix	Mix	Mezcla	Mix	Mix	Mix	믹스	ミックス	混合
+Mix Assistant	Assistant mix	Asistente de mezcla	Mix-Assistent	Assistente de mixagem	Assistente mix	믹스 어시스턴트	ミックスアシスタント	混音助手
+Details	Détails	Detalles	Details	Detalhes	Dettagli	세부	詳細	详细
+Compact	Compact	Compacto	Kompakt	Compacto	Compatto	컴팩트	コンパクト	紧凑
+{count} tracks selected	{count} pistes sélectionnées	{count} pistas seleccionadas	{count} Spuren ausgewählt	{count} faixas selecionadas	{count} tracce selezionate	{count}개 트랙 선택됨	{count} トラックを選択	已选择 {count} 个轨道
+Pan	Pan	Pan	Pan	Pan	Pan	팬	パン	声像
+MIX BUS	BUS MIX	BUS MIX	MIX-BUS	BUS MIX	MIX BUS	믹스 버스	ミックスバス	混音总线
+Master	Maître	Maestro	Master	Mestre	Master	마스터	マスター	主通道
+Bus {n}	Bus {n}	Bus {n}	Bus {n}	Bus {n}	Bus {n}	버스 {n}	バス {n}	总线 {n}
+STRIP	TRANCHE	TIRA	KANAL	FAIXA	CANALE	스트립	ストリップ	通道条
+MIC PRE	PRÉ MIC	PRE MIC	MIKRO-PRE	PRÉ MIC	PRE MIC	마이크 프리	マイクプリ	话放
+PRE	PRÉ	PRE	VOR	PRÉ	PRE	프리	プリ	话放
+Standard	Normal	Normal	Normal	Normal	Normale	기본	標準	标准
+LOW CUT	COUPE-BAS	CORTE BAJOS	TIEFCUT	CORTE GRAVE	FILTRO	로우컷	ローカット	低切
+DRIVE	GAIN	GANANCIA	TREIBER	GANHO	SPINTA	드라이브	ドライブ	驱动
+HIGH	AIGU	AGUDOS	HÖHEN	AGUDOS	ALTI	고음	高域	高频
+MID	MÉDIUM	MEDIOS	MITTEN	MÉDIOS	MEDI	중음	中域	中频
+LOW	BAS	GRAVES	TIEFEN	GRAVES	BASSI	저음	低域	低频
+Comp	Comp	Comp	Komp	Comp	Comp	콤프	コンプ	压缩
+TUNE	ACCORD	AFINA	STIMME	AFINA	INTONA	튜닝	チューン	调音
+GATE	PORTE	PUERTA	TOR	PORTÃO	PORTA	게이트	ゲート	门限
+TAME	CALME	DOMA	ZÄHMEN	DOMA	DOMA	완화	なだめ	柔化
+Hard	Dur	Duro	Hart	Duro	Duro	강	強	硬
+Soft	Doux	Suave	Weich	Suave	Morbido	약	弱	软
+Tube	Lampes	Válvula	Röhre	Válvula	Valvola	진공관	真空管	电子管
+Tape	Bande	Cinta	Band	Fita	Nastro	테이프	テープ	磁带
+Clip	Crête	Recorte	Grenze	Corte	Taglio	클립	クリップ	削波
+Listening	Écoute	Escuchando	Hört zu	Ouvindo	Ascolto	듣는 중	聴取中	聆听中
+Learn	Apprendre	Aprender	Lernen	Aprender	Impara	학습	学習	学习
+OUT	HORS	FUERA	AUS	FORA	FUORI	꺼짐	オフ	关闭
+MONITORING	ÉCOUTE	MONITOREO	ABHÖREN	MONITOR	MONITORAGGIO	모니터링	モニター	监听
+Monitor only	Écoute seule	Solo escucha	Nur Abhöre	Só monitor	Solo monitor	듣기만	モニターのみ	仅监听
+PHONES ON	CASQUE OUI	AURIC. SÍ	KOPFL. AN	FONES SIM	CUFFIE SÌ	헤드폰 켬	ヘッドホン オン	耳机 开
+PHONES OFF	CASQUE NON	AURIC. NO	KOPFL. AUS	FONES NÃO	CUFFIE NO	헤드폰 끔	ヘッドホン オフ	耳机 关
+MASTER ASSIST	AIDE MASTER	AYUDA MASTER	MASTER-HILFE	AJUDA MASTER	AIUTO MASTER	마스터 보조	マスター補助	主控助手
+MASTER ASSISTANT	ASSISTANT MASTER	ASISTENTE MASTER	MASTER-ASSISTENT	ASSISTENTE MASTER	ASSISTENTE MASTER	마스터 어시스턴트	マスターアシスタント	主控助手
+Custom strip	Tranche personnalisée	Tira personalizada	Eigener Strip	Strip personalizado	Strip personalizzata	사용자 스트립	カスタムストリップ	自定义通道条
+Vox strip	Tranche Vox	Tira Vox	Vox-Strip	Strip Vox	Strip Vox	보컬 스트립	ボーカルストリップ	人声通道条
+Standard (FL-style)	Normal (style FL)	Normal (estilo FL)	Normal (FL-Stil)	Normal (estilo FL)	Normale (stile FL)	표준 (FL 스타일)	標準 (FL スタイル)	标准 (FL 风格)
+Vox (Custom + DS)	Vox (perso + DS)	Vox (perso + DS)	Vox (eigen + DS)	Vox (perso + DS)	Vox (perso + DS)	보컬 (사용자 + DS)	ボーカル (カスタム + DS)	人声 (自定义 + DS)
+CUSTOM STRIP	STRIP PERSO	TIRA PERSO	EIGENER STRIP	STRIP PERSO	STRIP PERSO	사용자 스트립	カスタム	自定义
+VOX STRIP	STRIP VOX	TIRA VOX	VOX-STRIP	STRIP VOX	STRIP VOX	보컬 스트립	ボーカル	人声通道条
+XL	XL	XL	XL	XL	XL	XL	XL	XL
+XXL	XXL	XXL	XXL	XXL	XXL	XXL	XXL	XXL
+XL Wide	XL Large	XL Ancho	XL Breit	XL Largo	XL Largo	XL 넓게	XL ワイド	XL 宽
+XL Extra Wide	XL Très large	XL Muy ancho	XL Extrabreit	XL Muito largo	XL Molto largo	XL 매우 넓게	XL 超ワイド	XL 超宽
+XXL Wide	XXL Large	XXL Ancho	XXL Breit	XXL Largo	XXL Largo	XXL 넓게	XXL ワイド	XXL 宽
+XXL Extra Wide	XXL Très large	XXL Muy ancho	XXL Extrabreit	XXL Muito largo	XXL Molto largo	XXL 매우 넓게	XXL 超ワイド	XXL 超宽
+Off	Désactivé	Desactivado	Aus	Desativado	Disattivo	꺼짐	オフ	关闭
+On	Activé	Activado	An	Ativado	Attivo	켜짐	オン	开
+Insert Effects	Effets d’insert	Efectos de insert	Insert-Effekte	Efeitos de insert	Effetti di insert	인서트 이펙트	インサートエフェクト	插入效果
+BUS / OUTPUT	BUS / SORTIE	BUS / SALIDA	BUS / AUSGANG	BUS / SAÍDA	BUS / USCITA	버스 / 출력	バス / 出力	总线 / 输出
+DRUM	BATT.	BAT.	DRUM	BAT.	BATT.	드럼	ドラム	鼓
+INST	INST.	INST.	INST.	INST.	STRUM.	악기	音源	乐器
+VOX	VOIX	VOZ	VOX	VOZ	VOCE	보컬	ボーカル	人声
+BUS	BUS	BUS	BUS	BUS	BUS	버스	バス	总线
+ALL FX	TOUT FX	TODO FX	ALLE FX	TUDO FX	TUTTI FX	모든 FX	全FX	全部 FX
+FX OFF	FX COUPÉ	FX APAG	FX AUS	FX DESL	FX SPENTO	FX 끔	FX オフ	FX 关
+Waves: tested  ·  UAD: supported, untested	Waves : testés  ·  UAD : pris en charge, non testés	Waves: probados  ·  UAD: compatibles, sin probar	Waves: getestet  ·  UAD: unterstützt, ungetestet	Waves: testados  ·  UAD: compatíveis, não testados	Waves: testati  ·  UAD: supportati, non testati	Waves: 검증됨  ·  UAD: 지원됨, 미검증	Waves: 検証済み  ·  UAD: 対応、未検証	Waves：已测试  ·  UAD：支持，未测试
+Post	Après	Luego	Nach	Pós	Dopo	후	後	后
+Pre	Avant	Antes	Vor	Pré	Prima	전	前	前
+EQ On	EQ Oui	EQ Sí	EQ An	EQ Sim	EQ Sì	EQ 켬	EQ オン	EQ 开
+EQ Off	EQ Non	EQ No	EQ Aus	EQ Não	EQ No	EQ 끔	EQ オフ	EQ 关
+Open EQ	Ouvrir EQ	Abrir EQ	EQ öffnen	Abrir EQ	Apri EQ	EQ 열기	EQを開く	打开 EQ
+Bypass	Inactif	Anular	Umgehen	Desviar	Escludi	우회	バイパス	旁通
++ Add slot	+ Nouveau slot	+ Añadir ranura	+ Slot hinzufügen	+ Adicionar slot	+ Nuovo slot	+ 슬롯 추가	+ スロット追加	+ 添加插槽
+Collapse	Réduire	Contraer	Einklappen	Recolher	Comprimi	접기	折りたたむ	折叠
+Expand	Développer	Expandir	Ausklappen	Expandir	Espandi	펼치기	展開	展开

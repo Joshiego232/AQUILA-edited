@@ -277,4 +277,22 @@ mod deeper_tests {
         }
         assert_eq!(Language(0).text("Remove collection"), "Remove collection");
     }
+
+    #[test]
+    fn modern_mixer_words_translate_in_every_interface_language() {
+        for words in [
+            "All FX", "ALL FX", "FX OFF", "Slot", "ON", "OFF", "BYP", "OPEN", "Post", "Pre",
+            "EQ On", "EQ Off", "Open EQ", "Bypass", "{count} tracks selected", "Standard",
+            "LOW CUT", "DRIVE", "HIGH", "MID", "LOW", "TUNE", "GATE", "TAME", "Hard", "Soft",
+            "Tube", "Tape", "Clip", "Listening", "Learn", "OUT", "MONITORING", "Monitor only",
+            "PHONES ON", "PHONES OFF", "MASTER ASSIST", "MASTER ASSISTANT", "CUSTOM STRIP",
+            "VOX STRIP", "BUS / OUTPUT", "+ Add slot", "Collapse", "Expand", "Mix Assistant",
+            "Insert Effects", "Click to choose headphones. Monitoring only; never exported.",
+            "Choose headphones — searchable correction profiles for monitoring only",
+        ] {
+            for i in 1..9 {
+                assert_ne!(Language(i).text(words), words, "missing translation for {words}, language {i}");
+            }
+        }
+    }
 }
