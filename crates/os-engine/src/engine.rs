@@ -2732,7 +2732,7 @@ impl Engine {
                 let (beats, steps) = project.bar();
                 (beats.saturating_mul(steps), 16)
             }),
-            out: Vec::with_capacity(8192),
+            out: Vec::with_capacity(crate::practice::max_frames(rate) * 2),
             speed_ratio: project.varispeed_ratio(),
             varispeed: crate::varispeed::Varispeed::new(project.varispeed_ratio()),
             practice: crate::practice::Practice::new(rate),

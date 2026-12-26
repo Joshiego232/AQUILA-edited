@@ -48,6 +48,11 @@ impl Switch {
     }
 }
 
+/// The most frames one [`Practice::process`] call produces at any speed.
+pub(crate) fn max_frames(rate: u32) -> usize {
+    (rate as usize).max(16384)
+}
+
 /// Streaming time/pitch processor wrapping Signalsmith Stretch with pre-allocated buffers and 10 ms neutral crossfades.
 pub(crate) struct Practice {
     rate: u32,
@@ -62,6 +67,8 @@ pub(crate) struct Practice {
     mix_target: f32,
     phase: f64,
     last_semi: i8,
+    /// Output frames still to play from the plain sound while the stretcher comes alive.
+    warm: usize,
 }
 
 impl Practice {
@@ -69,7 +76,7 @@ impl Practice {
         let rate = rate.max(1);
         let mut stream = os_dsp::stretch::Stream::new(rate);
         // Reserve one full second of stereo output (covers 0.5 s blocks even at 0.5x speed).
-        let max_out = (rate as usize).max(16384);
+        let max_out = max_frames(rate);
         stream.reserve(max_out);
         let lead = vec![0.0f32; stream.lead() * 2];
         let fade_len = ((f64::from(rate) * 0.010).round() as usize).max(1);
@@ -86,6 +93,7 @@ impl Practice {
             mix_target: 0.0,
             phase: 0.0,
             last_semi: 0,
+            warm: 0,
         }
     }
 
@@ -104,6 +112,7 @@ impl Practice {
         self.mix_target = 0.0;
         self.phase = 0.0;
         self.last_semi = 0;
+        self.warm = 0;
     }
 
     pub fn process(&mut self, audio: &mut Vec<f32>, speed: f64, semitones: i8) {
@@ -120,7 +129,8 @@ impl Practice {
         }
 
         if !self.active {
-            // Entering practice mode from neutral: prime from pre-zeroed lead and fade in over 10 ms.
+            // Entering practice mode from neutral: prime from pre-zeroed lead, play the plain sound until the
+            // stretcher's latency has passed, then fade in over 10 ms.
             self.active = true;
             self.mix = 0.0;
             self.mix_target = 1.0;
@@ -128,6 +138,8 @@ impl Practice {
             self.last_semi = semitones;
             self.stream.start(&self.lead, speed);
             self.stream.set_transpose(2.0f64.powf(f64::from(semitones) / 12.0));
+            let lead_frames = self.stream.lead() as f64;
+            self.warm = self.stream.delay() + (lead_frames / speed).ceil() as usize;
         } else if neutral {
             self.mix_target = 0.0;
         } else {
@@ -170,6 +182,12 @@ impl Practice {
         if need_dry {
             let step = 1.0 / self.fade_len as f32;
             for i in 0..out_frames {
+                if self.warm > 0 {
+                    self.warm -= 1;
+                    audio[2 * i] = self.dry[2 * i];
+                    audio[2 * i + 1] = self.dry[2 * i + 1];
+                    continue;
+                }
                 let m = self.mix;
                 audio[2 * i] = self.dry[2 * i] * (1.0 - m) + self.left[i] * m;
                 audio[2 * i + 1] = self.dry[2 * i + 1] * (1.0 - m) + self.right[i] * m;
@@ -315,6 +333,67 @@ mod tests {
         let step = max_step(&out);
         assert!(step <= plain_step * 2.5, "click detected: step={step} plain_step={plain_step}");
         assert!(!p.active, "returned cleanly to neutral after fade-out");
+    }
+
+    /// RMS of every full 10 ms window of a 440 Hz tone after the switch: the deepest one, in dB under the plain tone.
+    fn deepest_drop_db(before: (f64, i8), after: (f64, i8)) -> f64 {
+        let rate = 48000u32;
+        let amp = 0.5f32;
+        let plain_rms = f64::from(amp) / std::f64::consts::SQRT_2;
+        let source: Vec<f32> = (0..rate as usize)
+            .flat_map(|i| {
+                let v = (i as f32 * std::f32::consts::TAU * 440.0 / rate as f32).sin() * amp;
+                [v, v]
+            })
+            .collect();
+        let mut at = 0usize;
+        let mut block = |p: &mut Practice, mode: (f64, i8)| {
+            let start = at % source.len();
+            let mut b = Vec::with_capacity(2048);
+            for i in 0..512 {
+                let j = (start + i) % (source.len() / 2);
+                b.push(source[2 * j]);
+                b.push(source[2 * j + 1]);
+            }
+            at += 512;
+            p.process(&mut b, mode.0, mode.1);
+            b
+        };
+        let mut p = Practice::new(rate);
+        for _ in 0..50 {
+            block(&mut p, before);
+        }
+        let mut out = Vec::new();
+        let need = rate as usize;
+        while out.len() / 2 < need {
+            out.extend(block(&mut p, after));
+        }
+        let frames = out.len() / 2;
+        let win = rate as usize / 100;
+        let mut deepest = 0.0f64;
+        for w in 0..frames / win {
+            let mut sum = 0.0f64;
+            for i in w * win..(w + 1) * win {
+                let v = f64::from(out[2 * i]);
+                sum += v * v;
+            }
+            let rms = (sum / win as f64).sqrt();
+            let db = 20.0 * (rms / plain_rms).max(1e-12).log10();
+            deepest = deepest.min(db);
+        }
+        deepest
+    }
+
+    #[test]
+    fn no_loudness_hole_when_speed_or_key_switches_on_or_off() {
+        for (before, after, name) in [
+            ((1.0, 0), (0.95, 0), "speed on"),
+            ((0.95, 0), (1.0, 0), "speed off"),
+            ((1.0, 0), (1.0, 2), "key on"),
+        ] {
+            let drop = deepest_drop_db(before, after);
+            assert!(drop >= -6.0, "{name}: deepest 10 ms window is {drop:.2} dB under the plain tone");
+        }
     }
 
     #[test]

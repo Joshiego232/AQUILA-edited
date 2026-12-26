@@ -18,6 +18,28 @@ fn note(key: u8) -> f64 { 440.0 * 2f64.powf((f64::from(key) - 69.0) / 12.0) }
 /// How far apart two pitches are.
 fn cents(a: f64, b: f64) -> f64 { 1200.0 * (a / b).log2() }
 
+/// How loud a note is at its loudest, as the ear takes short sounds: weighted after ITU-R BS.1770, over 125 ms, in dB.
+fn loudest((l, r): &Stereo) -> f64 {
+    let share = 1.0 - (-1.0 / (0.125 * f64::from(RATE))).exp();
+    let stages = [([1.53512485958697, -2.69169618940638, 1.19839281085285], [-1.69065929318241, 0.73248077421585]), ([1.0, -2.0, 1.0], [-1.99004745483398, 0.99007225036621])];
+    let (mut held, mut mean, mut most) = ([[[0.0f64; 2]; 2]; 2], 0.0, 0.0f64);
+    for (l, r) in l.iter().zip(r) {
+        let mut sum = 0.0;
+        for (x, held) in [l, r].into_iter().zip(&mut held) {
+            let mut x = f64::from(*x);
+            for ((b, a), z) in stages.iter().zip(held) {
+                let y = b[0] * x + z[0];
+                *z = [b[1] * x - a[0] * y + z[1], b[2] * x - a[1] * y];
+                x = y;
+            }
+            sum += x * x;
+        }
+        mean += (sum - mean) * share;
+        most = most.max(mean);
+    }
+    10.0 * most.max(1e-12).log10() - 0.691
+}
+
 /// The seconds in which `hz` falls by 60 dB, from how loud it is in two places.
 fn falls(v: &[f32], hz: f64, rate: f32, from: f64, to: f64) -> f64 {
     let window = (0.25 * (to - from)).max(12.0 / hz);
@@ -109,7 +131,7 @@ fn nothing_sounds_that_is_no_mode_of_the_bar() {
             let mut bench = bare(RATE, &[("bars", bars.name), ("hardness", "100"), ("decay", "400"), ("overtones", "50")]);
             bench.on(key, 1.0);
             // A rattle is heard only while the bar swings far enough.
-            bench.run(if bars.buzz > 0.0 { 5.0 } else { 0.4 + 6.0 * bars.fall[1] });
+            bench.run(if bars.buzz > 0.0 { 2.0 } else { 0.4 + 6.0 * bars.fall[1] });
             let v = bench.run(0.7).0;
             let bins = spectrum(&v);
             let each = f64::from(RATE) / (2.0 * bins.len() as f64);
@@ -278,6 +300,41 @@ fn knobs_that_jump_do_not_click() {
     }
 }
 
+/// The marimba is equally loud across the keyboard as the ear hears short sounds.
+#[test]
+fn the_marimba_is_as_loud_at_every_key() {
+    let loud: Vec<f64> = [24u8, 36, 48, 60, 72, 84].map(|key| {
+        let mut bench = bare(RATE, &[("bars", "Marimba")]);
+        bench.on(key, 0.8);
+        loudest(&bench.run(0.4))
+    }).to_vec();
+    let most = loud.iter().cloned().fold(f64::MIN, f64::max) - loud.iter().cloned().fold(f64::MAX, f64::min);
+    assert!(most < 2.5, "marimba across C1 to C6 spreads {most:.1} dB: {loud:.1?}");
+    assert!((loud[5] - loud[0]).abs() < 1.0, "C1 to C6: {:.1} dB", loud[5] - loud[0]);
+}
+
+/// Every preset has room for eight loud keys at full strength, and for two chords struck into each other.
+#[test]
+fn every_preset_has_room_for_both_hands() {
+    let mut over = Vec::new();
+    for (name, set) in PRESETS {
+        let mut most = [0.0f32; 2];
+        let mut play = |k: usize, chords: &[[u8; 8]], velocity: f32| {
+            let mut bench = Bench::<Mallet>::new(RATE, set);
+            for keys in chords {
+                for key in keys { bench.on(*key, velocity); }
+                let (l, r) = bench.run(0.6);
+                most[k] = most[k].max(peak(&l)).max(peak(&r));
+                for key in keys { bench.off(*key); }
+            }
+        };
+        play(0, &[[36, 43, 48, 52, 55, 60, 64, 67], [33, 45, 52, 57, 60, 64, 67, 72]], 0.85);
+        play(1, &[[36, 43, 48, 52, 55, 60, 64, 67]], 1.0);
+        if most[0].max(most[1]) >= 0.98 { over.push((name, most)); }
+    }
+    assert!(over.is_empty(), "{over:?}");
+}
+
 /// How loud it is in both ears, in thirds of octaves at three moments and all along, in dB.
 fn portrait(set: &[(&str, &str)], key: u8, velocity: f32, bend: bool) -> Vec<f64> {
     let mut bench = Bench::<Mallet>::new(RATE, set);
@@ -397,44 +454,44 @@ fn the_room_is_still_in_the_end() {
 }
 
 pub const PRESETS: Presets = &[
-    ("Default", &[]),
-    ("Wood/Concert Marimba", &[("hardness", "-15"), ("touch", "60"), ("vary", "30"), ("width", "65"), ("room", "28"), ("output", "1")]),
-    ("Wood/Yarn Mallets", &[("hardness", "-60"), ("place", "12"), ("tubes", "62"), ("decay", "125"), ("tone", "-12"), ("room", "30"), ("output", "1")]),
-    ("Wood/Rubber Mallets", &[("hardness", "45"), ("place", "34"), ("knock", "55"), ("overtones", "15"), ("room", "12"), ("output", "-0.5")]),
-    ("Wood/Marimba Roll", &[("roll", "13"), ("hardness", "-45"), ("vary", "50"), ("velocity", "60"), ("room", "35"), ("output", "-4")]),
-    ("Wood/Bass Marimba", &[("tune", "-12"), ("hardness", "-35"), ("tubes", "80"), ("decay", "130"), ("width", "20"), ("room", "18"), ("output", "0.5")]),
-    ("Wood/Balafon", &[("buzz", "52"), ("hardness", "20"), ("stiffness", "12"), ("beating", "55"), ("beat", "5"), ("decay", "65"), ("knock", "55"), ("vary", "45"), ("output", "2")]),
-    ("Wood/Xylophone", &[("bars", "Xylophone"), ("tune", "12"), ("room", "20"), ("output", "1.5")]),
-    ("Wood/Bone Dry Xylophone", &[("bars", "Xylophone"), ("hardness", "50"), ("decay", "45"), ("knock", "58"), ("tubes", "10"), ("room", "0"), ("output", "2.5")]),
-    ("Wood/Log Drum", &[("bars", "Log drum"), ("knock", "55"), ("vary", "40"), ("room", "18"), ("output", "0.5")]),
-    ("Wood/Log Drum Bass", &[("bars", "Log drum"), ("tune", "-12"), ("fall", "8"), ("tubes", "92"), ("decay", "240"), ("hardness", "10"), ("knock", "30"), ("release", "250 ms"), ("width", "0"), ("room", "0"), ("velocity", "45"), ("output", "-3")]),
-    ("Vibraphone/Jazz Vibes", &[("bars", "Vibraphone"), ("hardness", "-15"), ("release", "400 ms"), ("depth", "38"), ("rate", "4.2"), ("sides", "25"), ("room", "28"), ("output", "1")]),
-    ("Vibraphone/Slow Discs", &[("bars", "Vibraphone"), ("hardness", "-40"), ("release", "1.8 s"), ("depth", "78"), ("rate", "1.9"), ("sides", "35"), ("tubes", "65"), ("room", "38"), ("output", "3")]),
-    ("Vibraphone/Pedal Up", &[("bars", "Vibraphone"), ("hardness", "15"), ("release", "110 ms"), ("knock", "50"), ("room", "8"), ("output", "-1")]),
-    ("Vibraphone/Side to Side", &[("bars", "Vibraphone"), ("depth", "85"), ("song", "1/8"), ("sides", "100"), ("release", "900 ms"), ("width", "20"), ("room", "22"), ("output", "2.5")]),
-    ("Vibraphone/Dead Strokes", &[("bars", "Vibraphone"), ("decay", "10"), ("shine", "-45"), ("knock", "70"), ("hardness", "25"), ("place", "35"), ("room", "10"), ("output", "6")]),
-    ("Bells/Glockenspiel", &[("bars", "Glockenspiel"), ("tune", "12"), ("room", "25"), ("output", "-1.5")]),
-    ("Bells/Celesta", &[("bars", "Celesta"), ("tune", "12"), ("release", "450 ms"), ("knock", "50"), ("room", "28"), ("output", "0.5")]),
-    ("Bells/Music Box", &[("bars", "Glockenspiel"), ("tune", "12"), ("hardness", "-25"), ("decay", "45"), ("knock", "75"), ("beating", "60"), ("beat", "1.4"), ("vary", "55"), ("width", "15"), ("tone", "-10"), ("room", "12"), ("output", "2.5")]),
-    ("Bells/Toy Piano", &[("bars", "Celesta"), ("stiffness", "38"), ("overtones", "30"), ("hardness", "50"), ("decay", "28"), ("tubes", "8"), ("knock", "95"), ("release", "140 ms"), ("vary", "60"), ("room", "6"), ("output", "3")]),
-    ("Bells/Handbells", &[("bars", "Xylophone"), ("decay", "400"), ("shine", "85"), ("tubes", "0"), ("overtones", "-12"), ("knock", "12"), ("beating", "70"), ("beat", "0.9"), ("hardness", "-10"), ("room", "35"), ("output", "-1")]),
-    ("Bells/Tubular Bells", &[("bars", "Tubular bells"), ("release", "3 s"), ("room", "35"), ("output", "-0.5")]),
-    ("Bells/Church Bell", &[("bars", "Church bell"), ("hardness", "10"), ("beating", "50"), ("beat", "0.8"), ("width", "30"), ("room", "45"), ("output", "-1.5")]),
-    ("Bells/Far Carillon", &[("bars", "Church bell"), ("tune", "12"), ("tone", "-55"), ("knock", "8"), ("width", "70"), ("room", "90"), ("output", "-2")]),
-    ("Pans and Tongues/Steel Pan", &[("bars", "Steel pan"), ("room", "20"), ("vary", "35")]),
-    ("Pans and Tongues/Pan Roll", &[("bars", "Steel pan"), ("roll", "15"), ("hardness", "-25"), ("vary", "55"), ("velocity", "60"), ("room", "30"), ("output", "-6")]),
-    ("Pans and Tongues/Steel Tongues", &[("bars", "Steel pan"), ("tune", "-12"), ("hardness", "-45"), ("overtones", "-15"), ("decay", "260"), ("beating", "50"), ("beat", "0.7"), ("knock", "20"), ("room", "42"), ("output", "-2")]),
-    ("Pans and Tongues/Thumb Piano", &[("bars", "Thumb piano"), ("vary", "35"), ("room", "16")]),
-    ("Pans and Tongues/Rattling Tines", &[("bars", "Thumb piano"), ("buzz", "75"), ("hardness", "25"), ("beating", "60"), ("beat", "3.5"), ("knock", "55"), ("vary", "50"), ("room", "10"), ("output", "-1")]),
-    ("Bronze/Singing Bowl", &[("bars", "Singing bowl"), ("beating", "45"), ("beat", "0.8"), ("release", "6 s"), ("width", "75"), ("room", "45"), ("output", "-2.5")]),
-    ("Bronze/Temple Gong", &[("bars", "Gong"), ("tune", "-12"), ("hardness", "-35"), ("beating", "55"), ("beat", "1.2"), ("release", "5 s"), ("room", "50"), ("output", "-0.5")]),
-    ("Bronze/Rising Gongs", &[("bars", "Gong"), ("fall", "-3.5"), ("hardness", "45"), ("decay", "35"), ("overtones", "20"), ("place", "45"), ("room", "25"), ("output", "-1")]),
-    ("Bronze/Shimmering Pairs", &[("bars", "Metallophone"), ("beating", "80"), ("beat", "6.8"), ("hardness", "35"), ("release", "700 ms"), ("width", "85"), ("room", "25")]),
-    ("Bronze/Slow Bronze", &[("bars", "Metallophone"), ("tune", "-12"), ("beating", "70"), ("beat", "3.2"), ("hardness", "-55"), ("tubes", "80"), ("release", "4 s"), ("width", "80"), ("room", "40"), ("output", "-1")]),
-    ("Glass/Glass Bars", &[("bars", "Glass"), ("room", "30"), ("output", "-0.5")]),
-    ("Glass/Glass Haze", &[("bars", "Glass"), ("roll", "18"), ("hardness", "-90"), ("vary", "100"), ("velocity", "45"), ("shine", "40"), ("release", "1.5 s"), ("beating", "90"), ("beat", "1.6"), ("width", "100"), ("room", "75"), ("output", "-5")]),
-    ("Glass/Frozen Lake", &[("bars", "Glockenspiel"), ("stiffness", "85"), ("shine", "45"), ("hardness", "-20"), ("beating", "70"), ("beat", "0.6"), ("tone", "-20"), ("width", "90"), ("room", "80"), ("output", "-2.5")]),
-    ("Glass/Struck Strings", &[("stiffness", "-100"), ("shine", "55"), ("decay", "260"), ("tubes", "20"), ("hardness", "25"), ("place", "30"), ("release", "300 ms"), ("room", "18"), ("output", "-3")]),
+    ("Default", &[("output", "-3.2")]),
+    ("Wood/Concert Marimba", &[("hardness", "-15"), ("touch", "60"), ("vary", "30"), ("width", "65"), ("room", "28"), ("output", "-3.9")]),
+    ("Wood/Yarn Mallets", &[("hardness", "-60"), ("place", "12"), ("tubes", "62"), ("decay", "125"), ("tone", "-12"), ("room", "30"), ("output", "-1.5")]),
+    ("Wood/Rubber Mallets", &[("hardness", "45"), ("place", "34"), ("knock", "55"), ("overtones", "15"), ("room", "12"), ("output", "-6.8")]),
+    ("Wood/Marimba Roll", &[("roll", "13"), ("hardness", "-45"), ("vary", "50"), ("velocity", "60"), ("room", "35"), ("output", "-4.3")]),
+    ("Wood/Bass Marimba", &[("tune", "-12"), ("hardness", "-35"), ("tubes", "80"), ("decay", "130"), ("width", "20"), ("room", "18"), ("output", "-1.6")]),
+    ("Wood/Balafon", &[("buzz", "52"), ("hardness", "20"), ("stiffness", "12"), ("beating", "55"), ("beat", "5"), ("decay", "65"), ("knock", "55"), ("vary", "45"), ("output", "-6.0")]),
+    ("Wood/Xylophone", &[("bars", "Xylophone"), ("tune", "12"), ("room", "20"), ("output", "-6.1")]),
+    ("Wood/Bone Dry Xylophone", &[("bars", "Xylophone"), ("hardness", "50"), ("decay", "45"), ("knock", "58"), ("tubes", "10"), ("room", "0"), ("output", "-6.3")]),
+    ("Wood/Log Drum", &[("bars", "Log drum"), ("knock", "55"), ("vary", "40"), ("room", "18"), ("output", "-4.7")]),
+    ("Wood/Log Drum Bass", &[("bars", "Log drum"), ("tune", "-12"), ("fall", "8"), ("tubes", "92"), ("decay", "240"), ("hardness", "10"), ("knock", "30"), ("release", "250 ms"), ("width", "0"), ("room", "0"), ("velocity", "45"), ("output", "-5.0")]),
+    ("Vibraphone/Jazz Vibes", &[("bars", "Vibraphone"), ("hardness", "-15"), ("release", "400 ms"), ("depth", "38"), ("rate", "4.2"), ("sides", "25"), ("room", "28"), ("output", "0.2")]),
+    ("Vibraphone/Slow Discs", &[("bars", "Vibraphone"), ("hardness", "-40"), ("release", "1.8 s"), ("depth", "78"), ("rate", "1.9"), ("sides", "35"), ("tubes", "65"), ("room", "38"), ("output", "0.9")]),
+    ("Vibraphone/Pedal Up", &[("bars", "Vibraphone"), ("hardness", "15"), ("release", "110 ms"), ("knock", "50"), ("room", "8"), ("output", "-2.2")]),
+    ("Vibraphone/Side to Side", &[("bars", "Vibraphone"), ("depth", "85"), ("song", "1/8"), ("sides", "100"), ("release", "900 ms"), ("width", "20"), ("room", "22"), ("output", "0.1")]),
+    ("Vibraphone/Dead Strokes", &[("bars", "Vibraphone"), ("decay", "10"), ("shine", "-45"), ("knock", "70"), ("hardness", "25"), ("place", "35"), ("room", "10"), ("output", "0.8")]),
+    ("Bells/Glockenspiel", &[("bars", "Glockenspiel"), ("tune", "12"), ("room", "25"), ("output", "-2.3")]),
+    ("Bells/Celesta", &[("bars", "Celesta"), ("tune", "12"), ("release", "450 ms"), ("knock", "50"), ("room", "28"), ("output", "-1.5")]),
+    ("Bells/Music Box", &[("bars", "Glockenspiel"), ("tune", "12"), ("hardness", "-25"), ("decay", "45"), ("knock", "75"), ("beating", "60"), ("beat", "1.4"), ("vary", "55"), ("width", "15"), ("tone", "-10"), ("room", "12"), ("output", "-1.4")]),
+    ("Bells/Toy Piano", &[("bars", "Celesta"), ("stiffness", "38"), ("overtones", "30"), ("hardness", "50"), ("decay", "28"), ("tubes", "8"), ("knock", "95"), ("release", "140 ms"), ("vary", "60"), ("room", "6"), ("output", "-4.4")]),
+    ("Bells/Handbells", &[("bars", "Xylophone"), ("decay", "400"), ("shine", "85"), ("tubes", "0"), ("overtones", "-12"), ("knock", "12"), ("beating", "70"), ("beat", "0.9"), ("hardness", "-10"), ("room", "35"), ("output", "-5.1")]),
+    ("Bells/Tubular Bells", &[("bars", "Tubular bells"), ("release", "3 s"), ("room", "35"), ("output", "-3.2")]),
+    ("Bells/Church Bell", &[("bars", "Church bell"), ("hardness", "10"), ("beating", "50"), ("beat", "0.8"), ("width", "30"), ("room", "45"), ("output", "-3.6")]),
+    ("Bells/Far Carillon", &[("bars", "Church bell"), ("tune", "12"), ("tone", "-55"), ("knock", "8"), ("width", "70"), ("room", "90"), ("output", "-2.2")]),
+    ("Pans and Tongues/Steel Pan", &[("bars", "Steel pan"), ("room", "20"), ("vary", "35"), ("output", "-4.0")]),
+    ("Pans and Tongues/Pan Roll", &[("bars", "Steel pan"), ("roll", "15"), ("hardness", "-25"), ("vary", "55"), ("velocity", "60"), ("room", "30"), ("output", "-7.1")]),
+    ("Pans and Tongues/Steel Tongues", &[("bars", "Steel pan"), ("tune", "-12"), ("hardness", "-45"), ("overtones", "-15"), ("decay", "260"), ("beating", "50"), ("beat", "0.7"), ("knock", "20"), ("room", "42"), ("output", "-4.9")]),
+    ("Pans and Tongues/Thumb Piano", &[("bars", "Thumb piano"), ("vary", "35"), ("room", "16"), ("output", "-4.2")]),
+    ("Pans and Tongues/Rattling Tines", &[("bars", "Thumb piano"), ("buzz", "75"), ("hardness", "25"), ("beating", "60"), ("beat", "3.5"), ("knock", "55"), ("vary", "50"), ("room", "10"), ("output", "-7.4")]),
+    ("Bronze/Singing Bowl", &[("bars", "Singing bowl"), ("beating", "45"), ("beat", "0.8"), ("release", "6 s"), ("width", "75"), ("room", "45"), ("output", "-3.4")]),
+    ("Bronze/Temple Gong", &[("bars", "Gong"), ("tune", "-12"), ("hardness", "-35"), ("beating", "55"), ("beat", "1.2"), ("release", "5 s"), ("room", "50"), ("output", "-2.0")]),
+    ("Bronze/Rising Gongs", &[("bars", "Gong"), ("fall", "-3.5"), ("hardness", "45"), ("decay", "35"), ("overtones", "20"), ("place", "45"), ("room", "25"), ("output", "-4.3")]),
+    ("Bronze/Shimmering Pairs", &[("bars", "Metallophone"), ("beating", "80"), ("beat", "6.8"), ("hardness", "35"), ("release", "700 ms"), ("width", "85"), ("room", "25"), ("output", "-2.4")]),
+    ("Bronze/Slow Bronze", &[("bars", "Metallophone"), ("tune", "-12"), ("beating", "70"), ("beat", "3.2"), ("hardness", "-55"), ("tubes", "80"), ("release", "4 s"), ("width", "80"), ("room", "40"), ("output", "-3.1")]),
+    ("Glass/Glass Bars", &[("bars", "Glass"), ("room", "30"), ("output", "-5.4")]),
+    ("Glass/Glass Haze", &[("bars", "Glass"), ("roll", "18"), ("hardness", "-90"), ("vary", "100"), ("velocity", "45"), ("shine", "40"), ("release", "1.5 s"), ("beating", "90"), ("beat", "1.6"), ("width", "100"), ("room", "75"), ("output", "-6.4")]),
+    ("Glass/Frozen Lake", &[("bars", "Glockenspiel"), ("stiffness", "85"), ("shine", "45"), ("hardness", "-20"), ("beating", "70"), ("beat", "0.6"), ("tone", "-20"), ("width", "90"), ("room", "80"), ("output", "-4.5")]),
+    ("Glass/Struck Strings", &[("stiffness", "-100"), ("shine", "55"), ("decay", "260"), ("tubes", "20"), ("hardness", "25"), ("place", "30"), ("release", "300 ms"), ("room", "18"), ("output", "-8.0")]),
 ];
 
 #[test]

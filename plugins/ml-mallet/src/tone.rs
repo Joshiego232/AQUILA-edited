@@ -30,7 +30,7 @@ const FRAME: usize = GROUPS - 1;
 const LOST: f64 = 1.0;
 /// A bar quieter than this is still.
 const STILL: f64 = 1.5e-5;
-const LEVEL: f32 = 0.37;
+const LEVEL: f32 = 0.337;
 /// How sharply a tube is tuned, and how much louder it can make its note.
 const SHARP: f64 = 18.0;
 const TUBE: f32 = 2.2;

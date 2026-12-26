@@ -854,6 +854,7 @@ fn transport(app: &App) -> Vec<PItem> {
         press("Song mode", Action::PatSong(true)).key("L").mark(Mark::Check(song)),
         PItem::new("Type in BPM...", Cmd::TypeTempo),
         PItem::new("Half speed", Cmd::Tempo(TCmd::HalfSpeed)).mark(Mark::Check(crate::tempo_menu::half_speed())),
+        press("Practice speed and key", Action::PracticeShow).mark(Mark::Check(crate::practice::controls_enabled())),
     ]
 }
 

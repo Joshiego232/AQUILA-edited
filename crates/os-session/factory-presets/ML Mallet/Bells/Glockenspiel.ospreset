@@ -3,4 +3,4 @@ plugin=ML Mallet	id=clap:org.aquila.ml-mallet	format=clap	body=params
 Bars = 5
 Tune = 36
 Room = 25
-Output = 225
+Output = 217

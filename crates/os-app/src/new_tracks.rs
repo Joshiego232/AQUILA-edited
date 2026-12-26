@@ -140,6 +140,10 @@ pub(crate) fn split_song(app: &mut App, path: std::path::PathBuf) {
             return app.invalidate();
         }
     };
+    // A slowed or transposed song must not carry its speed or key into this one; Split song shows the controls so
+    // the new song can be practised.
+    crate::practice::switch().reset();
+    crate::practice::show_controls(true);
     let mut notes = Vec::new();
     if std::fs::metadata(&path).is_ok_and(|m| m.len() <= 256 * 1024 * 1024)
         && let Ok(sample) = os_engine::sample::load_shared(&path)
