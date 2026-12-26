@@ -34663,6 +34663,37 @@ app.state.cables.borrow_mut().animate(false);
     }
 
     #[test]
+    fn playlist_cut_keeps_linked_automation() {
+        use crate::playlist as pl;
+        use os_model::{ChannelKind, Clip, ClipSource, target};
+        let mut app = App::new(None);
+        *app.state.session.project = test_project();
+        app.state.session.project.channels[0].kind = ChannelKind::AudioClip;
+        let source = ClipSource::Channel(0);
+        pl::arr_mut(&mut app.state).clips = vec![Clip::new(384, 768, 2, source)];
+        let ch = pl::create_automation(&mut app.state, target::slot_param(1, 0, 0), "Filter", 0.5);
+        pl::add_point(&mut app.state, ch, 2.0, 0.7);
+        pl::run(&mut app, pl::Cmd::TrackAutomationToggle(2));
+        let before = pl::clips(&app.state).to_vec();
+        assert_eq!(before.len(), 2);
+        app.state.playlist.sel = (0..before.len()).collect();
+        assert_eq!(pl::run(&mut app, pl::Cmd::Cut), None);
+        assert!(pl::clips(&app.state).is_empty());
+        assert_eq!(app.state.playlist.clipboard.len(), 2, "cut must copy the automation it deletes");
+        crate::history::undo(&mut app.state).unwrap();
+        assert_eq!(pl::clips(&app.state), before);
+        app.state.playlist.sel = (0..pl::clips(&app.state).len()).collect();
+        assert_eq!(pl::run(&mut app, pl::Cmd::Cut), None);
+        app.state.playlist.pos = 384;
+        assert_eq!(pl::run(&mut app, pl::Cmd::Paste), None);
+        let mut after = pl::clips(&app.state).to_vec();
+        let mut expected = before.clone();
+        after.sort_by_key(|c| (c.position, c.track));
+        expected.sort_by_key(|c| (c.position, c.track));
+        assert_eq!(after, expected);
+    }
+
+    #[test]
     fn mixer_plugin_automation_uses_insert_row_and_edits_points() {
         use crate::playlist as pl;
         use winit::keyboard::{Key, NamedKey};

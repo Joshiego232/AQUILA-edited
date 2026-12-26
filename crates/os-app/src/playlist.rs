@@ -8942,10 +8942,10 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             None
         }
         Cmd::Cut => {
-            if indices_position_locked(s, &s.playlist.sel) { return Some(CLIP_LOCK_MESSAGE.into()); }
-            copy(s);
+            let sel = with_groups(s, s.playlist.sel.clone());
+            if indices_position_locked(s, &sel) { return Some(CLIP_LOCK_MESSAGE.into()); }
             snapshot(s);
-            let sel = s.playlist.sel.clone();
+            s.playlist.clipboard = sel.iter().filter_map(|&i| clips(s).get(i).cloned()).collect();
             delete(s, sel);
             None
         }
