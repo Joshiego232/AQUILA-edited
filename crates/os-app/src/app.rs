@@ -2217,6 +2217,8 @@ pub struct App {
     pub(crate) export: Option<(String, f32)>,
     /// Set by Escape or Abort while an export runs on `self.transport`.
     pub(crate) export_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The detached plugin window raised last, since detached windows leave `State::z`.
+    pub(crate) last_detached_plugin: Option<usize>,
     pub(crate) mix_assistant: crate::mix_assistant::Session,
     pub(crate) mix_lens: crate::mix_lens::Session,
     /// The running export opens the file manager on its first file when done (Open the folder when done).
@@ -2616,6 +2618,7 @@ impl App {
             export: None,
             export_reveal: false,
             export_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            last_detached_plugin: None,
             pattern_render: None,
             track_render: None,
             consolidation: None,
@@ -4462,6 +4465,7 @@ impl App {
                             self.invalidate();
                         }
                         self.close_song_info();
+                        self.last_detached_plugin = self.editors.window_of(row).is_some_and(|w| w.1).then_some(row);
                         self.state.raise(Win::Hosted(row));
                         self.select_window_track(row);
                         continue;

@@ -42,6 +42,7 @@ pub enum Area {
     AudioClip,
     PatternClip,
     AutomationClip,
+    CompoundClip,
     Track,
     Playlist,
     Piano,
@@ -62,6 +63,7 @@ impl Area {
             Area::AudioClip => "Audio clip",
             Area::PatternClip => "Pattern clip",
             Area::AutomationClip => "Automation clip",
+            Area::CompoundClip => "Compound clip",
             Area::Track => "Track",
             Area::Playlist => "Playlist",
             Area::Piano => "Piano Roll",
@@ -81,7 +83,7 @@ impl Area {
             Area::AudioClip => Icon::Wave,
             Area::PatternClip => Icon::Note,
             Area::AutomationClip => Icon::Envelope,
-            Area::Track | Area::Playlist => Icon::Playlist,
+            Area::CompoundClip | Area::Track | Area::Playlist => Icon::Playlist,
             Area::Piano => Icon::PianoRoll,
             Area::Channel | Area::Rack => Icon::ChannelRack,
             Area::MixerTrack | Area::Mixer => Icon::Mixer,
@@ -95,13 +97,13 @@ impl Area {
     }
 
     fn is_clip(self) -> bool {
-        matches!(self, Area::AudioClip | Area::PatternClip | Area::AutomationClip)
+        matches!(self, Area::AudioClip | Area::PatternClip | Area::AutomationClip | Area::CompoundClip)
     }
 
     /// The window its functions act in, brought to the front for them.
     fn window(self) -> Option<Win> {
         match self {
-            Area::AudioClip | Area::PatternClip | Area::AutomationClip | Area::Track | Area::Playlist => Some(Win::Playlist),
+            Area::AudioClip | Area::PatternClip | Area::AutomationClip | Area::CompoundClip | Area::Track | Area::Playlist => Some(Win::Playlist),
             Area::Piano => Some(Win::PianoRoll),
             Area::Channel | Area::Rack => Some(Win::ChannelRack),
             Area::MixerTrack | Area::Mixer => Some(Win::Mixer),
@@ -622,6 +624,7 @@ const NO_FROZEN: &str = "Select a frozen track";
 const NO_GROUPS: &str = "No grouped tracks";
 const NO_GROUP: &str = "The track is not in a group";
 const NO_TRACK_CLIPS: &str = "The track has no clips";
+const NO_TRACK: &str = "Select a track";
 const NO_TRACK_PATTERNS: &str = "Put two pattern clips on the track";
 const NO_TRACKS: &str = "Select more than one mixer track";
 const NO_CHANNELS: &str = "Select more than one channel";
@@ -633,9 +636,9 @@ const NO_REDO: &str = "Nothing to redo";
 const STEMS_RUNNING: &str = "Stems are being separated";
 /// All of them.
 #[cfg(test)]
-const REASONS: [&str; 32] = [
+const REASONS: [&str; 33] = [
     UNAVAILABLE, NO_AUDIO_CLIP, NO_AUDIO_CLIPS, NO_PATTERN_CLIP, NO_AUTOMATION_CLIP, NO_TAKE, NO_CLIP, NO_CHANNEL, NO_CHANNEL_PICKED, NO_SAMPLE,
-    NO_PLUGIN, NO_COPY, NO_RANGE, NO_MARKER, NO_REGIONS, NO_STRETCH, NO_PITCH, NO_NOTES, NO_FOLDER, NO_FROZEN, NO_GROUPS, NO_GROUP, NO_TRACK_CLIPS, NO_TRACK_PATTERNS,
+    NO_PLUGIN, NO_COPY, NO_RANGE, NO_MARKER, NO_REGIONS, NO_STRETCH, NO_PITCH, NO_NOTES, NO_FOLDER, NO_FROZEN, NO_GROUPS, NO_GROUP, NO_TRACK_CLIPS, NO_TRACK, NO_TRACK_PATTERNS,
     NO_TRACKS, NO_CHANNELS, ONE_CHANNEL, FIRST_TRACK, LAST_TRACK, NO_UNDO, NO_REDO, STEMS_RUNNING,
 ];
 
@@ -736,10 +739,10 @@ fn needs(app: &App, cmd: &Cmd) -> &'static str {
     }
 }
 
-/// The first selected clip of a kind: the one the clip menus' functions act on.
+/// The first selected clip of a kind that is not hidden inside a closed compound block.
 fn selected_clip(s: &State, kind: PickKind) -> Option<usize> {
     let clips = playlist::clips(s);
-    s.playlist.sel.iter().copied().find(|&i| clips.get(i).is_some_and(|c| playlist::source_kind(s, c.source) == kind))
+    s.playlist.sel.iter().copied().find(|&i| clips.get(i).is_some_and(|c| !playlist::compound::is_collapsed(s, c) && playlist::source_kind(s, c.source) == kind))
 }
 
 /// The window in front of the others, the search itself left out.
@@ -780,8 +783,19 @@ fn sources(app: &mut App) -> Vec<Source> {
         add(area, menu.label(), None, items);
         rest.push((area, menu.label(), all));
     }
-    let t = s.playlist.track;
-    add(Area::Track, "Playlist · Track", None, playlist::default_track_menu(s, t, 0.0, 0.0).items);
+    if let Some(i) = s.playlist.sel.iter().copied().find(|&i| playlist::clips(s).get(i).is_some_and(|c| playlist::compound::is_collapsed(s, c)))
+        && let Some(menu) = playlist::compound::block_menu(s, i, 0.0, 0.0)
+    {
+        add(Area::CompoundClip, "Compound clip", None, menu.items);
+    }
+    // Prefer an explicit header choice, then the Studio highlight, then the first selected clip's track.
+    let track = if !s.playlist.header_selection.is_empty() || s.studio {
+        Some(s.playlist.track)
+    } else {
+        s.playlist.sel.iter().find_map(|&i| playlist::clips(s).get(i).map(|c| c.track))
+    };
+    let t = track.unwrap_or(s.playlist.track);
+    add(Area::Track, "Playlist · Track", track.is_none().then_some(NO_TRACK), playlist::default_track_menu(s, t, 0.0, 0.0).items);
     rest.push((Area::Track, "Playlist · Track", vec![PItem::new("Dissolve folder (keep tracks)", Cmd::DissolveFolder(t)), PItem::new("Unfreeze track (resume editing)", Cmd::UnfreezeTrack(t))]));
     let channel = s.project.channels.get(s.selected_channel).is_some();
     for menu in Menu::menus() {
@@ -846,10 +860,15 @@ fn transport(app: &App) -> Vec<PItem> {
 /// The functions of the plugin whose window is in front: its window's menu, and its slot's for an effect.
 fn plugin_source(app: &mut App) -> Source {
     let menu = Menu::MixerSlot.label();
-    let Some(Win::Hosted(key)) = front(&app.state) else {
+    let active = match front(&app.state) {
+        Some(Win::Hosted(key)) => Some(key),
+        _ => app.last_detached_plugin.filter(|&key| app.editors.window_of(key).is_some_and(|w| w.1)),
+    };
+    let Some(key) = active else {
         return Source { at: Place { area: Area::Plugin, menu, why: Some(NO_PLUGIN) }, items: Menu::MixerSlot.catalog(&app.state), rest: false };
     };
-    let mut window = playlist::plugin_window_menu(key, false, 0.0, 0.0);
+    let detached = app.editors.window_of(key).is_some_and(|w| w.1);
+    let mut window = playlist::plugin_window_menu(key, detached, 0.0, 0.0);
     crate::presets::fill_window_menu(app, key, &mut window);
     playlist::fill_plugin_window_menu(&app.state, key, &mut window);
     let mut items = window.items;
@@ -1014,6 +1033,10 @@ impl App {
         self.state.hide(Win::PluginPalette);
         if let Some(w) = window {
             self.bring_to_front(w);
+        }
+        // MenuKey runs through App::key, which follows State::z.last() even while a docked Piano Roll is shown.
+        if matches!(cmd, Cmd::Piano(crate::piano_tools::NCmd::MenuKey(..))) {
+            self.state.raise(Win::PianoRoll);
         }
         let mouse = self.mouse;
         self.mouse = at.unwrap_or(mouse);
@@ -1376,5 +1399,62 @@ mod tests {
             walk(s, &list, Area::Rack, &Menu::Rack.catalog(s));
             walk(s, &list, Area::Mixer, &Menu::Mixer.catalog(s));
         }
+    }
+
+    #[test]
+    fn search_piano_keys_hit_the_piano_roll_in_studio_mode() {
+        language(0);
+        let (mut app, _, _dir) = app(true);
+        crate::prefs::set_check(&crate::dock::ONE_WINDOW, true);
+        app.set_design(os_theme::design::Design::Lemon, false);
+        let mut canvas = os_ui::Canvas::new(1600, 1000, 1.0).unwrap();
+        app.paint(&mut canvas, None);
+        let pat = app.state.pattern;
+        let note = os_model::Note { length: 96, key: 60, ..os_model::Note::step(0, 0) };
+        crate::patterns::pat_mut(&mut app.state, pat).notes.push(note);
+        app.state.selected_channel = 0;
+        let clip_track = playlist::clips(&app.state)[app.state.playlist.sel[0]].track;
+        app.act(Action::ToggleWin(Win::PianoRoll));
+        app.state.raise(Win::Playlist);
+        app.paint(&mut canvas, None);
+        assert!(app.piano_grid.is_some());
+        open(&mut app);
+        type_text(&mut app, "transpose up");
+        enter(&mut app);
+        assert_eq!(app.state.project.pattern(pat).unwrap().notes[0].key, 61);
+        assert_eq!(playlist::clips(&app.state)[app.state.playlist.sel[0]].track, clip_track);
+    }
+
+    #[test]
+    fn track_functions_follow_selected_clip_and_refuse_without_selection() {
+        language(0);
+        let (mut app, clip, _dir) = app(true);
+        let clip_track = playlist::clips(&app.state)[clip].track;
+        assert_ne!(clip_track, 0);
+        app.state.studio = false;
+        open(&mut app);
+        type_text(&mut app, "delete track");
+        assert_eq!(listed(&app)[0].cmd, Cmd::TrackDelete(clip_track));
+        assert_eq!(listed(&app)[0].why, None);
+        app.close_plugin_palette();
+        app.state.playlist.sel.clear();
+        open(&mut app);
+        type_text(&mut app, "delete track");
+        assert_eq!(listed(&app)[0].why, Some(NO_TRACK));
+    }
+
+    #[test]
+    fn recent_projects_is_one_entry_in_every_language() {
+        let keep = crate::recent::list();
+        let (mut app, _, dir) = app(false);
+        let song = dir.path().join("UniqueRecentName.lmn");
+        app.save_to(song);
+        for lang in 0..6 {
+            language(lang);
+            let list = index(&mut app);
+            assert!(list.iter().any(|f| f.id.ends_with("Recent projects")), "lang {lang}");
+            assert!(list.iter().all(|f| !f.label.contains("UniqueRecentName")), "lang {lang}");
+        }
+        crate::recent::restore(&keep);
     }
 }

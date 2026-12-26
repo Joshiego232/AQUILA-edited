@@ -1049,13 +1049,13 @@ pub(crate) fn default_organized_items(s:&State,menu:usize,catalog:bool)->Vec<cra
  if menu==0 {
      let recent = recent_rows().into_iter().filter_map(|r| match r {
          Recent::Head => None,
-         Recent::More => Some(PItem::sub(Language::current().text("Older projects"), crate::recent::more_items(s))),
+         Recent::More => Some(PItem::sub("Older projects", crate::recent::more_items(s))),
          Recent::Project(n, p) => Some(PItem::new(crate::recent::label(&p), Cmd::MainMenu(0, RECENT_PICK + n))
              .key(crate::recent::KEYS[n])),
          Recent::Draft(n, draft) => Some(PItem::new(draft.label(), Cmd::MainMenu(0, RECENT_DRAFT + n))),
      }).collect::<Vec<_>>();
      if catalog || !recent.is_empty() {
-         out.push(PItem::sub(Language::current().text("Recent projects"), recent));
+         out.push(PItem::sub("Recent projects", recent));
      }
      out.push(PItem::sep());
      if let Some(p) = entry(FILE_EXIT) { out.push(p); }
