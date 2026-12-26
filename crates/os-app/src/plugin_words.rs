@@ -77,6 +77,12 @@ const WORDS: &[(&str, &str)] = &[
     ("Lemon Drop", "visualizer oscilloscope spectrum analyzer analizzatore oscilloscopio spettro"),
     ("ML Video Player", "movie film video"),
     // Instruments
+    ("ML Analog", "analog analogue subtractive polysynth monosynth bass lead pad brass strings acid unison sync analogico basso ottoni archi analogique basse cuivres nappe cordes bläser streicher fläche analógico bajo metales colchón baixo metais"),
+    ("ML Keys", "electric piano e-piano epiano tine reed clav keys keyboard soul funk jazz lo-fi lofi pianoforte elettrico tastiera tastiere lamelle ance piano électrique clavier claviers elektrisches klavier tasten piano eléctrico teclado teclados piano elétrico"),
+    ("ML Organ", "tonewheel tone wheel drawbar drawbars rotary speaker gospel church theatre percussion scanner organo ruote foniche tiranti altoparlante rotante chiesa orgue électrique tirettes église roue phonique orgel zugriegel zahnradorgel kirche órgano eléctrico barras iglesia órgão"),
+    ("ML Pluck", "plucked string guitar acoustic nylon steel twelve string bass double bass slap fretless harp lute koto banjo mandolin pizzicato physical modelling corde pizzicate chitarra basso contrabbasso arpa liuto mandolino modelli fisici cordes pincées guitare contrebasse harpe luth mandoline gezupft zupf saite gitarre kontrabass harfe laute cuerda pulsada guitarra bajo contrabajo laúd cordas dedilhadas violão harpa"),
+    ("ML Mallet", "mallets marimba vibraphone vibes xylophone glockenspiel celesta thumb piano kalimba log drum tongue drum steel pan tubular bells chimes church bell music box singing bowl gong gamelan tuned percussion modal vibrafono xilofono campanelli campane campana carillon ciotola tibetana metallofono percussioni intonate bacchette vibraphone cloches cloche boîte à musique bol chantant percussions maillets vibraphon xylophon glocken spieluhr klangschale schlägel stabspiele vibráfono xilófono campanas campana caja de música cuenco tibetano sinos"),
+    ("ML Drum Synth", "drum machine kick snare clap hat hi-hat cymbal cowbell tom rim shaker 808 909 electronic beat trap house techno batteria elettronica cassa rullante piatti charleston campanaccio boîte à rythmes grosse caisse caisse claire cymbale drumcomputer schlagzeug bassdrum becken caja de ritmos bombo caja platillo batería electrónica bateria eletrônica bumbo caixa prato"),
     ("ML Sampler", "sample campionatore campione échantillonneur sampler muestreador amostrador"),
     ("ML Chop", "slice sample campionatore taglia"),
     ("ML 12 Bit", "sampler vintage mpc campionatore"),
@@ -100,7 +106,7 @@ const FAMILIES: &[(&str, &[&str])] = &[
     (DELAY, &["ML Delay", "ML Multiband Delay", "ML Time Shaper"]),
     (DISTORTION, &["ML Saturator", "ML Fast Distortion", "ML Waveshaper", "ML Tape", "ML Amp", "ML 12 Bit FX", "ML Soft Clipper"]),
     (PITCH, &["ML Vocal Tune", "ML Pitch Shift", "ML Frequency Shift"]),
-    (SYNTH, &["ML Trio", "ML Citrus", "ML Wave", "ML Plasma", "ML Ambient", "Smith"]),
+    (SYNTH, &["ML Analog", "ML Drum Synth", "ML Trio", "ML Citrus", "ML Wave", "ML Plasma", "ML Ambient", "Smith"]),
 ];
 
 /// The words of the plug-in `name`, with spaces between them.

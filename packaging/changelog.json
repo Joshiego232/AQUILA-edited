@@ -6,6 +6,7 @@
       "date": "2026-12-25",
       "title": "AQUILA · six new effects, audio repair, function search and stems",
       "changes": [
+        "Six new instruments, all made by synthesis. ML Analog is a warm polysynth. ML Keys holds three electric pianos, ML Organ a tone-wheel organ with its turning speaker, ML Pluck guitars, basses, harps and other plucked strings, ML Mallet marimbas, bells and everything that is struck. ML Drum Synth is a drum machine whose twelve sounds are made as you play.",
         "Six new effects. ML Gate silences what lies between the notes, and another track can open it. ML Bus Comp holds a drum or a mix bus together. ML Saturator goes from warmth to dirt, on one band or three. ML Low End adds the octave below a bass and harmonics that small speakers can play. ML Width spreads a mono sound without changing its sum. ML Rotor is the turning speaker of an organ.",
         "Choose Repair from an audio clip's menu to rebuild clipped peaks, redraw clicks, and turn down noise and room echo. Compare the original, the repaired sound and the difference before you apply it.",
         "Press Ctrl+Shift+F, or Cmd+Shift+F on a Mac, to find any function by its name and run it with Enter. The plug-in picker also finds effects by what they do: try compressor, gate or tremolo.",

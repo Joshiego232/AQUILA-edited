@@ -1,5 +1,10 @@
 {
   "Synths": [
+    "ML Analog",
+    "ML Keys",
+    "ML Organ",
+    "ML Pluck",
+    "ML Mallet",
     "ML Citrus",
     "ML Trio",
     "ML Wave",
@@ -13,6 +18,7 @@
     "ML Arcade"
   ],
   "Drums and Percussion": [
+    "ML Drum Synth",
     "ML Drums"
   ],
   "MIDI": [

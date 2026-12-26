@@ -145,6 +145,12 @@ Every AQUILA install includes these, with no extra downloads.
 | ML 12 Bit | Drum kit and slicer with the sound of the SP-1200 and the S950, and their factory sounds |
 | ML Drums | Drum machine with a kit of 16 sounds |
 | ML Pure Player | SoundFont player on the FluidSynth engine |
+| ML Analog | Virtual analogue polysynth: two oscillators, a ladder filter, unison, chorus |
+| ML Keys | Three electric pianos: rods, reeds and struck strings |
+| ML Organ | Tone wheels, nine drawbars, percussion and a turning speaker |
+| ML Pluck | Plucked strings: guitars, basses, harp, lute, koto, banjo |
+| ML Mallet | Struck bars, tongues, bells, bowls, gongs and a steel pan |
+| ML Drum Synth | Drum machine whose twelve sounds are made as you play |
 | ML Trio | Three-oscillator subtractive synth |
 | ML Citrus | Six-operator FM synth |
 | ML Plasma | Wavetable synth, adapted from Gridline Plasma |

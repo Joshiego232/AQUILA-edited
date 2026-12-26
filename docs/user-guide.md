@@ -1676,6 +1676,19 @@ Click the star beside a plugin to save it to your profile's download favorites. 
 
 Direct downloads are checked against the catalog checksum before opening. Cancel stops the current download. Downloads opens the package folder. Hide the discovery controls under Settings > Visibility > Browser > Plugin Downloads filters and favorites. Hiding them shows the unfiltered category browser and preserves your saved favorites and choices. Hiding the whole tab does not remove any installed plugins.
 
+### Play the plug-ins by others that come with AQUILA
+Keywords: included bundled free open source plug-ins synthesizers effects CLAP VST3 licence credits unpack
+
+AQUILA brings along free and open-source plug-ins that others have made: synthesizers, reverbs, delays, compressors, equalizers, guitar tools and more. They stand in the plug-in picker among AQUILA's own. Find them by their name, by their maker, or by what they do.
+
+The first time you add one, AQUILA unpacks it into your profile, which takes a moment. Nothing is installed anywhere else and nothing has to be downloaded. If you have installed a copy of your own, AQUILA uses that one.
+
+Each is its maker's own version, unchanged, under a licence of its own. **Help** in the plug-in's window opens its page. The credits that come with AQUILA name every maker, licence and source.
+
+A song that uses them opens on any computer with AQUILA. To see only AQUILA's own and those you installed, turn off **Settings > Plugins > Show the plug-ins by others that come with AQUILA**.
+
+Related: Find installed plugins | Discover free plugins | Host VST3, VST2, CLAP and built-in plugins
+
 ### Browse samples, favorites and the Starter Pack
 Keywords: browser samples favorites search tags folders preview volume loop normalize start pack download cc0
 Open the Samples tab and use Add my sample folder or drag a folder into the Browser. Search and filter your library, star items for Favorites, and audition a highlighted file with Right Arrow. Preview volume and its assigned Mixer route affect listening while browsing. Drag the sound to the Channel Rack to play it as an instrument or to the Playlist to arrange audio.
@@ -1847,6 +1860,81 @@ Under it are the two envelopes, one for the filter and one for the loudness, and
 Click the keys at the foot of the window to try a sound. The modulation wheel adds vibrato.
 
 Related: ML Trio | Design sounds with ML Wave | Load and save presets
+
+### ML Keys
+Keywords: electric piano, e-piano, tine piano, reed piano, clav, keys, stage piano, soul, funk, jazz, ballad, lo-fi, tremolo, phaser
+
+Add **ML Keys** for electric pianos: soul and jazz chords, pop ballads, funk riffs. Nothing in it is recorded, so every key answers to how hard you play, from a glassy whisper to a bark.
+
+Choose the instrument at the top. **Tine** is a steel rod in front of a magnet, round and bell-like. **Reed** is drier and more nasal. **Clav** is a struck string, bright and percussive. The picture shows what is struck, swinging slowly enough to follow, and beside it one turn of the sound.
+
+The upper knobs belong to the instrument. **Touch** and **Hardness** set how it answers your hands, **Bell** the ring of the attack, **Decay** and **Release** how long keys last. Move the pickup with **Place** and **Distance**: close to the rod it growls, in the middle it sings the octave. Clav has a choice of pickups and **Mute** instead. **Wear** makes each key a little different, as on an old instrument.
+
+The lower knobs are what comes after: tone and **Drive**, phaser, chorus and tremolo, in **Level** or between the **Sides**. **Cabinet** plays it all through a small loudspeaker.
+
+Tip: before you reach for **Drive**, turn **Distance** down and play harder. The modulation wheel brings in the tremolo while you play.
+
+Related: ML Organ | ML Rotor | Load and save presets
+
+### ML Organ
+Keywords: organ, electric organ, tone wheels, drawbars, rotary speaker, percussion, vibrato, key click, jazz, gospel, rock, reggae, church, theatre
+
+Add **ML Organ** as an instrument for the electric organ of jazz, gospel, soul, reggae and rock, and for church and theatre sounds. Start from a preset, or pull the bars yourself.
+
+The nine drawbars are the sound. Drag one up to hear more of it; 8 is all the way out. The brown ones at the left give depth, the white ones body, the black ones colour.
+
+The organ does not hear how hard you play, only its click does. **Percussion** adds a ping to a key that is struck while no other is down, so lift your hands between the notes. **Vibrato** sways the pitch in three depths; the settings with a C keep the plain sound beside it and shimmer.
+
+The knobs under them make the instrument new or worn, clean or growling. **Swell** is the foot pedal: closed it is quiet and clean, open it pushes the valve harder.
+
+At the right stands the turning speaker. Click it, or raise the modulation wheel, to go from slow to fast: the horn is there first, the heavy drum follows. Do it on a held chord.
+
+Tip: for bass, chords and solo, add one ML Organ for each hand, with bars of its own.
+
+Related: ML Rotor | ML Keys | Load and save presets
+
+### ML Pluck
+Keywords: plucked strings, guitar, nylon, steel, twelve string, bass, slap, fretless, double bass, harp, lute, koto, banjo, mandolin, pizzicato, palm mute
+
+Add **ML Pluck** for guitars, basses, harps, lutes, koto, banjo and pizzicato. Nothing is sampled: a string is plucked, swings and dies away, and no two plucks are quite alike. The picture shows the string slowed down, the pick at its place, and below it what the body makes of its partials.
+
+Start from a preset, then shape the hand on the left: where it plucks, how hard the finger or pick is, and how much your velocity changes. Beside it is the string: how long it rings, how soon its highs die, its stiffness, and **Palm mute**, **Buzz** and **Sympathy** for strings that ring along. **Second string** adds another in unison or an octave up; **Twelve** does what a twelve-string guitar does.
+
+Choose a body at the top, or **None** with **Pickup** turned up for electric guitars and basses. **Knock** is the thump of the wood. On the right are release, glide, bend and width. **Release** at **Ring** lets every note sound on, as on a harp.
+
+For bass lines choose **Mono**, or **Legato** with some **Glide** to hammer and slide. Tip: move **Place** towards the middle for a round tone and towards the bridge for a thin, sharp one.
+
+Related: ML Amp | ML Mallet | Load and save presets
+
+### ML Mallet
+Keywords: marimba, vibraphone, xylophone, glockenspiel, celesta, bells, gong, steel pan, kalimba, singing bowl, mallets, tuned percussion
+
+Add **ML Mallet** for anything that is struck: wooden and metal bars, tongues, tubes, bells, bowls, gongs, a steel pan and glass. Choose what you strike at the top. The lines in the picture are its tones: the higher a line, the louder it is.
+
+The knobs lie beside the part they belong to. Beside the mallet you set how hard it is, where it lands and how much knock you hear. Play softly for a dark, round sound and harder for a bright one. Turn up **Roll** and hold a key for the fast strokes that keep a marimba or a pan singing.
+
+Beside the bar, **Stiffness** goes from the overtones of a string to those of glass, and **Shine** from dull wood to ringing metal. **Release** stops a bar when you let go of the key; at the top it rings on.
+
+Beside the tube, **Tubes** makes the note fuller and shorter. **Depth** lets the discs turn for the vibraphone's tremolo, and the modulation wheel does the same while you play.
+
+Tip: for a lifelike part, raise **Vary** a little, so that no two strokes are quite alike.
+
+Related: ML Pluck | ML Keys | Load and save presets
+
+### ML Drum Synth
+Keywords: drum machine, drum synthesizer, kick, snare, clap, hi-hat, tom, cymbal, cowbell, rim, shaker, electronic drums, hip-hop, house, techno, trap
+
+Add **ML Drum Synth** for the drums of electronic music. Its twelve sounds are made as you play them, so each can be tuned, stretched and bent as far as you like. Start from a kit among the presets.
+
+Every sound has a column. Strike it with the pad at its foot, or with its key: the usual drum map from the kick on C1, and all twelve in a row from C4 on. At the top of the column choose between two circuits: **Round** is deep and warm, **Hard** is sharp and dry.
+
+The knobs under it are the same for all twelve: how loud, how high, how long, how bright, how much attack, and where between the speakers. **Snap** is the click of a kick, the rattle of a snare, the spread of the hands in a clap. A closed hat cuts the open one off.
+
+**Accent** says how much a harder stroke changes, and **Drive** pushes the whole kit through one amplifier, from a little weight to dirt.
+
+Tip: tune the kick to the root of the song and lengthen its **Decay** until it plays the bass line by itself.
+
+Related: ML Low End | ML Bus Comp | Load and save presets
 
 ### ML Trio
 Keywords: trio synthesizer oscillator citrus sytrus fm presets
