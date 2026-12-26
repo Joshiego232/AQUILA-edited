@@ -6,6 +6,7 @@
 
 #[derive(Debug,Clone,PartialEq)]
 pub(crate) struct DeleteSnapshot {
+    controllers: Vec<os_model::ControllerLink>,
     midi_links: Vec<os_model::midi_patch::Link>,
     modulation: Vec<os_model::modulation::Plugin>,
     tracks: Vec<MixerTrack>,
@@ -24,7 +25,7 @@ pub(crate) struct DeleteSnapshot {
 impl DeleteSnapshot {
     pub(crate) fn bytes(&self)->usize {self.tracks.iter().flat_map(|t|t.slots.iter().flatten()).map(|p|p.state.len()).sum()}
     pub(crate) fn now(s:&State)->Self {
-        Self { midi_links:s.project.midi_links.clone(),modulation:s.project.plugin_modulation.clone(),tracks:s.project.mixer.clone(),routes:s.project.channels.iter().map(|c|(c.index,c.mixer_track)).collect(),
+        Self { controllers:s.project.controller_links.clone(),midi_links:s.project.midi_links.clone(),modulation:s.project.plugin_modulation.clone(),tracks:s.project.mixer.clone(),routes:s.project.channels.iter().map(|c|(c.index,c.mixer_track)).collect(),
             automations:s.project.automations.clone(),init:s.project.init_controls.clone(),peaks:s.project.peak_links.clone(),
             controls:s.project.patterns.iter().map(|p|(p.number,p.controls.clone())).collect(),arrangements:s.project.arrangements.clone(),
             inputs:s.mixer.recording.inputs.clone(),armed:s.mixer.recording.armed.clone(),
@@ -44,6 +45,7 @@ impl DeleteSnapshot {
         for t in &s.session.project.mixer {for slot in 0..64 {s.mixer.pending.push(FxReq::Delete{track:t.index,slot});}}
         crate::peak_link::restore_removed(s,&self.peaks);
         s.project.mixer=self.tracks;s.project.automations=self.automations;s.project.init_controls=self.init;s.project.peak_links=self.peaks;
+        s.project.controller_links=self.controllers;
         s.project.midi_links=self.midi_links;
         s.project.plugin_modulation=self.modulation;
         s.project.arrangements=self.arrangements;
@@ -149,6 +151,19 @@ mod delete_insert_tests {
         crate::history::undo(&mut app.state);assert_eq!(inserts(&app.state),0);
         crate::history::redo(&mut app.state);assert_eq!(inserts(&app.state),1);
     }
+    #[test]
+    fn deleting_insert_keeps_controller_sources_and_targets() {
+        use os_model::{ControllerLink, target};
+        let mut a = App::new(None);
+        let link = |src: u16, dst| ControllerLink::new(0x7000 + src * 64, 0, target::mixer(dst, target::MIXER_PAN));
+        a.state.project.controller_links = vec![link(2, 4), link(3, 2), link(3, 4)];
+        let before = a.state.project.controller_links.clone();
+        delete_inserts(&mut a, vec![2]);
+        assert_eq!(a.state.project.controller_links, vec![link(2, 3)]);
+        crate::history::undo(&mut a.state);
+        assert_eq!(a.state.project.controller_links, before);
+    }
+
     #[test]
     fn delete_inserts_preserves_surviving_routing_automation_and_sidechain() {
         use os_model::target as t;
@@ -257,16 +272,12 @@ fn delete_insert_rows(app:&mut App,mut gone:Vec<u16>,mut rows:Vec<u16>,record:bo
     }
     let old=s.project.mixer.clone();
     let map=|n:u16|(!gone.contains(&n)).then(||n-gone.partition_point(|&v|v<n) as u16);
-    os_model::midi_patch::remap(&mut s.project.midi_links,|o|match o {os_model::modulation::Owner::Effect(t,k)=>map(t).map(|t|os_model::modulation::Owner::Effect(t,k)),_=>Some(o)});
-    s.project.plugin_modulation.retain_mut(|p|match p.owner {os_model::modulation::Owner::Effect(t,k)=>map(t).map(|t|p.owner=os_model::modulation::Owner::Effect(t,k)).is_some(),_=>true});
     let mut retained=s.project.peak_links.clone();
     retained.retain(|l|map(l.source).is_some() && delete_target(l.target,&map).is_some());
     crate::peak_link::restore_removed(s,&retained);
     for l in &mut retained {l.source=map(l.source).unwrap();l.target=delete_target(l.target,&map).unwrap();}
     s.project.peak_links=retained;
-    for a in &mut s.project.automations {a.targets=a.targets.iter().filter_map(|id|delete_target(*id,&map)).collect();}
-    s.project.init_controls.retain_mut(|c|if let Some(id)=delete_target(c.target,&map){c.target=id;true}else{false});
-    for p in &mut s.project.patterns {p.controls.retain_mut(|c|if let Some(id)=delete_target(c.kind,&map){c.kind=id;true}else{false});}
+    s.project.follow_mixer_places(&map, &|t, k| map(t).map(|n| (n, k)));
     s.project.mixer=old.iter().filter_map(|t|{
         let index=map(t.index)?;let mut out=t.clone();out.index=index;
         out.routes=t.routes.iter().filter_map(|n|map(*n)).collect();
