@@ -1395,7 +1395,7 @@ impl Logic {
             if self.doc(|d| d.frames()) > 0 {
                 let stretch = (t == ToolCmd::Stretch).then(Stretch::default);
                 let drum = (t == ToolCmd::DrumStretch).then(DrumStretch::default);
-                let reverb = (t == ToolCmd::Reverb).then(Reverb::default);
+                let reverb = (t == ToolCmd::Reverb).then(|| Reverb { tail: self.link().is_none(), ..Reverb::default() });
                 let eq = (t == ToolCmd::Equalize).then(Equalize::default);
                 let blur = (t == ToolCmd::Blur).then(Blur::default);
                 let voice = (t == ToolCmd::VocalIsolate).then(Isolate::default);
@@ -1580,6 +1580,7 @@ impl Logic {
     }
 
     fn set_amp_value(&mut self, c: AmpCtl, v: f32) {
+        let linked = self.link().is_some();
         if let Some(ui) = &mut self.view.amp {
             let h = (v + 1.0) / 2.0;
             if let Some(e) = &mut ui.eq {
@@ -1625,7 +1626,8 @@ impl Logic {
             if let Some(st) = &mut ui.stretch {
                 match c {
                     AmpCtl::Pitch => st.pitch = v,
-                    AmpCtl::Time => st.time = v,
+                    // A linked clip must keep its length to come back to the track.
+                    AmpCtl::Time => st.time = if linked { 0.0 } else { v },
                     AmpCtl::Formant => st.formant = v,
                     _ => {}
                 }
