@@ -284,6 +284,8 @@ pub const GENERAL: usize = 3;
 pub const FILE: usize = 4;
 pub const PLUGINS: usize = 5;
 pub const SAFE_PLUGIN_CHECK: &str = "Open projects with external plug-ins disabled";
+/// Whether the plug-ins by others that came with the program are listed (`crate::plugins::included`).
+pub const INCLUDED_CHECK: &str = "Show the plug-ins by others that come with AQUILA";
 
 /// Opt in to the experimental FL native plugin host (spec plugins/fruity-abi.md), on the Plugins page only with
 /// `OPENSTUDIO_NATIVE_SETTINGS` (`SettingsUi::native`). Labels are the keys for `SAct::Check`; `App::settings_act`
@@ -299,7 +301,7 @@ pub const COMBINE_CHECK: &str = "Combine formats of the same plugin";
 
 /// Whether `key` is one of the plugin manager's own checks (handled by `App::plugin_check`).
 pub fn plugin_check(key: &str) -> bool {
-    [ERRORS_CHECK, COMBINE_CHECK, SAFE_PLUGIN_CHECK].contains(&key)
+    [ERRORS_CHECK, COMBINE_CHECK, SAFE_PLUGIN_CHECK, INCLUDED_CHECK].contains(&key)
 }
 
 /// General ▸ System: whether `.flp` files open with this program. Not a stored setting: on Windows the check shows what
@@ -318,6 +320,7 @@ const ASSOCIATE_ELSEWHERE: &str = "The system's Open with settings decide which 
 pub const LIVE: &[&str] = &[
     crate::feedback::COPY_DETAILS,
     SAFE_PLUGIN_CHECK,
+    INCLUDED_CHECK,
     NATIVE_HOST_CHECK,
     NATIVE_FIRST_CHECK,
     ERRORS_CHECK,
@@ -1251,6 +1254,9 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
                 Check(COMBINE_CHECK, p.combine),
                 Prefer(p.prefer),
             ];
+            if !crate::plugins::included::packs().is_empty() {
+                scanning.insert(0, Check(INCLUDED_CHECK, crate::settings_file::flag(crate::plugins::included::SETTING, true)));
+            }
             // The native host toggle appears only with `OPENSTUDIO_NATIVE_SETTINGS`, the second one only while the
             // native host is on too.
             if st.native {

@@ -98,6 +98,12 @@ pub(super) fn accent(name: &str, p: &Palette) -> Color {
         "ML Vocal Tune" | "ML Tuner" | "ML Pitch Shift" | "ML Vocoder" | "ML Vocals" => 0xf39ec7,
         "ML Sampler" | "ML Pure Player" | "ML Drums" | "ML Chop" => 0x7dd5b5,
         "ML Wave" | "ML Plasma" | "ML Trio" | "ML Citrus" => 0x8cbeff,
+        "ML Analog" => 0xf08a4b,
+        "ML Keys" => 0x5fb7a6,
+        "ML Organ" => 0xd9a441,
+        "ML Pluck" => 0xc7a35a,
+        "ML Mallet" => 0x7aa7e8,
+        "ML Drum Synth" => 0xe2564f,
         _ => 0x89c4eb,
     };
     p.brand_lit(Color::rgb(rgb))

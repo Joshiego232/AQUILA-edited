@@ -1868,6 +1868,20 @@ Cliquez sur l'étoile à côté d'un plugin pour l'enregistrer dans les favoris 
 
 Les téléchargements directs sont vérifiés par rapport au total de contrôle du catalogue avant l'ouverture. Annuler arrête le téléchargement actuel. Les téléchargements ouvrent le dossier de paquetage. Cacher les contrôles de découverte sous Paramètres > Visibilité > Navigateur > Plugin Téléchargements de filtres et favoris. Les cacher montre le navigateur de catégorie non filtré et préserve vos favoris et vos choix sauvegardés. Cacher l'onglet entier ne supprime aucun plugin installé.
 
+### Jouer avec les plugins d’autres auteurs fournis avec AQUILA
+<!-- article-id: Play the plug-ins by others that come with AQUILA -->
+Keywords: plugins fournis inclus gratuits open source synthétiseurs effets CLAP VST3 licence crédits
+
+AQUILA apporte des plugins gratuits et open source faits par d’autres : synthétiseurs, réverbérations, délais, compresseurs, égaliseurs, outils pour guitare et plus encore. Ils se trouvent dans le sélecteur de plugins, parmi ceux d’AQUILA. Cherchez-les par leur nom, par leur auteur ou par ce qu’ils font.
+
+La première fois que vous en ajoutez un, AQUILA le décompresse dans votre profil, ce qui prend un instant. Rien n’est installé ailleurs et rien n’est à télécharger. Si vous avez installé votre propre copie, AQUILA utilise celle-ci.
+
+Chacun est la version de son auteur, inchangée, sous sa propre licence. **Help**, dans la fenêtre du plugin, ouvre sa page. Les crédits fournis avec AQUILA nomment tous les auteurs, licences et sources.
+
+Un morceau qui les utilise s’ouvre sur tout ordinateur avec AQUILA. Pour ne voir que ceux d’AQUILA et ceux que vous avez installés, désactivez **Settings > Plugins > Show the plug-ins by others that come with AQUILA**.
+
+Related: Find installed plugins | Discover free plugins | Host VST3, VST2, CLAP and built-in plugins
+
 ### Parcourez les échantillons, les favoris et le Pack Starter
 <!-- article-id: Browse samples, favorites and the Starter Pack -->
 
@@ -2058,6 +2072,86 @@ En dessous se trouvent les deux enveloppes, l’une pour le filtre et l’autre 
 Cliquez sur les touches au bas de la fenêtre pour essayer un son. La molette de modulation ajoute du vibrato.
 
 Related: ML Trio | Design sounds with ML Wave | Load and save presets
+
+### ML Keys
+<!-- article-id: ML Keys -->
+Keywords: piano électrique, clavier, claviers, lamelles, anches, clav, soul, funk, jazz, ballade, lo-fi, trémolo, phaser, electric piano, e-piano
+
+Ajoutez **ML Keys** pour les pianos électriques : accords soul et jazz, ballades pop, riffs funk. Rien n’y est enregistré : chaque touche répond à la force de votre jeu, du murmure cristallin au grognement.
+
+Choisissez l’instrument en haut. **Tine** est une tige d’acier devant un aimant, ronde et proche d’une cloche. **Reed** est plus sec et plus nasal. **Clav** est une corde frappée, claire et percussive. L’image montre ce qui est frappé, ralenti pour qu’on puisse le suivre, et à côté un tour du son.
+
+Les boutons du haut appartiennent à l’instrument. **Touch** et **Hardness** règlent sa réponse à vos mains, **Bell** le tintement de l’attaque, **Decay** et **Release** la durée des touches. Déplacez le capteur avec **Place** et **Distance** : tout près de la tige il grogne, au milieu il chante l’octave. Clav a un choix de capteurs et **Mute** à la place. **Wear** rend chaque touche un peu différente, comme sur un vieil instrument.
+
+Les boutons du bas sont ce qui vient après : timbre et **Drive**, phaser, chorus et trémolo, en **Level** ou entre les **Sides**. **Cabinet** fait passer le tout par un petit haut-parleur.
+
+Astuce : avant de monter **Drive**, baissez **Distance** et jouez plus fort. La molette de modulation amène le trémolo pendant que vous jouez.
+
+Related: ML Organ | ML Rotor | Load and save presets
+
+### ML Organ
+<!-- article-id: ML Organ -->
+Keywords: orgue, orgue électrique, roues phoniques, tirettes, haut-parleur tournant, percussion, vibrato, jazz, gospel, rock, reggae, église, théâtre, organ, drawbars
+
+Ajoutez **ML Organ** comme instrument pour l’orgue électrique du jazz, du gospel, de la soul, du reggae et du rock, et pour des sons d’église et de théâtre. Partez d’un préréglage, ou tirez vous-même les tirettes.
+
+Les neuf tirettes sont le son. Faites-en glisser une vers le haut pour l’entendre davantage ; 8, elle est tirée à fond. Les brunes à gauche donnent la profondeur, les blanches le corps, les noires la couleur.
+
+L’orgue n’entend pas la force de votre jeu, seul son clic y répond. **Percussion** ajoute un tintement à une touche frappée quand aucune autre n’est enfoncée : levez donc les mains entre les notes. **Vibrato** fait osciller la hauteur à trois profondeurs ; les réglages avec un C gardent le son simple à côté et scintillent.
+
+Les boutons en dessous rendent l’instrument neuf ou usé, propre ou grondant. **Swell** est la pédale : fermée, le son est doux et propre ; ouverte, elle pousse davantage la lampe.
+
+À droite se trouve le haut-parleur tournant. Cliquez dessus, ou levez la molette de modulation, pour passer de lent à rapide : le pavillon y arrive le premier, le lourd tambour suit. Faites-le sur un accord tenu.
+
+Astuce : pour la basse, les accords et le solo, ajoutez un ML Organ par main, chacun avec ses tirettes.
+
+Related: ML Rotor | ML Keys | Load and save presets
+
+### ML Pluck
+<!-- article-id: ML Pluck -->
+Keywords: cordes pincées, guitare, nylon, acier, douze cordes, basse, slap, sans frettes, contrebasse, harpe, luth, koto, banjo, mandoline, pizzicato, guitar
+
+Ajoutez **ML Pluck** pour les guitares, basses, harpes, luths, koto, banjo et pizzicatos. Rien n’est échantillonné : une corde est pincée, vibre et s’éteint, et il n’y a pas deux attaques pareilles. L’image montre la corde au ralenti, le médiator à sa place, et en dessous ce que la caisse fait de ses harmoniques.
+
+Partez d’un préréglage, puis réglez la main à gauche : où elle pince, la dureté du doigt ou du médiator, et ce que change la vélocité. À côté se trouve la corde : combien de temps elle sonne, à quelle vitesse ses aigus s’éteignent, sa raideur, et **Palm mute**, **Buzz** et **Sympathy** pour les cordes qui résonnent avec elle. **Second string** en ajoute une autre à l’unisson ou à l’octave ; **Twelve** fait comme une guitare à douze cordes.
+
+Choisissez une caisse en haut, ou **None** avec **Pickup** monté pour les guitares et basses électriques. **Knock** est le coup sourd du bois. À droite se trouvent relâchement, glissando, pitch bend et largeur. **Release** sur **Ring** laisse sonner chaque note, comme sur une harpe.
+
+Pour les lignes de basse, choisissez **Mono**, ou **Legato** avec un peu de **Glide** pour lier et glisser. Astuce : déplacez **Place** vers le milieu pour un son rond, vers le chevalet pour un son fin et tranchant.
+
+Related: ML Amp | ML Mallet | Load and save presets
+
+### ML Mallet
+<!-- article-id: ML Mallet -->
+Keywords: marimba, vibraphone, xylophone, glockenspiel, célesta, cloches, gong, steel pan, kalimba, bol chantant, maillets, percussions accordées
+
+Ajoutez **ML Mallet** pour tout ce qui se frappe : lames de bois et de métal, languettes, tubes, cloches, bols, gongs, un steel pan et du verre. Choisissez en haut ce que vous frappez. Les lignes de l’image sont ses partiels : plus une ligne est haute, plus il est fort.
+
+Les boutons se trouvent à côté de la partie à laquelle ils appartiennent. À côté du maillet, vous réglez sa dureté, l’endroit où il tombe et la part de choc que l’on entend. Jouez doucement pour un son sombre et rond, plus fort pour un son clair. Montez **Roll** et tenez une touche pour les coups rapides qui font chanter un marimba ou un pan.
+
+À côté de la lame, **Stiffness** va des harmoniques d’une corde à ceux du verre, et **Shine** du bois mat au métal qui sonne. **Release** arrête une lame quand vous lâchez la touche ; tout en haut, elle continue de sonner.
+
+À côté du tube, **Tubes** rend la note plus pleine et plus courte. **Depth** fait tourner les disques pour le trémolo du vibraphone, et la molette de modulation fait de même pendant que vous jouez.
+
+Astuce : pour une partie vivante, montez un peu **Vary**, pour qu’il n’y ait pas deux coups tout à fait pareils.
+
+Related: ML Pluck | ML Keys | Load and save presets
+
+### ML Drum Synth
+<!-- article-id: ML Drum Synth -->
+Keywords: boîte à rythmes, grosse caisse, caisse claire, clap, charleston, tom, cymbale, cloche, shaker, batterie électronique, hip-hop, house, techno, trap, drum machine
+
+Ajoutez **ML Drum Synth** pour la batterie des musiques électroniques. Ses douze sons sont fabriqués pendant que vous jouez : chacun peut être accordé, allongé et tordu autant que vous voulez. Partez d’un kit parmi les préréglages.
+
+Chaque son a sa colonne. Frappez-le avec le pad à son pied, ou avec sa touche : la disposition habituelle à partir de la grosse caisse sur do 1, et les douze à la suite à partir de do 4. En haut de la colonne, choisissez entre deux circuits : **Round** est profond et chaud, **Hard** est net et sec.
+
+Les boutons en dessous sont les mêmes pour les douze : volume, hauteur, durée, brillance, attaque et place entre les haut-parleurs. **Snap** est le clic d’une grosse caisse, le timbre d’une caisse claire, l’écart des mains dans un clap. Un charleston fermé coupe l’ouvert.
+
+**Accent** dit combien un coup plus fort change, et **Drive** pousse tout le kit dans un seul ampli, d’un peu de poids jusqu’à la saleté.
+
+Astuce : accordez la grosse caisse sur la tonique du morceau et allongez son **Decay** jusqu’à ce qu’elle joue la ligne de basse à elle seule.
+
+Related: ML Low End | ML Bus Comp | Load and save presets
 
 ### ML Trio
 <!-- article-id: ML Trio -->

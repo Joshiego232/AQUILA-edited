@@ -84,6 +84,12 @@ ml-saturator = { path = "../../plugins/ml-saturator", features = ["linked"] }
 ml-low-end = { path = "../../plugins/ml-low-end", features = ["linked"] }
 ml-width = { path = "../../plugins/ml-width", features = ["linked"] }
 ml-rotor = { path = "../../plugins/ml-rotor", features = ["linked"] }
+ml-analog = { path = "../../plugins/ml-analog", features = ["linked"] }
+ml-keys = { path = "../../plugins/ml-keys", features = ["linked"] }
+ml-organ = { path = "../../plugins/ml-organ", features = ["linked"] }
+ml-pluck = { path = "../../plugins/ml-pluck", features = ["linked"] }
+ml-mallet = { path = "../../plugins/ml-mallet", features = ["linked"] }
+ml-drum-synth = { path = "../../plugins/ml-drum-synth", features = ["linked"] }
 lemon-tape = { path = "../../plugins/lemon-tape", features = ["linked"] }
 libloading = "0.8"
 ml-drums = { path = "../../plugins/ml-drums" }

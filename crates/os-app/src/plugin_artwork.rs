@@ -40,6 +40,12 @@ fn native()->&'static Images{
         ("ML Low End", include_bytes!("../assets/plugin-picker/low_end.png") as &[u8]),
         ("ML Width", include_bytes!("../assets/plugin-picker/width.png") as &[u8]),
         ("ML Rotor", include_bytes!("../assets/plugin-picker/rotor.png") as &[u8]),
+        ("ML Analog", include_bytes!("../assets/plugin-picker/analog.png") as &[u8]),
+        ("ML Keys", include_bytes!("../assets/plugin-picker/keys.png") as &[u8]),
+        ("ML Organ", include_bytes!("../assets/plugin-picker/organ.png") as &[u8]),
+        ("ML Pluck", include_bytes!("../assets/plugin-picker/pluck.png") as &[u8]),
+        ("ML Mallet", include_bytes!("../assets/plugin-picker/mallet.png") as &[u8]),
+        ("ML Drum Synth", include_bytes!("../assets/plugin-picker/drum_synth.png") as &[u8]),
     ].into_iter().filter_map(|(name,bytes)|Canvas::decode_png(bytes).map(|p|(key(name),Arc::new(p)))).collect())
 }
 pub(crate) fn stock(name: &str) -> Option<&'static Image> {

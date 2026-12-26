@@ -58,7 +58,7 @@ pub fn has_recreation(id: &str) -> bool {
 }
 
 fn has_companion_clap(d: &Descriptor) -> bool {
-    matches!(d.name.as_str(),"ML Chop"|lemon_chop::sampler12::NAME|"ML Wave"|"ML Plasma"|"ML Pure Player"|ml_drums::NAME|ml_ambient::NAME) || crate::plugins::LINKED_EFFECTS.contains(&d.name.as_str())
+    matches!(d.name.as_str(),"ML Chop"|lemon_chop::sampler12::NAME|"ML Wave"|"ML Plasma"|"ML Pure Player"|ml_drums::NAME|ml_ambient::NAME) || crate::plugins::LINKED_EFFECTS.contains(&d.name.as_str()) || crate::plugins::LINKED_INSTRUMENTS.contains(&d.name.as_str())
 }
 
 /// Whether a hosted plugin is saved inside the wrapper: CLAP, VST3 and VST2 plugins from plugin files, and the built-in

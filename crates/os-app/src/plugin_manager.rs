@@ -21,6 +21,15 @@ impl App {
             self.invalidate();
             return;
         }
+        if key == settings::INCLUDED_CHECK {
+            let on = !crate::settings_file::flag(crate::plugins::included::SETTING, true);
+            crate::prefs::set_text(crate::plugins::included::SETTING, if on { "1" } else { "0" });
+            self.state.session.plugins.merge(&self.state.plugdb.cache);
+            self.state.plugdb.rebuild(&self.state.session.plugins);
+            crate::plugin_menu::sync_user_folders(&self.state);
+            self.invalidate();
+            return;
+        }
         let p = &mut self.state.plugdb.prefs;
         match key {
             settings::ERRORS_CHECK => p.rescan_errors = !p.rescan_errors,

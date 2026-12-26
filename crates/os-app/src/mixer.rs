@@ -1158,6 +1158,8 @@ pub(crate) fn slot_help(app: &App, slot: u8) -> Option<String> {
             let p = h.plugin.lock().ok()?;
             let own = crate::plugins::builtin_effects().iter().chain(&crate::plugins::builtin()).any(|a| a.desc.id == p.desc().id);
             p.help_url().or_else(|| own.then(|| crate::help_links::plugin_page(&p.desc().name)))
+                // One that came with the program: at least where it is made.
+                .or_else(|| crate::plugins::included::of(&p.desc().uid()).map(|pack| pack.source.clone()))
         }
         None => {
             let own = p.name == crate::container::CONTAINER || os_engine::effects::from_slot(&p.name, &p.state, 44100).is_some();

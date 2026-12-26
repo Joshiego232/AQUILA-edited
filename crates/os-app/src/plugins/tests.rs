@@ -358,6 +358,20 @@ fn time_shaper_catalog_and_legacy_project_reopen() {
     assert_eq!(reopened.plugins.love_philter_file_state(fx_key(2, 3)), Some(filter_state));
 }
 
+/// The included plug-ins' switch is one of the plugin manager's, keeps what was chosen, and only shows where there are some.
+#[test]
+fn the_included_plug_ins_can_be_left_out() {
+    use crate::views::settings::{self, INCLUDED_CHECK};
+    let mut app = crate::app::App::new(None);
+    assert!(settings::plugin_check(INCLUDED_CHECK) && settings::LIVE.contains(&INCLUDED_CHECK));
+    let on = || crate::settings_file::flag(crate::plugins::included::SETTING, true);
+    assert!(on());
+    app.plugin_check(INCLUDED_CHECK);
+    assert!(!on());
+    app.plugin_check(INCLUDED_CHECK);
+    assert!(on());
+}
+
 #[test]
 fn recovery_mode_blocks_external_library_before_loading() {
     let mut app = crate::app::App::new(None);

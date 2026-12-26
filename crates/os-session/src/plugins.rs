@@ -529,6 +529,16 @@ pub fn builtin() -> Vec<Available> {
     v.extend(linked(&WAVE, &lemon_wave::LINKED_CLAP_ENTRY as *const _ as *const std::ffi::c_void, "ML Wave"));
     v.extend(linked(&CHOP, &lemon_chop::LINKED_CLAP_ENTRY as *const _ as *const std::ffi::c_void, "ML Chop"));
     v.extend(linked(&SAMPLER12, &lemon_chop::sampler12::LINKED_CLAP_ENTRY as *const _ as *const std::ffi::c_void, lemon_chop::sampler12::NAME));
+    static OWN: [OnceLock<Option<Arc<os_clap::Library>>>; LINKED_INSTRUMENTS.len()] = [const { OnceLock::new() }; LINKED_INSTRUMENTS.len()];
+    let own: [*const std::ffi::c_void; LINKED_INSTRUMENTS.len()] = [
+        &ml_analog::LINKED_CLAP_ENTRY as *const _ as *const std::ffi::c_void,
+        &ml_keys::LINKED_CLAP_ENTRY as *const _ as *const std::ffi::c_void,
+        &ml_organ::LINKED_CLAP_ENTRY as *const _ as *const std::ffi::c_void,
+        &ml_pluck::LINKED_CLAP_ENTRY as *const _ as *const std::ffi::c_void,
+        &ml_mallet::LINKED_CLAP_ENTRY as *const _ as *const std::ffi::c_void,
+        &ml_drum_synth::LINKED_CLAP_ENTRY as *const _ as *const std::ffi::c_void,
+    ];
+    for ((lib, entry), name) in OWN.iter().zip(own).zip(LINKED_INSTRUMENTS) { v.extend(linked(lib, entry, name)); }
     match ml_plasma::library() {
         Ok(lib) => v.extend(lib.plugins.iter().cloned().map(|desc| Available { lib: lib.clone(), desc })),
         Err(error) => eprintln!("ML Plasma stock instrument: {error}"),
@@ -1683,6 +1693,9 @@ pub fn sweep_retired() {
 pub fn retired_count() -> usize {
     RETIRED.with(|r| r.borrow().0.len())
 }
+
+/// AQUILA's own instruments, each a crate of its own over `plugins/aquila-synths`.
+pub const LINKED_INSTRUMENTS: [&str; 6] = ["ML Analog", "ML Keys", "ML Organ", "ML Pluck", "ML Mallet", "ML Drum Synth"];
 
 /// Name of Lemon Studio's sampler plugin: it plays and edits every sampler channel (spec: plugins/lemon-sampler.md §7).
 pub const LEMON_SAMPLER: &str = "ML Sampler";
