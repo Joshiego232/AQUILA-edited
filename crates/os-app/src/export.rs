@@ -336,6 +336,10 @@ pub struct Job {
     /// Each named Playlist solo keeps the same lanes as the normal Solo command.
     pub regions: Vec<os_model::timeline::Region>,
     pub playlist_solos: Vec<(String, Vec<u16>)>,
+    /// Mute this Playlist track while rendering (backing / minus-one export).
+    pub mute_track: Option<u16>,
+    /// Optional pitch-preserving practice speed and semitones applied to the rendered stereo mix.
+    pub practice: Option<(f64, i8)>,
     /// Only these mixer stems need buffering (None keeps ordinary split-export behavior).
     pub capture_tracks: Option<Vec<usize>>,
     /// An immersive mix instead of the stereo one (`crate::immersive`).
@@ -409,6 +413,8 @@ impl Job {
         Job {
         regions: Vec::new(),
         playlist_solos: Vec::new(),
+        mute_track: None,
+        practice: None,
         instrument_rows: None,
         capture_tracks: None,
         immersive: None,

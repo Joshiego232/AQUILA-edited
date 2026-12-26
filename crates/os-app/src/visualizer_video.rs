@@ -824,6 +824,8 @@ fn begin_audio(app: &mut App) {
         warm_up_selection: false,
         regions: Vec::new(),
         playlist_solos: Vec::new(),
+        mute_track: None,
+        practice: None,
         instrument_rows: None,
         capture_tracks: None,
         immersive: None,

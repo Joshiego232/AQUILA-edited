@@ -525,6 +525,8 @@ pub enum Cmd {
     ArrMerge(u16),
     /// Tools (§10): render every track to its own file; move clip starts onto the snap grid.
     ExportTracks,
+    ExportStems,
+    ExportMinusTrack(u16),
     QuantizeStarts,
     /// Shift+M: resizing audio clips stretches them (§9b).
     StretchMode,
@@ -5635,6 +5637,10 @@ pub(crate) fn default_track_menu(s: &State, t: u16, x: f32, y: f32) -> Popup {
 
     items.extend([
         PItem::sub("Clips and takes", clip_edits),
+        PItem::sub("Export", vec![
+            PItem::new("Export stems...", Cmd::ExportStems),
+            PItem::new("Export minus this track...", Cmd::ExportMinusTrack(t)),
+        ]),
         PItem::sub("Organize", organize),
         PItem::sub("Appearance", vec![
             PItem::sub("Color", colors),
@@ -8780,6 +8786,14 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             let m = export_tracks(app);
             app.invalidate();
             return Some(m);
+        }
+        Cmd::ExportStems => {
+            app.open_stems_export();
+            return None;
+        }
+        Cmd::ExportMinusTrack(t) => {
+            app.open_minus_export(t);
+            return None;
         }
         Cmd::QuantizeStarts => {
             let m = quantize_starts(&mut app.state);

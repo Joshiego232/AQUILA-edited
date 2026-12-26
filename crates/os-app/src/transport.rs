@@ -2270,6 +2270,18 @@ fn export(project: &Project, mode: PlayMode, rate: u32, job: &crate::export::Job
 fn export_one(project: &Project, mode: PlayMode, rate: u32, job: &crate::export::Job, library: &mut SampleLibrary, inst: &Instruments, shared: &Shared, cancel: Option<&AtomicBool>, part: usize, parts: usize) -> Result<(f64, Vec<PathBuf>), String> {
     let stopping = || shared.shutdown.load(Ordering::Acquire) || cancel.is_some_and(|flag| flag.load(Ordering::Acquire));
     if stopping() { return Err("Audio export cancelled".into()); }
+    let mut muted_project;
+    let project = if let Some(row) = job.mute_track {
+        muted_project = project.clone();
+        if let Some(arr) = muted_project.arrangement_mut()
+            && let Some(track) = arr.tracks.get_mut(usize::from(row))
+        {
+            track.enabled = false;
+        }
+        &muted_project
+    } else {
+        project
+    };
     let o = &job.options;
     let mut e = if let Some(rows) = &job.instrument_rows {
         let (mut list, fx) = inst.lock().map(|l|(l.inst.clone(),l.fx.clone())).unwrap_or_default();
@@ -2334,6 +2346,10 @@ fn export_one(project: &Project, mode: PlayMode, rate: u32, job: &crate::export:
             return Err("The selected Mixer track produced no audio".into());
         }
         audio = std::mem::take(captured);
+    }
+    if let Some((speed, semi)) = job.practice {
+        os_engine::practice::apply_buffer(&mut audio, rate, speed, semi);
+        len = ((len as f64 / speed.clamp(0.5, 1.5)).round() as u64).max(1);
     }
     // The file's length: the song, plus the tail when it rings out.
     let frames = if o.tail == crate::export::Tail::Ring { audio.len() as u64 / 2 } else { len };

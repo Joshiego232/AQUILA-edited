@@ -121,6 +121,10 @@ pub struct ExportForm {
     /// The mixer track menu's File ▸ Render to wave file...: these tracks' outputs are the files (`ex::Job::tracks`),
     /// Split mixer tracks does not apply and the choices are not kept for the next export. Empty: an export.
     pub tracks: Vec<u16>,
+    /// Playlist track muted for minus-one backing-track export.
+    pub(crate) mute_track: Option<u16>,
+    /// Active pitch-preserving practice speed and semitones to bake into this export.
+    pub(crate) practice: Option<(f64, i8)>,
 }
 
 impl ExportForm {
@@ -369,6 +373,8 @@ impl App {
             armed: false,
             stems: Vec::new(),
             tracks: Vec::new(),
+            mute_track: None,
+            practice: None,
         };
         self.show_form(Body::Project(Form::Export(Box::new(f))));
     }
@@ -392,6 +398,39 @@ impl App {
         f.song_sel = Some(range);
         f.selection = true;
         f.name.set(&format!("{} loop", f.name.text));
+        f.name.select_all();
+    }
+
+    pub(crate) fn open_stems_export(&mut self) {
+        let sw = crate::practice::switch();
+        let practice = (!sw.is_neutral()).then_some((sw.speed(), sw.semitones()));
+        let Some(f) = self.open_playlist_export() else { return };
+        f.o.formats = [true, false, false, false];
+        f.o.playlist_solo = true;
+        f.o.split = false;
+        f.o.insert_fx = true;
+        f.o.master_fx = true;
+        f.mute_track = None;
+        f.practice = practice;
+    }
+
+    pub(crate) fn open_minus_export(&mut self, row: u16) {
+        let raw_name = crate::playlist::track_name(&self.state, row);
+        let clean: String = raw_name.chars()
+            .map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c })
+            .collect();
+        let clean = clean.trim_end_matches([' ', '.']);
+        let sw = crate::practice::switch();
+        let practice = (!sw.is_neutral()).then_some((sw.speed(), sw.semitones()));
+        let Some(f) = self.open_playlist_export() else { return };
+        f.o.formats = [true, false, false, false];
+        f.o.playlist_solo = false;
+        f.o.split = false;
+        f.o.insert_fx = true;
+        f.o.master_fx = true;
+        f.mute_track = Some(row);
+        f.practice = practice;
+        f.name.set(&format!("{} - minus {clean}", f.name.text));
         f.name.select_all();
     }
 
@@ -649,6 +688,8 @@ impl App {
                 (format!("{:02} {}",row+1,name.trim_end_matches([' ','.'])),crate::playlist::solo_rows(s,&[row]))
             }).collect()
         } else { Vec::new() },
+        mute_track: f.mute_track,
+        practice: f.practice,
         instrument_rows: None,
         capture_tracks: None,
         immersive: None,
@@ -867,6 +908,82 @@ mod tests {
             assert_eq!(std::fs::read(&files[index]).unwrap(),std::fs::read(&reference[0]).unwrap(),"{name}");
         }
         assert_eq!(app.state.project,before);
+    }
+
+    #[test]
+    fn stems_and_minus_track_exports_isolate_and_apply_practice_speed_key() {
+        use crate::playlist as pl;
+        use std::time::{Duration, Instant};
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(None);
+        *app.state.project = crate::app::test_project();
+        app.state.song_mode = true;
+        let low = dir.path().join("Low.wav");
+        let high = dir.path().join("High.wav");
+        let mk = |hz: f32| -> Vec<f32> {
+            (0..24000).flat_map(|i| {
+                let s = (i as f32 * std::f32::consts::TAU * hz / 48000.0).sin() * 0.25;
+                [s, s]
+            }).collect()
+        };
+        os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&low).unwrap(), 48000, &mk(220.0)).unwrap();
+        os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&high).unwrap(), 48000, &mk(880.0)).unwrap();
+        pl::add_audio_clip(&mut app.state, &low.to_string_lossy(), 0, 0).unwrap();
+        pl::add_audio_clip(&mut app.state, &high.to_string_lossy(), 1, 0).unwrap();
+        pl::arr_mut(&mut app.state).tracks[1].name = Some("Lead".into());
+
+        // Neutral practice: minus track 1 leaves only track 0 (220 Hz) and keeps track 1 enabled in the live project.
+        let sw = crate::practice::switch();
+        sw.reset();
+        app.open_minus_export(1);
+        let f = form(&app).unwrap();
+        assert_eq!(f.mute_track, Some(1));
+        assert!(f.name.text.ends_with(" - minus Lead"));
+        let mut job = app.export_job(f);
+        job.folder = dir.path().to_owned();
+        job.options.tail = Tail::Cut;
+        let project = crate::rack::play_project(&app.state);
+        fn wait(app: &App) -> Vec<PathBuf> {
+            let until = Instant::now() + Duration::from_secs(30);
+            loop {
+                match app.transport.export_status() {
+                    crate::transport::Export::Done(r) => return r.unwrap().1,
+                    _ => { assert!(Instant::now() < until); std::thread::sleep(Duration::from_millis(5)); }
+                }
+            }
+        }
+        app.transport.export(&project, os_engine::PlayMode::Song, 48000, job.clone());
+        let minus = os_engine::sample::load(&wait(&app)[0]).unwrap();
+        assert!(pl::track_on(&app.state, 1), "live track stays enabled");
+
+        let mut solo = project.clone();
+        solo.arrangement_mut().unwrap().tracks[1].enabled = false;
+        let mut manual = job.clone();
+        manual.mute_track = None;
+        manual.name = "manual-only-0".into();
+        app.transport.export(&solo, os_engine::PlayMode::Song, 48000, manual);
+        let only0 = os_engine::sample::load(&wait(&app)[0]).unwrap();
+        assert_eq!(minus.frames(), only0.frames());
+        let max_diff = minus.left.iter().zip(&only0.left).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert!(max_diff < 1e-4, "max_diff={max_diff}");
+
+        // With practice speed 0.5x active, Export stems opens pre-configured and stretches output length cleanly.
+        app.state.dialogs.pop();
+        sw.set_speed(0.5);
+        app.open_stems_export();
+        let f = form(&app).unwrap();
+        assert!(f.o.playlist_solo && f.practice == Some((0.5, 0)));
+        let mut stems_job = app.export_job(f);
+        stems_job.folder = dir.path().to_owned();
+        stems_job.name = "SlowStems".into();
+        stems_job.options.tail = Tail::Cut;
+        app.transport.export(&project, os_engine::PlayMode::Song, 48000, stems_job);
+        let files = wait(&app);
+        assert_eq!(files.len(), 2);
+        let slow0 = os_engine::sample::load(&files[0]).unwrap();
+        let expected = minus.frames() * 2;
+        assert!((slow0.frames() as i64 - expected as i64).abs() <= 4, "slow={} expected={expected}", slow0.frames());
+        sw.reset();
     }
 
     fn form(app: &App) -> Option<&ExportForm> {
