@@ -10,6 +10,11 @@
 
 use std::f64::consts::PI;
 
+#[cfg(test)]
+thread_local! {
+    pub static EFFECT_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The chorus: three voices reading a delay line, each swept by a 0.3 Hz sine a third of a cycle apart.
 pub struct Chorus {
     line: Vec<f32>,
@@ -26,8 +31,16 @@ const CHORUS_MIN: f64 = 0.0035;
 
 impl Chorus {
     pub fn new(rate: f64) -> Chorus {
+        #[cfg(test)]
+        EFFECT_BUILDS.set(EFFECT_BUILDS.get() + 1);
         let n = ((CHORUS_MIN + CHORUS_DEPTH) * rate) as usize + 4;
         Chorus { line: vec![0.0; n.next_power_of_two()], at: 0, phase: 0.0, rate }
+    }
+
+    pub fn clear(&mut self) {
+        self.line.fill(0.0);
+        self.at = 0;
+        self.phase = 0.0;
     }
 
     /// The wet signal's gain for level control `level` (0..=2560): it grows with the square of the level.
@@ -92,6 +105,8 @@ const CROSS: f32 = 0.12;
 
 impl Reverb {
     pub fn new(rate: f64) -> Reverb {
+        #[cfg(test)]
+        EFFECT_BUILDS.set(EFFECT_BUILDS.get() + 1);
         let len = |ms: f64| ((ms / 1000.0 * rate) as usize).max(1);
         let side = |s: f64| -> (Vec<Comb>, Vec<Allpass>) {
             (
@@ -102,6 +117,20 @@ impl Reverb {
         let (cl, al) = side(0.0);
         let (cr, ar) = side(SPREAD_MS);
         Reverb { pre: vec![0.0; len(PRE_DELAY * 1000.0)], pre_at: 0, combs: [cl, cr], alls: [al, ar], rate }
+    }
+
+    pub fn clear(&mut self) {
+        self.pre.fill(0.0);
+        self.pre_at = 0;
+        for comb in self.combs.iter_mut().flatten() {
+            comb.buf.fill(0.0);
+            comb.at = 0;
+            comb.store = 0.0;
+        }
+        for allpass in self.alls.iter_mut().flatten() {
+            allpass.buf.fill(0.0);
+            allpass.at = 0;
+        }
     }
 
     /// The reverb time (s) and wet gain for level control `level` (0..=2560): past the default the tail also grows
