@@ -1622,13 +1622,12 @@ pub fn hit(app: &mut App, h: MHit) -> Option<String> {
         }
         MHit::Unroute(dst) => {
             let cur = s.selected_mixer;
-            edit(s, ROUTING, Region::Track(cur), |s| {
+            edit(s, ROUTING, Region::Project, |s| edit_routes(s, |s| {
                 let m = track_mut(s, cur)?;
                 m.routes.retain(|&r| r != dst);
                 m.send_levels.retain(|&(d, _)| d != dst);
-                changed(s);
                 Some(format!("{} no longer sends to {}", name(s, cur), name(s, dst)))
-            })
+            }))
         }
         MHit::Add => {
             Some(edit(s, INSERT, Region::Project, |s| add_undoable_track(s, None)).map_or_else(|e| e, |n| format!("Added {}", name(s, n))))
@@ -2601,10 +2600,27 @@ fn remove_tracks(s: &mut State, gone: &[u16]) -> Option<String> {
     Some(format!("Removed {} unused mixer track(s)", gone.len()))
 }
 
+// A send can change the input number of another source on any of its old or new buses.
+fn edit_routes(s: &mut State, change: impl FnOnce(&mut State) -> Option<String>) -> Option<String> {
+    use crate::mixer_presets::{input_order, remap_ports};
+    let before = input_order(&s.project.mixer);
+    let message = change(s);
+    let after = input_order(&s.project.mixer);
+    for ((track, old), new) in s.project.mixer.iter_mut().zip(before).zip(after) {
+        remap_ports(track, &old, &new);
+    }
+    changed(s);
+    message
+}
+
 /// Routes the selected tracks to `dst` (§5): a normal route at unity, a sidechain at level 0, `only` drops their
 /// other routes.
 pub fn route(s: &mut State, dst: u16, only: bool, side: bool) -> Option<String> {
     if locked(s, dst) { return Some(LOCK_MESSAGE.into()); }
+    edit_routes(s, |s| route_selected(s, dst, only, side))
+}
+
+fn route_selected(s: &mut State, dst: u16, only: bool, side: bool) -> Option<String> {
     let mut msg = None;
     for src in selected(s) {
         if src == dst || src == 0 {
@@ -2632,7 +2648,6 @@ pub fn route(s: &mut State, dst: u16, only: bool, side: bool) -> Option<String> 
             m.send_levels.push((dst, 0.0));
         }
     }
-    changed(s);
     msg
 }
 
@@ -4067,25 +4082,23 @@ fn run_now(app: &mut App, c: MCmd) -> Option<String> {
             })
         }
         MCmd::Reset(_) | MCmd::InsertMultiple(_) => None,
-        MCmd::ResetRouting(n) => {
+        MCmd::ResetRouting(n) => edit_routes(s, |s| {
             for t in targets(s, n).into_iter().filter(|&t| t != 0) {
                 if let Some(m) = track_mut(s, t) {
                     m.routes = vec![0];
                     m.send_levels.clear();
                 }
             }
-            changed(s);
             None
-        }
-        MCmd::UnrouteTo(n) => {
+        }),
+        MCmd::UnrouteTo(n) => edit_routes(s, |s| {
             let tg = targets(s, n);
             for m in s.project.mixer.iter_mut() {
                 m.routes.retain(|r| !tg.contains(r));
                 m.send_levels.retain(|(d, _)| !tg.contains(d));
             }
-            changed(s);
             None
-        }
+        }),
         MCmd::Solo(n) => {
             solo(s, n);
             None
@@ -6148,6 +6161,26 @@ mod tests {
         });
         reorder(&mut a.state, 2, 4, true);
         assert_eq!(a.state.project.init_controls.last().unwrap().target, os_model::target::strip(4, 0));
+    }
+
+    #[test]
+    fn adding_an_earlier_send_keeps_the_chosen_sidechain() {
+        use os_flp::wrapper;
+        let mut a=app();
+        track_mut(&mut a.state,2).unwrap().routes=vec![5];track_mut(&mut a.state,3).unwrap().routes=vec![5];
+        let reference=os_model::PluginRef{format:"clap".into(),name:"Comp".into(),path:"Comp.clap".into(),..Default::default()};
+        let state=wrapper::set_input_port(&wrapper::encode(None,&reference),1,1).unwrap();
+        track_mut(&mut a.state,5).unwrap().slots[0]=Some(os_model::SlotPlugin{id:os_model::Id::NONE,midi: Default::default(),name:wrapper::WRAPPER.into(),state});
+        select(&mut a.state, 1, false);
+        hit(&mut a, MHit::Route(5));
+        assert_eq!(inputs(&a.state, 5), [1, 2, 3]);
+        assert_eq!(crate::project_plugins::slot_ports(&a.state.project, 5, 0), (0, 2));
+        hit(&mut a, MHit::Unroute(5));
+        assert_eq!(crate::project_plugins::slot_ports(&a.state.project, 5, 0), (0, 1));
+        crate::history::undo(&mut a.state);
+        assert_eq!(crate::project_plugins::slot_ports(&a.state.project, 5, 0), (0, 2));
+        crate::history::undo(&mut a.state);
+        assert_eq!(crate::project_plugins::slot_ports(&a.state.project, 5, 0), (0, 1));
     }
 
     /// spec: audio/sidechain.md "Hosted plugins' input buses": Sidechain input ▸ lists None and the tracks routed into
