@@ -7735,10 +7735,15 @@ fn schedule_controls_for(
                         if previous(play.from).is_some_and(|c|c.value>=64){
                             out.push((play.scaled_tick(play.origin+play.from as i64).max(0) as u64,os_model::target::channel(channel,ControlPoint::SUSTAIN),127));
                         }
-                        let end=play.from+play.len;
-                        if previous(end).is_some_and(|c|c.value>=64){
-                            let tick=(play.scaled_tick(play.origin+end as i64).max(0) as u64).min(play.starts_until);
-                            out.push((tick,os_model::target::channel(channel,ControlPoint::SUSTAIN),0));
+                        // A later placement can cut off the written pedal release.
+                        let end = play.from + play.len;
+                        let last = controls.iter().filter(|c| {
+                            let pos = u64::from(c.position);
+                            c.channel() == channel && c.param() == ControlPoint::SUSTAIN
+                                && pos < end && play.song_tick(pos) < play.starts_until
+                        }).max_by_key(|c| c.position);
+                        if last.is_some_and(|c| c.value >= 64) {
+                            out.push((play.starts_until, os_model::target::channel(channel, ControlPoint::SUSTAIN), 0));
                         }
                     }
                 }
@@ -9436,6 +9441,22 @@ mod tests {
             p.patterns[0].length = Some(384);
             assert_eq!(p.pattern_length(1), 384);
         }
+    }
+
+    #[test]
+    fn overlapping_pattern_releases_pedal_at_takeover_before_the_original_release() {
+        let pattern = ClipSource::Pattern(1);
+        let mut next = os_model::Clip::new(96, 48, 0, pattern);
+        next.window = Some((216., 264.));
+        let mut p = song(vec![], vec![os_model::Clip::new(0, 384, 0, pattern), next]);
+        p.patterns[0].controls = vec![
+            ControlPoint::performance(24, 0, [0xb0, 64, 127]),
+            ControlPoint::performance(192, 0, [0xb0, 64, 0]),
+        ];
+        let pedal = os_model::target::channel(0, ControlPoint::SUSTAIN);
+        let mut events = schedule_controls(&p, PlayMode::Song);
+        events.sort_by_key(|e| e.0);
+        assert_eq!(events, [(24, pedal, 127), (96, pedal, 0)]);
     }
 
     #[test]
