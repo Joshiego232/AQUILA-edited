@@ -739,11 +739,12 @@ pub fn row_notes(s: &State, r: usize) -> Vec<Note> {
 fn set_row_notes(s: &mut State, r: usize, notes: Vec<Note>) {
     let Some(ch) = ch_index(s, r) else { return };
     let n = s.pattern.max(1);
+    let old = s.project.pattern_length(n);
     let p = crate::patterns::pat_mut(s, n);
     p.notes.retain(|x| x.channel != ch);
     p.notes.extend(notes.into_iter().map(|x| Note { channel: ch, ..x }));
     p.notes.sort_by_key(|x| (x.position, x.channel));
-    s.piano.dirty = true;
+    crate::playlist::refit_pattern_clips(s, n, old);
 }
 
 /// Cut / Copy (§11): rows `rows`' notes of the pattern go to the clipboard, a row each, in rack order.
@@ -4720,6 +4721,23 @@ mod tests {
         assert_eq!(channel.items[1].label,"Plugin picker - replace instrument...");
         assert!(!channel.items.iter().any(|p|p.col));
         assert!(contains(&channel.items,&Cmd::Rack(RCmd::Copy(0))));
+    }
+
+    #[test]
+    fn cutting_a_late_rack_row_does_not_repeat_the_first_bar() {
+        let mut app = App::new(None);
+        let s = &mut app.state;
+        let pattern = s.pattern;
+        let bar = s.project.bar_ticks();
+        set_row_notes(s, 0, vec![Note::step(0, 0)]);
+        set_row_notes(s, 1, vec![Note::step(1, bar)]);
+        let old = s.project.pattern_length(pattern);
+        crate::playlist::arr_mut(s).clips = vec![os_model::Clip::new(0, old, 0, os_model::ClipSource::Pattern(pattern))];
+        cut_rows(s, &[1]);
+        assert_eq!(s.project.pattern_length(pattern), bar);
+        assert_eq!(crate::playlist::clips(s)[0].length, bar);
+        paste_at(s, 1);
+        assert_eq!(crate::playlist::clips(s)[0].length, old);
     }
 
     #[test]
