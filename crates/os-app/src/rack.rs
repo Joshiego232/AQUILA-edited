@@ -2439,7 +2439,10 @@ fn ask_stretch(app: &mut App, all: bool, method: i32, sel: &[usize]) {
 pub(crate) fn set_stretch(app: &mut App, rows: &[usize], method: i32) {
     for &r in rows {
         let Some(c) = app.state.project.channels.get_mut(r) else { continue };
-        c.sound.stretch[3] = method as u32;
+        if c.sound.stretch[3] != method as u32 {
+            c.sound.stretch[3] = method as u32;
+            c.sound.style = 0;
+        }
         let sound = c.sound.clone();
         app.state.session.plugins.set_sampler_stretch(r, &sound);
     }

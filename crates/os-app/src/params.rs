@@ -845,6 +845,7 @@ impl App {
             let mut misc = ch.misc;
             if crate::plugins::stretch_param(&name, v, &mut st) && st != ch.sound.stretch {
                 ch.sound.stretch = st;
+                ch.sound.style = 0;
                 self.state.piano.dirty = true;
             } else if crate::plugins::misc_param(&name, v, &mut misc) && misc != ch.misc {
                 ch.misc = misc;

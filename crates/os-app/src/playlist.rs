@@ -919,7 +919,7 @@ pub(crate) struct RowLinks {
     attached_hidden: Vec<u16>,
     visible_tracks: Option<u16>,
 }
-pub(crate) type Snapshot = (Vec<Clip>, Vec<TimeMarker>, Vec<PlaylistTrack>, Vec<Automation>, Vec<([u32; 4], u16)>, HashMap<u16, f64>, Vec<(u16,u16,u16,u16)>, RowLinks);
+pub(crate) type Snapshot = (Vec<Clip>, Vec<TimeMarker>, Vec<PlaylistTrack>, Vec<Automation>, Vec<([u32; 4], u8, u16)>, HashMap<u16, f64>, Vec<(u16,u16,u16,u16)>, RowLinks);
 
 pub(crate) const FOLLOW_PLACEMENT_VISIBILITY: &str = "visible_playlist-follow-end-placement";
 
@@ -2388,7 +2388,7 @@ pub(crate) fn snapshot_placement(s:&mut State,name:&'static str,sources:impl Int
 /// The playlist's undo state now (`snapshot`).
 pub(crate) fn capture(s: &State) -> Snapshot {
     let (clips, markers, tracks) = s.project.arrangement().map(|a| (a.clips.clone(), a.markers.clone(), a.tracks.clone())).unwrap_or_default();
-    let stretch = s.project.channels.iter().map(|c| (c.sound.stretch, c.mixer_track)).collect();
+    let stretch = s.project.channels.iter().map(|c| (c.sound.stretch, c.sound.style, c.mixer_track)).collect();
     (clips, markers, tracks, s.project.automations.clone(), stretch, s.playlist.original_values.clone(),s.project.instrument_lanes.clone(), RowLinks {audio:(!s.project.audio_edits.is_empty()).then(||(s.project.channels.clone(),s.project.vocal_edits.clone(),s.project.audio_edits.clone())),selected:s.playlist.track,last:s.playlist.automation_last.clone(),samplers:s.playlist.sampler_rows.clone(),views:s.playlist.automation_views.clone(),owners:s.playlist.automation_owners.clone(),solo:s.playlist.solo.clone(),picker_order:s.project.clip_picker_order.clone(),
         attached_order:s.project.arrangement().map(|a| a.attached_order.clone()).unwrap_or_default(),
         visible_tracks:s.project.arrangement().and_then(|a| a.visible_tracks),
@@ -2427,8 +2427,9 @@ pub(crate) fn restore(s: &mut State, (c, m, t, a, st, references, lanes, links):
     s.playlist.automation_owners=links.owners;
     s.playlist.solo=links.solo;
     s.project.clip_picker_order = links.picker_order;
-    for (ch, (v, m)) in s.project.channels.iter_mut().zip(st) {
+    for (ch, (v, style, m)) in s.project.channels.iter_mut().zip(st) {
         ch.sound.stretch = v;
+        ch.sound.style = style;
         ch.mixer_track = m;
     }
     s.playlist.sel.clear();
