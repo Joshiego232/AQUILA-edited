@@ -65,14 +65,39 @@ pub fn place(plugin: &dyn Plugin, info: &ParamInfo, text: &str) -> Option<f64> {
 mod tests {
     use super::*;
 
-    struct Knob { steps: u32, says: fn(f64) -> String }
+    struct Knob { desc: os_host::Descriptor, steps: u32, says: fn(f64) -> String }
+    impl os_host::Instrument for Knob {
+        fn note_on(&mut self, _: u32, _: u8, _: f32) {}
+        fn note_off(&mut self, _: u32, _: u8) {}
+        fn process(&mut self, _: u32, _: &mut [f32], _: &mut [f32]) {}
+    }
+    impl os_host::HostedEffect for Knob {
+        fn process_fx(&mut self, _: u32, _: &mut [f32], _: &mut [f32]) {}
+        fn reported_delay_fx(&self) -> u32 { 0 }
+        fn reset_fx(&mut self) {}
+        fn param_fx(&mut self, _: u32, _: u32, _: f64) {}
+    }
     impl Plugin for Knob {
+        fn desc(&self) -> &os_host::Descriptor { &self.desc }
+        fn activate(&mut self, _: u32) -> bool { true }
+        fn idle(&mut self) {}
+        fn has_editor(&self) -> bool { false }
+        fn editor_open(&self) -> bool { false }
+        fn open_editor(&mut self, _: *mut std::ffi::c_void, _: f32) -> Result<(u32, u32), String> { Err("No editor".into()) }
+        fn editor_size(&self) -> Option<(u32, u32)> { None }
+        fn close_editor(&mut self) {}
+        fn save_state(&self) -> Option<Vec<u8>> { None }
+        fn load_state(&mut self, _: &[u8]) -> bool { false }
         fn param_text(&self, _: u32, value: f64) -> Option<String> { Some((self.says)(value)) }
     }
     fn found(steps: u32, says: fn(f64) -> String, text: &str) -> Option<String> {
         let info = ParamInfo { id: 0, name: "Knob".into(), unit: String::new(), group: String::new(), min: 0., max: 1., default: 0., steps,
             automatable: true, read_only: false, hidden: false, bypass: false, enumerated: false };
-        let knob = Knob { steps, says };
+        let desc = os_host::Descriptor {
+            format: os_host::Format::Native, id: "test.knob".into(), name: "Knob".into(), vendor: String::new(),
+            version: "1".into(), features: Vec::new(), kind: os_host::Kind::Effect, path: std::path::PathBuf::new(),
+        };
+        let knob = Knob { desc, steps, says };
         assert_eq!(knob.steps, info.steps);
         place(&knob, &info, text).map(says)
     }
