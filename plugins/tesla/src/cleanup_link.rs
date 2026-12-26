@@ -28,6 +28,12 @@ pub struct Session {
     pub tool: Mutex<Option<Tool>>,
     pub applied: AtomicBool,
     pub pending: AtomicBool,
+    /// True while an editor window holding this link is open.
+    pub window_open: AtomicBool,
+    /// Document version recorded right after Apply updated the editor document.
+    pub applied_version: Mutex<Option<u64>>,
+    /// Set when the editor closes with the document still at `applied_version`.
+    pub unchanged_on_close: AtomicBool,
     pub source: Mutex<Option<(Sample, String)>>,
     pub request: Mutex<Option<Arc<Sample>>>,
     pub status: Mutex<String>,

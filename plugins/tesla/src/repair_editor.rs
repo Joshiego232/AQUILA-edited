@@ -25,6 +25,14 @@ type Repaired = (repair::Work, repair::Made);
 impl Drop for Logic {
     /// What was only being tried out does not play on without its window.
     fn drop(&mut self) {
+        if let Some(link) = self.shared.cleanup_link.lock().unwrap().clone() {
+            if link.applied.load(Ordering::Acquire) {
+                let applied = *link.applied_version.lock().unwrap();
+                let same = applied == Some(self.doc(|d| d.version));
+                link.unchanged_on_close.store(same, Ordering::Release);
+            }
+            link.window_open.store(false, Ordering::Release);
+        }
         self.repair_close();
     }
 }
@@ -39,6 +47,7 @@ impl Logic {
     fn repair_linked(&mut self) {
         use crate::cleanup_link::Tool;
         let Some(link) = self.link() else { return };
+        link.window_open.store(true, Ordering::Release);
         let tool = *link.tool.lock().unwrap();
         if let Some(Tool::Menu(tool)) = tool {
             self.run_tool(tool);
@@ -317,6 +326,7 @@ impl Logic {
         if link.applied.load(Ordering::Acquire) {
             // The clip has it: the document gets it too.
             self.repair_commit(made);
+            *link.applied_version.lock().unwrap() = Some(self.doc(|d| d.version));
             self.hint = link.message();
         } else if self.view.repair.is_some() {
             self.repair_fail(link.message());
