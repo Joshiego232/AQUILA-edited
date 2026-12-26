@@ -173,6 +173,8 @@ pub enum Action {
     Updates,
     ReportBug,
     Star,
+    /// The heart of the toolbar: a tip for AQUILA's development.
+    Support,
     /// Settings window (spec: ui/settings.md).
     Settings(views::settings::SAct),
     /// A control that is drawn but not functional yet (`Ui::off`): hovering and clicking only say so.
@@ -15214,8 +15216,9 @@ impl App {
             }
             return;
         }
-        if a == Action::Star {
-            if let Err(error) = crate::links::open_url(crate::links::HOME) { self.state.message = Some(error); self.invalidate(); }
+        if a == Action::Star || a == Action::Support {
+            let page = if a == Action::Star { crate::links::HOME } else { crate::links::SUPPORT };
+            if let Err(error) = crate::links::open_url(page) { self.state.message = Some(error); self.invalidate(); }
             return;
         }
         if a == Action::Updates {
@@ -16034,7 +16037,7 @@ impl App {
             Action::CloseWin(w) => s.hide(w),
             Action::BrowserLibrary(_) | Action::BrowserPreview(_) | Action::BrowserPreviewVolume(_) | Action::StarterPack(_) | Action::SharedTheme(_) | Action::PluginDownload(_, _) | Action::BrowserRow(_) | Action::BrowserTab(_) | Action::BrowserList | Action::BrowserScroll | Action::BrowserCollapse | Action::BrowserSupportedFiles | Action::BrowserReread | Action::BrowserMenu | Action::BrowserSearch | Action::BrowserClear | Action::BrowserSplitter => {}
             Action::TypeIn(t) => crate::typein::click(s, t),
-            Action::Voice(_) | Action::Ai | Action::Star | Action::ReportBug | Action::Updates | Action::PlaylistArea | Action::MixerArea | Action::RackArea | Action::RackStepGap | Action::InlineText(_) | Action::Swallow => {}
+            Action::Voice(_) | Action::Ai | Action::Star | Action::Support | Action::ReportBug | Action::Updates | Action::PlaylistArea | Action::MixerArea | Action::RackArea | Action::RackStepGap | Action::InlineText(_) | Action::Swallow => {}
             Action::PlTool(_)
             | Action::PlSnap
             | Action::PlOptions

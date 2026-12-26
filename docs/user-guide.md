@@ -4006,7 +4006,9 @@ Keywords: star github support free share credits
 
 AQUILA is free. The star in the toolbar opens AQUILA's page on GitHub in your browser. A star there costs nothing and helps others find AQUILA.
 
-Hide it under **Settings > Visibility > Toolbar extras > Star on GitHub button**.
+The heart beside it opens AQUILA's page on Ko-fi, where whoever wants to can leave a tip for its development. **Help > Support AQUILA** does the same.
+
+Hide them under **Settings > Visibility > Toolbar extras > Star on GitHub button** and **Support AQUILA button**.
 
 <!-- source-reference-start -->
 ### Visibility: Offer to use saved templates at startup (Project templates)
@@ -4588,6 +4590,11 @@ Turning on visibility exposes the control where that feature is supported; it do
 Keywords: visibility star on github button toolbar extras settings
 To show or hide **Star on GitHub button**, open **Settings > Visibility > Toolbar extras > Star on GitHub button**. The default visibility is **on**. This choice is saved per profile.
 The button opens AQUILA's page on GitHub. A customized toolbar layout can also hide it.
+
+### Visibility: Support AQUILA button (Toolbar extras)
+Keywords: visibility support aquila button toolbar extras settings
+To show or hide **Support AQUILA button**, open **Settings > Visibility > Toolbar extras > Support AQUILA button**. The default visibility is **on**. This choice is saved per profile.
+The button opens AQUILA's page on Ko-fi. A customized toolbar layout can also hide it.
 
 ### Visibility: Report a Bug button (Toolbar extras)
 Keywords: visibility: report a bug button (toolbar extras) reference controls options settings
@@ -8564,6 +8571,7 @@ Keywords: toolbar view - control hints 1 reference controls options settings
 These are the control hints shown by this editor. Read modifier instructions as applying to that specific control.
 
 - Star on GitHub
+- Support AQUILA on Ko-fi
 - Open Tesla audio editor
 - Report a bug on GitHub
 - Toolbar options · some controls are hidden at this width

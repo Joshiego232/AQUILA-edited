@@ -55,6 +55,7 @@ pub(crate) const SEARCH: TablerIcon = line("M 10.5 4 C 14.1 4 17 6.9 17 10.5 C 1
 /// Bars of different heights: the steps' values.
 pub(crate) const LEVELS: TablerIcon = line("M 5 20 L 5 13 M 9.7 20 L 9.7 6 M 14.4 20 L 14.4 10 M 19 20 L 19 15.5");
 pub(crate) const FILTER: TablerIcon = line("M 4 7 L 20 7 M 7 12 L 17 12 M 10 17 L 14 17");
+pub(crate) const HEART: TablerIcon = line("M 12 20 L 4.5 12.6 C 2.5 10.6 2.5 7.5 4.5 5.6 C 6.5 3.7 9.8 3.9 11.6 6 L 12 6.5 L 12.4 6 C 14.2 3.9 17.5 3.7 19.5 5.6 C 21.5 7.5 21.5 10.6 19.5 12.6 Z");
 pub(crate) const STAR: TablerIcon = line("M 12 3.8 L 14.5 9 L 20.2 9.7 L 16 13.7 L 17.1 19.4 L 12 16.6 L 6.9 19.4 L 8 13.7 L 3.8 9.7 L 9.5 9 Z");
 pub(crate) const CLOCK: TablerIcon = line("M 12 3.5 C 16.7 3.5 20.5 7.3 20.5 12 C 20.5 16.7 16.7 20.5 12 20.5 C 7.3 20.5 3.5 16.7 3.5 12 C 3.5 7.3 7.3 3.5 12 3.5 Z M 12 7.5 L 12 12.2 L 15.2 14.2");
 pub(crate) const WAVE: TablerIcon = line("M 3.5 10.5 L 3.5 13.5 M 7.7 6.5 L 7.7 17.5 M 12 3.5 L 12 20.5 M 16.2 7.5 L 16.2 16.5 M 20.5 10.5 L 20.5 13.5");

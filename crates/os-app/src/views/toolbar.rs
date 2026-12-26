@@ -34,6 +34,14 @@ const DISCLOSURE: f32 = 44.;
 pub(crate) const AUTO_HIDE_EDGE: f32 = 3.0;
 
 pub(super) const STAR_HINT: &str = "Star on GitHub";
+pub(super) const SUPPORT_HINT: &str = "Support AQUILA on Ko-fi";
+
+/// The heart of the ML Smooth bar (`smooth_bar`).
+pub(crate) fn support_button(ui: &mut Ui, r: Rect) {
+    let hover = ui.hit(r, Action::Support, SUPPORT_HINT);
+    ui.c.fill_rrect(r, 4.0, if hover { Color::rgb(0xf7f473) } else { Color::rgb(0xe9e554) });
+    ui.c.icon(&super::glyphs::HEART, Rect::new(r.cx() - 7.0, r.cy() - 7.0, 14.0, 14.0), Color::rgb(0x14171a));
+}
 
 /// The star of the ML Smooth bar (`smooth_bar`).
 pub(crate) fn star_button(ui: &mut Ui, r: Rect) {
@@ -433,6 +441,7 @@ pub struct ActionSizes {
     update: f32,
     tesla: f32,
     pub(super) star: f32,
+    pub(super) support: f32,
     feedback: f32,
     cpu: f32,
     scope: f32,
@@ -447,6 +456,7 @@ impl ActionSizes {
             update: if vintage && shown("visible_update") { 120.0 } else { 0.0 },
             tesla: if shown("visible_tesla") && crate::settings_file::flag("toolbar_tesla", false) { 30.0 } else { 0.0 },
             star: if !shown("visible_star") { 0.0 } else if vintage { 104.0 } else { 33.0 },
+            support: if !shown("visible_support") { 0.0 } else if vintage { 60.0 } else { 33.0 },
             feedback: if vintage && shown("visible_feedback") { 84.0 } else { 0.0 },
             hint: 0.0,
             scope: if vintage && shown("visible_vintage_scope") { 145.0 } else { 0.0 },
@@ -463,7 +473,7 @@ impl ActionSizes {
     pub fn combined(self)->bool{self.cpu==245.}
     pub fn width(self, vintage: bool) -> f32 {
         let fixed_actions = vintage && !crate::settings_file::flag("toolbar_vintage_custom_layout",false);
-        self.tesla + self.scope + self.hint + self.star + 38.0 + if fixed_actions { self.ai + self.cpu + self.update + self.feedback } else if vintage { 0. } else { 104.0 }
+        self.tesla + self.scope + self.hint + self.star + self.support + 38.0 + if fixed_actions { self.ai + self.cpu + self.update + self.feedback } else if vintage { 0. } else { 104.0 }
     }
 }
 
@@ -679,6 +689,17 @@ pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo, width: f32) {
                 quiet_button(ui, Rect::new(x, 4.0, 30.0, 33.0), &os_ui::tabler::STAR, None, Action::Star, STAR_HINT.into());
             }
             x += sizes.star;
+        }
+        if sizes.support > 0.0 {
+            if s.vintage_2005 {
+                let r = Rect::new(x, 8.0, sizes.support - 6.0, 24.0);
+                ui.hit(r, Action::Support, SUPPORT_HINT);
+                ui.c.fill_rrect(r, 3.0, t.sunken);
+                ui.c.text_clip(action_font, r.x + 6.0, r.y + 5.0, r.w - 12.0, t.text, "Support");
+            } else {
+                quiet_button(ui, Rect::new(x, 4.0, 30.0, 33.0), &super::glyphs::HEART, None, Action::Support, SUPPORT_HINT.into());
+            }
+            x += sizes.support;
         }
         if legacy_vintage(s) && sizes.feedback > 0.0 {
             let r = Rect::new(x, 8.0, sizes.feedback - 6.0, 24.0);
