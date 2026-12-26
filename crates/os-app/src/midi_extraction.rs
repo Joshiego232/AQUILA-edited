@@ -31,6 +31,78 @@ pub(crate) const VISIBILITY: &str = "visible_playlist-extract-midi";
 const TITLE: &str = "Extract MIDI";
 const PLAYER: &str = "ML Pure Player";
 
+/// Whether a stem lane plays the original audio, its extracted MIDI lanes, or both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Audition {
+    Stem,
+    Midi,
+    Both,
+}
+
+/// First audio clip on a Playlist track (skipping automation clips).
+pub(crate) fn first_audio_clip(s: &State, row: u16) -> Option<usize> {
+    pl::clips(s).iter().enumerate().find_map(|(i, c)| {
+        if c.track != row { return None; }
+        let ClipSource::Channel(id) = c.source else { return None };
+        s.project.channel(id).is_some_and(|ch| ch.kind.is_sampler()).then_some(i)
+    })
+}
+
+/// Playlist rows holding pattern clips created by `import` for any audio clip on `stem_row`.
+pub(crate) fn derived_rows(s: &State, stem_row: u16) -> Vec<u16> {
+    let labels: std::collections::BTreeSet<String> = pl::clips(s)
+        .iter()
+        .filter(|c| c.track == stem_row && matches!(c.source, ClipSource::Channel(id) if s.project.channel(id).is_some_and(|ch| ch.kind.is_sampler())))
+        .map(|c| format!("{} - MIDI", pl::clip_name(s, c)))
+        .collect();
+    if labels.is_empty() { return Vec::new(); }
+    let channel_ids: std::collections::BTreeSet<u16> = s.rack.groups.iter()
+        .filter(|g| labels.contains(&g.name))
+        .flat_map(|g| g.members.iter().filter_map(|&m| s.project.channels.get(m).map(|ch| ch.index)))
+        .collect();
+    if channel_ids.is_empty() { return Vec::new(); }
+    let mut rows: Vec<u16> = pl::clips(s).iter().filter_map(|c| {
+        let ClipSource::Pattern(n) = c.source else { return None };
+        let has_note = s.project.pattern(n).is_some_and(|p| p.notes.iter().any(|note| channel_ids.contains(&note.channel)));
+        (has_note && c.track != stem_row).then_some(c.track)
+    }).collect();
+    rows.sort_unstable();
+    rows.dedup();
+    rows
+}
+
+pub(crate) fn audition_mode(s: &State, stem_row: u16) -> Option<Audition> {
+    let derived = derived_rows(s, stem_row);
+    if derived.is_empty() { return None; }
+    let stem_on = pl::track_on(s, stem_row);
+    let midi_on = derived.iter().any(|&r| pl::track_on(s, r));
+    Some(match (stem_on, midi_on) {
+        (true, false) => Audition::Stem,
+        (false, true) => Audition::Midi,
+        _ => Audition::Both,
+    })
+}
+
+pub(crate) fn set_audition(s: &mut State, stem_row: u16, mode: Audition) -> Option<String> {
+    let derived = derived_rows(s, stem_row);
+    if derived.is_empty() { return None; }
+    pl::snapshot_as(s, "Switch stem / MIDI");
+    let arr = pl::arr_mut(s);
+    if let Some(track) = arr.tracks.get_mut(usize::from(stem_row)) {
+        track.enabled = matches!(mode, Audition::Stem | Audition::Both);
+    }
+    for row in derived {
+        if let Some(track) = arr.tracks.get_mut(usize::from(row)) {
+            track.enabled = matches!(mode, Audition::Midi | Audition::Both);
+        }
+    }
+    Some(match mode {
+        Audition::Stem => "Playing stem only",
+        Audition::Midi => "Playing extracted MIDI only",
+        Audition::Both => "Playing stem and MIDI",
+    }.into())
+}
+
 #[derive(PartialEq)]
 struct Source {
     arrangement: u16,
@@ -600,6 +672,14 @@ mod tests {
                 .flat_map(|item| item.children.iter())
                 .any(|item| item.cmd == pl::Cmd::ExtractMidi(i))
         );
+        assert!(
+            pl::track_menu(&app.state, 8, 0., 0.)
+                .items
+                .iter()
+                .any(|item| item.cmd == pl::Cmd::ExtractMidi(i))
+        );
+        assert!(derived_rows(&app.state, 8).is_empty());
+        assert_eq!(audition_mode(&app.state, 8), None);
         app.dialog_done(Then::ExtractMidiDownload(i), Reply::Button(Answer::No));
         assert!(app.midi_extraction.is_none());
         assert_eq!(app.state.project, before);
@@ -633,6 +713,18 @@ mod tests {
             ]
         };
         assert_eq!(import(&mut app, &job, parts()).unwrap(), Some(2));
+        assert_eq!(derived_rows(&app.state, 8), vec![9, 10]);
+        assert_eq!(audition_mode(&app.state, 8), Some(Audition::Both));
+        pl::run(&mut app, pl::Cmd::StemMidiMode(8, Audition::Midi));
+        assert!(!pl::track_on(&app.state, 8) && pl::track_on(&app.state, 9) && pl::track_on(&app.state, 10));
+        assert_eq!(audition_mode(&app.state, 8), Some(Audition::Midi));
+        pl::run(&mut app, pl::Cmd::StemMidiMode(8, Audition::Stem));
+        assert!(pl::track_on(&app.state, 8) && !pl::track_on(&app.state, 9) && !pl::track_on(&app.state, 10));
+        assert_eq!(audition_mode(&app.state, 8), Some(Audition::Stem));
+        pl::run(&mut app, pl::Cmd::StemMidiMode(8, Audition::Both));
+        assert!(pl::track_on(&app.state, 8) && pl::track_on(&app.state, 9) && pl::track_on(&app.state, 10));
+        // Undo the 3 audition toggles so the history assertions below test the Extract MIDI step itself.
+        for _ in 0..3 { crate::history::undo(&mut app.state); }
         assert_eq!(
             pl::clips(&app.state)[i],
             before.arrangement().unwrap().clips[i]

@@ -481,6 +481,7 @@ pub enum Cmd {
     FitLoop(usize, crate::loop_fit::Fit),
     SeparateStems(usize),
     ExtractMidi(usize),
+    StemMidiMode(u16, crate::midi_extraction::Audition),
     AraMenu(usize),
     AraChoose(usize,usize),
     AraRemove(usize),
@@ -5635,6 +5636,19 @@ pub(crate) fn default_track_menu(s: &State, t: u16, x: f32, y: f32) -> Popup {
         PItem::sub("Performance settings", perf_items(s, t)),
     ]);
 
+    if crate::workspace_visibility::shown(crate::midi_extraction::VISIBILITY) {
+        if let Some(clip) = crate::midi_extraction::first_audio_clip(s, t) {
+            items.push(PItem::new("Extract MIDI...", Cmd::ExtractMidi(clip)));
+        }
+        if let Some(mode) = crate::midi_extraction::audition_mode(s, t) {
+            use crate::midi_extraction::Audition;
+            items.push(PItem::sub("Stem / MIDI", vec![
+                PItem::new("Stem", Cmd::StemMidiMode(t, Audition::Stem)).mark(Mark::Radio(mode == Audition::Stem)),
+                PItem::new("MIDI", Cmd::StemMidiMode(t, Audition::Midi)).mark(Mark::Radio(mode == Audition::Midi)),
+                PItem::new("Both", Cmd::StemMidiMode(t, Audition::Both)).mark(Mark::Radio(mode == Audition::Both)),
+            ]));
+        }
+    }
     items.extend([
         PItem::sub("Clips and takes", clip_edits),
         PItem::sub("Export", vec![
@@ -8821,6 +8835,11 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
         Cmd::AraScan => {app.start_scan(crate::plugin_db::Mode::All);return Some("Scanning plugins; reopen Edit with ARA when the scan finishes".into());},
         Cmd::SeparateStems(i) => { crate::stem_separation::request(app, i); return None; }
         Cmd::ExtractMidi(i) => { crate::midi_extraction::request(app, i); return None; }
+        Cmd::StemMidiMode(row, mode) => {
+            let msg = crate::midi_extraction::set_audition(&mut app.state, row, mode);
+            app.invalidate();
+            return msg;
+        }
         Cmd::FitLoop(i, cmd) => return crate::loop_fit::run(app, i, cmd),
         Cmd::Transpose(semitones) => return transpose::run(app, semitones),
         Cmd::ClipPreview(i) => {
