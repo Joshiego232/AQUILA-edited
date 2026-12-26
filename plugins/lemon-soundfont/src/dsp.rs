@@ -833,9 +833,10 @@ impl Engine {
     }
 
     pub fn reset(&mut self) {
-        for v in self.voices.drain(..) {
-            self.ended.push((v.key, v.id));
-        }
+        self.all_off();
+        self.tail = 0;
+        self.chorus = None;
+        self.reverb = None;
     }
 
     /// Whether anything still sounds: a voice, or an effect's tail.
@@ -945,7 +946,10 @@ impl Engine {
     }
 
     pub fn all_off(&mut self) {
-        self.reset();
+        for v in self.voices.drain(..) {
+            self.ended.push((v.key, v.id));
+        }
+        self.tunings.clear();
     }
 
     pub fn render(&mut self, l: &mut [f32], r: &mut [f32]) {
@@ -1012,6 +1016,19 @@ mod tests {
         let (mut l, mut r) = (vec![0.0; n], vec![0.0; n]);
         e.render(&mut l, &mut r);
         (l, r)
+    }
+
+    #[test]
+    fn reset_silences_soundfont_effects_before_the_next_render() {
+        let mut e = engine(&[16384; 8000], 44100, &[], Mode::Modern);
+        e.overrides.reverb_on = true;
+        e.overrides.reverb_level = 128;
+        e.note_on(60, 1.0, Some(1));
+        run(&mut e, 4096);
+        e.reset();
+        let (l, r) = run(&mut e, 4096);
+        assert!(l.iter().chain(&r).all(|&x| x == 0.0));
+        assert!(!e.has_voices());
     }
 
     /// Classic: a full-scale DC sample at its own rate and key plays at the measured gain after an 88-frame ramp.
