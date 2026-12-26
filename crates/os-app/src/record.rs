@@ -387,6 +387,8 @@ pub struct Rec {
     pub log: crate::score_log::Log,
     /// The history's done steps when the playback that is recording started: TOOLS ▸ Cancel recording goes back to it.
     since: Option<usize>,
+    /// Takes opened since that playback started: cancels them even when the history is full and done() stopped growing.
+    takes: usize,
     /// SONG mode: playback has passed a Stop recording marker (and no Start recording marker since), so notes are not
     /// recorded until playback stops or goes back (spec: audio/transport.md "Time markers in SONG mode").
     punched_out: bool,
@@ -1073,6 +1075,7 @@ impl App {
             snap
         };
         crate::history::record(s, RECORDED, snap);
+        s.rec.takes += 1;
         s.rec.take = Some(Take { pattern, has_performance: false, channels: Vec::new(), span: None, new: Vec::new(), controls: Vec::new(), clip: None });
     }
 
@@ -1215,6 +1218,7 @@ impl App {
         {
             if !self.state.rec.was_live {
                 self.state.rec.since = Some(self.state.history.done());
+                self.state.rec.takes = 0;
                 self.state.rec.was_live = true;
             }
             for note in count.held {
@@ -1326,6 +1330,7 @@ impl App {
         }
         if live && !self.state.rec.was_live {
             self.state.rec.since = self.state.rec.armed.then(|| self.state.history.done());
+            self.state.rec.takes = 0;
         }
         self.state.rec.was_live = live;
         let note_row = if self.state.song_mode && self.rec_live(Opt::Notes) {
@@ -1354,7 +1359,7 @@ impl App {
         if !r.armed || !(self.transport.playing() || r.count.is_some() || r.waiting) {
             return "Nothing is being recorded".into();
         }
-        let since = r.since;
+        let takes = r.takes;
         self.cancel_audio_replacement();
         self.smart_cancel();
         self.state.rec.held.clear();
@@ -1363,11 +1368,12 @@ impl App {
         self.state.rec.count = None;
         self.act(crate::app::Action::Stop);
         let mut undone = 0;
-        while since.is_some_and(|k| self.state.history.done() > k) && self.state.history.newest_done() == Some(RECORDED) {
+        while undone < takes && self.state.history.newest_done() == Some(RECORDED) {
             crate::history::undo(&mut self.state);
             undone += 1;
         }
         self.state.rec.since = None;
+        self.state.rec.takes = 0;
         self.state.piano.dirty = true;
         self.invalidate();
         match undone {
@@ -2473,6 +2479,23 @@ mod tests {
         assert_eq!(notes(&app), [(24, 72, 0)]);
         assert!(!app.transport.playing() && !app.state.rec.recording() && app.state.rec.armed);
         assert_eq!(app.state.history.newest_done(), Some(RECORDED), "the earlier take is still in the history");
+    }
+
+    #[test]
+    fn cancel_recording_undoes_the_take_when_history_is_full() {
+        let mut app = app();
+        let limit = usize::from(crate::prefs::number(&crate::prefs::MAX_UNDO_LEVELS));
+        let tempo = app.state.tempo;
+        for _ in 0..limit {
+            crate::history::record(&mut app.state, "Dummy", crate::history::Snap::Tempo(tempo));
+        }
+        assert_eq!(app.state.history.done(), limit);
+        app.toggle_record();
+        key(&mut app, KeyCode::KeyZ, true, 30.0, false);
+        key(&mut app, KeyCode::KeyZ, false, 100.0, false);
+        assert_eq!(notes(&app), [(24, 72, 0)]);
+        assert_eq!(app.cancel_recording(), "Recording canceled: 1 take undone");
+        assert!(notes(&app).is_empty());
     }
 
     /// Blend recorded notes: a second take keeps the notes it overlaps (spec §3).
