@@ -642,7 +642,22 @@ impl App {
             }
             None
         };
-        let frame = |t: u64| os_engine::laws::tick_to_frame(t as f64, ppq, tempo, rate) as u64;
+        let map = (f.song && s.project.arrangement().is_some_and(|a| !a.timeline.tempo.is_empty()))
+            .then(|| s.project.tempo_map(s.project.tempo.unwrap_or(140.0)));
+        let frame = |mut t: u64| {
+            let Some(map) = &map else {
+                return os_engine::laws::tick_to_frame(t as f64, ppq, tempo, rate) as u64;
+            };
+            // Each rendered span keeps its original tempo changes, even after a skip.
+            let mut frames = 0;
+            for &(start, end) in &spans {
+                let ticks = t.min(end - start);
+                frames += map.frame(start + ticks, rate) - map.frame(start, rate);
+                t -= ticks;
+                if t == 0 { break; }
+            }
+            frames
+        };
         let mut markers = Vec::new();
         if o.markers {
             let list = if f.song { s.project.arrangement().map(|a| a.markers.clone()) } else { s.project.pattern(s.pattern).map(|p| p.markers.clone()) };
@@ -1004,6 +1019,25 @@ mod tests {
         app.state.project.patterns[0].notes.push(Note::step(0, 0));
         app.state.song_mode = false;
         app
+    }
+
+    #[test]
+    fn wav_loop_follows_song_tempo_changes() {
+        use os_model::timeline::TempoPoint;
+        let mut app = app();
+        let arr = crate::playlist::arr_mut(&mut app.state);
+        arr.clips.push(os_model::Clip::new(0, 384, 0, os_model::ClipSource::Pattern(1)));
+        arr.timeline.tempo = vec![
+            TempoPoint { tick: 0, bpm: 120., ramp: false, ramp_end: None },
+            TempoPoint { tick: 96, bpm: 60., ramp: false, ramp_end: None },
+        ];
+        app.act(crate::app::Action::MenuItem(0, FILE_EXPORT));
+        let f = top(&mut app).unwrap();
+        f.device_rate = 48000;
+        f.song = true;
+        f.selection = false;
+        f.song_sel = Some((96, 192));
+        assert_eq!(app.export_job(form(&app).unwrap()).loop_frames, Some((24000, 72000)));
     }
 
     #[test]
