@@ -149,6 +149,7 @@ pub(crate) const GROUPS: &[(&str, &[(&str, &str)])] = &[
         ("Update button", "visible_update"),
         ("Function search button", crate::command_search::VISIBILITY),
         ("Star on GitHub button", "visible_star"),
+        ("Support AQUILA button", "visible_support"),
     ]),
     ("Browser", &[
         ("Browser refresh button", crate::views::browser::REFRESH_VISIBILITY),

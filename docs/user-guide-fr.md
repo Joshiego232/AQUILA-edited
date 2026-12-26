@@ -4464,7 +4464,9 @@ Keywords: étoile star github soutenir gratuit partager
 
 AQUILA est gratuit. L’étoile de la barre d’outils ouvre la page d’AQUILA sur GitHub dans votre navigateur. Y laisser une étoile ne coûte rien et aide d’autres personnes à trouver AQUILA.
 
-Pour la masquer : **Settings > Visibility > Toolbar extras > Star on GitHub button**.
+Le cœur à côté ouvre la page Ko-fi d’AQUILA, où chacun peut laisser un pourboire pour son développement. **Help > Support AQUILA** fait de même.
+
+Pour les masquer : **Settings > Visibility > Toolbar extras > Star on GitHub button** et **Support AQUILA button**.
 
 <!-- source-reference-start -->
 ### Visibilité · Offer to use saved templates at startup (Project templates)
@@ -5161,6 +5163,12 @@ Revenez dans l’éditeur pour utiliser la commande. Si elle reste masquée, vé
 Keywords: visibility star on github button toolbar extras settings
 To show or hide **Star on GitHub button**, open **Settings > Visibility > Toolbar extras > Star on GitHub button**. The default visibility is **on**. This choice is saved per profile.
 The button opens AQUILA's page on GitHub. A customized toolbar layout can also hide it.
+
+### Visibility: Support AQUILA button (Toolbar extras)
+<!-- article-id: Visibility: Support AQUILA button (Toolbar extras) -->
+Keywords: visibility support aquila button toolbar extras settings
+To show or hide **Support AQUILA button**, open **Settings > Visibility > Toolbar extras > Support AQUILA button**. The default visibility is **on**. This choice is saved per profile.
+The button opens AQUILA's page on Ko-fi. A customized toolbar layout can also hide it.
 
 ### Visibility: Report a Bug button (Toolbar extras)
 <!-- article-id: Visibility: Report a Bug button (Toolbar extras) -->
@@ -9739,6 +9747,7 @@ Keywords: toolbar view - control hints 1 reference controls options settings
 These are the control hints shown by this editor. Read modifier instructions as applying to that specific control.
 
 - Star on GitHub
+- Support AQUILA on Ko-fi
 - Open Tesla audio editor
 - Report a bug on GitHub
 - Toolbar options · some controls are hidden at this width

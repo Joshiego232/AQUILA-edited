@@ -191,12 +191,13 @@ fn corner(ui: &mut Ui, s: &State, right: f32, y: f32) -> f32 {
     r.x - 16.0
 }
 
-fn extras(s: &State) -> [(bool, &'static TablerIcon, Action, String, bool); 4] {
+fn extras(s: &State) -> [(bool, &'static TablerIcon, Action, String, bool); 5] {
     use crate::updates::Phase;
     use crate::workspace_visibility::shown;
     let (phase, news) = crate::updates::display();
     let waiting = matches!(phase, Phase::Available | Phase::Ready(_));
     [
+        (shown("visible_support"), &glyphs::HEART, Action::Support, toolbar::SUPPORT_HINT.into(), false),
         (shown("visible_star"), &glyphs::STAR, Action::Star, toolbar::STAR_HINT.into(), false),
         (shown("visible_ai") || s.ai.enabled, &glyphs::SPARK, Action::Ai,
             if s.ai.enabled { "AI assistant: manage or disconnect" } else { "AI assistant: connect one" }.into(), s.ai.enabled),

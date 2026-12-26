@@ -188,7 +188,8 @@ mod tests {
         assert_eq!(paths(&app), [text(&there.join("hit.wav")), text(&there.join("loop.wav"))]);
         // Copied into the song's folder, the instruments play the copies.
         app.copy_used_samples_to(&dir);
-        assert_eq!(paths(&app), [text(&dir.join("Samples/hit.wav")), text(&dir.join("Samples/loop.wav"))]);
+        let copies = dir.join("Samples");
+        assert_eq!(paths(&app), [text(&copies.join("hit.wav")), text(&copies.join("loop.wav"))]);
         assert!(dir.join("Samples/hit.wav").is_file());
         std::fs::remove_dir_all(dir).unwrap();
     }

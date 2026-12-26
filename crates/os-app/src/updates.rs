@@ -993,6 +993,8 @@ mod tests {
             let maximize=app.hits.iter().find(|h|h.action==Action::Maximize).unwrap();
             let close=app.hits.iter().find(|h|h.action==Action::Close).unwrap();
             assert!(minimize.rect.intersect(&star.rect).is_empty());
+            let heart=app.hits.iter().find(|h|h.action==Action::Support).expect("the heart");
+            assert!(heart.rect.w>0.0 && heart.rect.intersect(&star.rect).is_empty() && heart.rect.intersect(&minimize.rect).is_empty() && heart.rect.intersect(&hit.rect).is_empty());
             assert!(maximize.rect.x>=minimize.rect.right() && close.rect.x>=maximize.rect.right());
             assert!(close.rect.right()<=width as f32 && close.rect.x>=width as f32-64.);
             assert_eq!(app.top_hit(maximize.rect.cx(),maximize.rect.cy()).map(|h|&h.action),Some(&Action::Maximize));

@@ -168,6 +168,10 @@ pub(super) fn paint(ui: &mut Ui, s: &State, f: &FrameInfo, width: f32) {
         toolbar::star_button(ui, Rect::new(end - 100., 3., 100., 20.));
         end -= 104.;
     }
+    if s.toolbar_actions.support > 0. && end - last >= 32. {
+        toolbar::support_button(ui, Rect::new(end - 28., 3., 28., 20.));
+        end -= 32.;
+    }
     let reserve = width - end;
     let project_width = (width - 2. * last.max(reserve) - 12.).max(0.);
     if project_width > 80. {

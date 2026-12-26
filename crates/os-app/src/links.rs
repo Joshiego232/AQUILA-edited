@@ -6,6 +6,8 @@
 
 /// AQUILA's own page, where a star helps others to find it.
 pub const HOME: &str = "https://github.com/ajdohaxhia/AQUILA";
+/// Where whoever wants to can leave a tip for AQUILA's development.
+pub const SUPPORT: &str = "https://ko-fi.com/adelajdo";
 
 pub fn open_url(address: &str) -> Result<(), String> {
     if cfg!(test) { return Ok(()); }

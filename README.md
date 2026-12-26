@@ -16,7 +16,8 @@
   <a href="#built-in-instruments-and-effects">Instruments and effects</a> ·
   <a href="#building-from-source">Building</a> ·
   <a href="#keyboard-shortcuts">Shortcuts</a> ·
-  <a href="#credits-and-license">Credits</a>
+  <a href="#credits-and-license">Credits</a> ·
+  <a href="https://ko-fi.com/adelajdo">Support AQUILA</a>
 </p>
 
 ![A song in AQUILA: tracks and regions, the inspector with the voice's channel strip, and the bar with playback and tempo](docs/assets/aquila/arrangement.png)
@@ -61,7 +62,7 @@ AQUILA does not update itself. **Help ▸ Updates** opens the releases page, whe
 - **Immersive mix.** Place the mixer's buses around the listener, then export an ADM BWF master or a stereo file for headphones.
 
 <p>
-  <img src="docs/assets/aquila/vocal-chains.png" width="49%" alt="Vocal chains in the effect picker">
+  <img src="docs/assets/aquila/effect-chains.png" width="49%" alt="Effect chains in the effect picker">
   <img src="docs/assets/aquila/immersive-mix.png" width="49%" alt="The immersive mix: buses placed around the listener">
 </p>
 
@@ -289,6 +290,10 @@ Where they built the same thing differently, AQUILA chose one:
 - Lemon Studio's multi-core mixing, plug-in containers, performance mode, event editor and control plane are in.
 - Projects are saved as `.lmn`. `.lemon` and `.mls` files open and keep their own format when you save them in place.
 - What needs ML Studio's server, such as its community uploads, is not in AQUILA.
+
+## Support AQUILA
+
+AQUILA is free, and stays free. If it helps you make music, you can [leave a tip on Ko-fi](https://ko-fi.com/adelajdo): it pays for the tools AQUILA is developed with. Tips go to AQUILA's development, not to the authors of ML Studio and Lemon Studio.
 
 ## Credits and license
 

@@ -489,6 +489,7 @@ const HELP: &[Item] = &[
     it("About...", "").cmd(MenuCmd::Settings(crate::views::settings::ABOUT)),
     it("Community Discord", "").on(),
     it(crate::studio_helper::LABEL, "").on(),
+    it("Support AQUILA", "").on().cmd(MenuCmd::Web(crate::links::SUPPORT)),
 ];
 
 pub const MENUS: &[Menu] = &[
