@@ -6140,6 +6140,16 @@ mod tests {
         crate::remote::set_links(&[]);
     }
 
+    #[test]
+    fn strip_automation_follows_reordered_insert() {
+        let mut a = app();
+        a.state.project.init_controls.push(os_model::InitControl {
+            target: os_model::target::strip(2, 0), value: 123, head: 0,
+        });
+        reorder(&mut a.state, 2, 4, true);
+        assert_eq!(a.state.project.init_controls.last().unwrap().target, os_model::target::strip(4, 0));
+    }
+
     /// spec: audio/sidechain.md "Hosted plugins' input buses": Sidechain input ▸ lists None and the tracks routed into
     /// the track, in track order, and writes the pick into the slot's wrapper state as FL does; an effect that is not
     /// a wrapped plugin says so.
