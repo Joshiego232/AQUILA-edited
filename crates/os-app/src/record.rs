@@ -712,9 +712,10 @@ impl App {
         self.invalidate();
     }
 
-    /// Play, with Recording precount's count-in when armed.
+    /// Play, with count-in when armed or on plain Play in Studio Song mode (clicks even if metronome is off afterwards).
     pub(crate) fn play_counted_if_armed(&mut self) {
-        let bars = if self.state.rec.armed && Opt::Precount.on() && !crate::record_lead::mode() { precount_bars() } else { 0 };
+        let wants = self.state.rec.armed || ((self.state.studio || self.studio_skin()) && self.state.song_mode);
+        let bars = if wants && Opt::Precount.on() && !crate::record_lead::mode() { precount_bars() } else { 0 };
         self.start_playback_counted(bars);
         if bars > 0 && self.transport.playing() {
             let p = &self.state.project;
@@ -2365,6 +2366,28 @@ mod tests {
         assert!(!app.state.rec.recording(), "not during the count-in");
         app.act(Action::Stop);
         assert!(app.state.rec.count.is_none(), "Stop ends it");
+    }
+
+    /// Studio Song mode counts in on plain Play (even disarmed and with metronome off), showing the beats left in the LCD.
+    #[test]
+    fn studio_song_mode_counts_in_on_plain_play_without_arming_or_metronome() {
+        let mut app = app();
+        app.set_design(os_theme::design::Design::Lemon, false);
+        let mut c = Canvas::new(1710, 1011, 1.0).unwrap();
+        app.paint(&mut c, None);
+        assert!(app.state.studio);
+        app.state.song_mode = true;
+        crate::playlist::arr_mut(&mut app.state).clips.push(os_model::Clip::new(0, 384, 0, os_model::ClipSource::Pattern(1)));
+        if crate::metronome::on() { crate::metronome::toggle(); }
+        if !Opt::Precount.on() { Opt::Precount.toggle(); }
+        crate::record_lead::set_mode(false, true);
+        app.act(Action::Play);
+        let beats = precount_bars() * u32::from(app.state.project.bar().0);
+        assert_eq!(app.state.rec.count.as_ref().map(CountIn::left), Some(beats));
+        assert!(!app.state.rec.armed && !crate::metronome::on());
+        app.paint(&mut c, None);
+        app.act(Action::Stop);
+        assert!(app.state.rec.count.is_none());
     }
 
     #[test]

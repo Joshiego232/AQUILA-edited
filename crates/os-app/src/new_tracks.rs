@@ -158,9 +158,24 @@ pub(crate) fn split_song(app: &mut App, path: std::path::PathBuf) {
                 crate::loop_fit::set_fitted_time(&mut ch.sound, beats);
             }
             let ppq = f64::from(s.project.ppq.max(1));
+            let beat_ticks = f64::from(s.project.beat_ticks().max(1));
+            let offset_ticks = facts
+                .first_beat_s
+                .filter(|&t| t.is_finite() && t > 0.02)
+                .map(|t| {
+                    let rem = (t * bpm / 60.0 * ppq) % beat_ticks;
+                    if rem > beat_ticks * 0.04 && beat_ticks - rem > beat_ticks * 0.04 {
+                        (beat_ticks - rem).round() as u32
+                    } else {
+                        0
+                    }
+                })
+                .unwrap_or(0);
             if let Some(clip) = pl::arr_mut(s).clips.get_mut(clip_idx) {
+                clip.position = offset_ticks;
                 clip.length = (beats * ppq).round().max(1.0) as u32;
             }
+            s.playlist.pos = 0;
             notes.push(format!("{bpm:.1} BPM"));
         }
         if let Some((root, mode, score)) = facts.key {
@@ -544,5 +559,35 @@ mod tests {
         // Distinct stem colours in Studio mode.
         assert_ne!(crate::stem_separation::stem_color("vocals"), crate::stem_separation::stem_color("drums"));
         assert_ne!(crate::stem_separation::stem_color("bass"), crate::stem_separation::stem_color("other"));
+    }
+
+    #[test]
+    fn split_song_aligns_delayed_first_beat_onto_the_metronome_beat_grid() {
+        let (mut app, _) = studio();
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("Pickup.wav");
+        let rate = 44100u32;
+        let secs = 6.0f64;
+        let delay = 0.25f64; // half a beat at 120 BPM
+        let frames = (secs * f64::from(rate)) as usize;
+        let mut samples = vec![0.0f32; frames];
+        for i in 0..frames {
+            let t = i as f64 / f64::from(rate) - delay;
+            if t < 0.0 { continue; }
+            let env = (-(t * 2.0).fract() * 14.0).exp();
+            samples[i] = ((std::f64::consts::TAU * 220.0 * t).sin() * 0.6 * env) as f32;
+        }
+        let sample = tesla::sample::Sample::from_channels(rate, vec![samples], tesla::sample::Format::Float32);
+        std::fs::write(&wav, tesla::wav::write(&sample, tesla::wav::Depth::Own)).unwrap();
+
+        split_song(&mut app, wav);
+        let clip = &pl::clips(&app.state)[0];
+        let beat_ticks = f64::from(app.state.project.beat_ticks().max(1));
+        let ppq = f64::from(app.state.project.ppq.max(1));
+        let first_beat_tick = f64::from(clip.position) + delay * app.state.tempo / 60.0 * ppq;
+        let rem = first_beat_tick % beat_ticks;
+        assert!(clip.position > 0, "delayed first beat shifts clip forward onto a beat");
+        assert!(rem < 2.0 || (beat_ticks - rem) < 2.0, "first beat tick {first_beat_tick} off beat {beat_ticks}");
+        assert_eq!(app.state.playlist.pos, 0);
     }
 }
