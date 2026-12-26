@@ -221,6 +221,10 @@ impl Chain {
                     }
                 },
             };
+            // An impossible value from one member would stay in the next member's filter memory for good.
+            for v in left[..n].iter_mut().chain(&mut right[..n]) {
+                if !v.is_finite() { *v = 0.0; }
+            }
             if delay != m.delay {
                 m.set_delay(delay);
             }
@@ -751,5 +755,34 @@ mod tests {
         Instrument::process(&mut c, 48000, &mut l, &mut r);
         assert_eq!(Instrument::reported_delay(&c), 5);
         assert_eq!(HostedEffect::reported_delay_fx(&c), 5);
+    }
+
+    #[test]
+    fn a_members_impossible_value_goes_no_further() {
+        struct Bad;
+        impl HostedEffect for Bad {
+            fn process_fx(&mut self, _: u32, left: &mut [f32], right: &mut [f32]) {
+                left[0] = f32::NAN;
+                right[1] = f32::INFINITY;
+            }
+        }
+        struct OnePole(f32);
+        impl HostedEffect for OnePole {
+            fn process_fx(&mut self, _: u32, left: &mut [f32], right: &mut [f32]) {
+                for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+                    self.0 = 0.5 * self.0 + 0.5 * *l;
+                    *l = self.0;
+                    *r = self.0;
+                }
+            }
+        }
+        let mut c = Chain::new(vec![
+            Member::new(1, Arc::new(Mutex::new(Bad)), 1.0, 0.0),
+            Member::new(2, Arc::new(Mutex::new(OnePole(0.0))), 1.0, 0.0),
+        ]);
+        let (mut l, mut r) = (vec![1.0; 4], vec![1.0; 4]);
+        c.process_fx(48000, &mut l, &mut r);
+        assert!(l.iter().chain(&r).all(|v| v.is_finite()));
+        assert!(l[3] > 0.1, "{l:?}");
     }
 }
