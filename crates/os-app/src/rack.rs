@@ -1351,6 +1351,12 @@ pub fn remap_project(p: &mut Project, map: &[Option<usize>]) {
         .collect();
     for pat in &mut p.patterns {
         pat.notes.retain_mut(|n| idx.get(&n.channel).map(|&m| n.channel = m).is_some());
+        // Playback reads the other patterns directly, without the rack's remapped loop boxes.
+        pat.loops.retain_mut(|(channel, _)| {
+            let Some(&new) = idx.get(channel) else { return false };
+            *channel = new;
+            true
+        });
         // Points of no channel (the tempo's, channel 0x4000) stay as they are.
         pat.controls.retain_mut(|c| {
             c.channel() >= 0x4000 || idx.get(&c.channel()).map(|&m| *c = os_model::ControlPoint::new(c.position, m, c.param(), c.value)).is_some()
@@ -4067,6 +4073,25 @@ mod tests {
         to_model(&mut a.state);
         from_model(&mut a.state);
         assert!(a.state.rack.loop_mode && a.state.rack.loop_type == 1);
+    }
+
+    #[test]
+    fn hidden_pattern_loop_follows_its_instrument_after_rack_move() {
+        let mut a = crate::app::App::new(None);
+        *a.state.session.project = crate::app::test_project();
+        a.state.pattern = 1;
+        let pat = crate::patterns::pat_mut(&mut a.state, 2);
+        pat.notes = vec![Note::step(0, 0), Note::step(1, 0)];
+        pat.loops = vec![(0, 4)];
+        pat.loop_mode = None;
+        from_model(&mut a.state);
+        let mut order: Vec<_> = (0..a.state.project.channels.len()).collect();
+        order.swap(0, 1);
+        reorder(&mut a, &order);
+        let song = play_project(&a.state);
+        let notes = &song.pattern(2).unwrap().notes;
+        assert!(notes.iter().any(|n| n.channel == 1 && n.position == song.ppq as u32));
+        assert_eq!(notes.iter().filter(|n| n.channel == 0).count(), 1);
     }
 
     /// Each pattern keeps its own loop lengths: showing another pattern loads its lengths, and a save there no longer
