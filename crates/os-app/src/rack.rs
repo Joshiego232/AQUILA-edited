@@ -522,8 +522,9 @@ pub fn set_len(s: &mut State, steps: Option<u32>) {
     let n = s.pattern.max(1);
     let max = max_steps(s);
     // No undo step, as in FL (measured 2026-10-28).
+    let old = s.project.pattern_length(n);
     crate::patterns::pat_mut(s, n).length = steps.filter(|&v| v > 0).map(|v| v.min(max) * ps);
-    s.piano.dirty = true;
+    crate::playlist::refit_pattern_clips(s, n, old);
 }
 
 /// Length box value: 0 = Auto.
@@ -4391,6 +4392,23 @@ mod tests {
         run(&mut app, RCmd::Opt(ALWAYS_ADVANCED));
         assert!(!loop_boxes(&app.state));
         assert_eq!(app.state.rack_size.0, w);
+    }
+
+    #[test]
+    fn rack_length_change_refits_only_natural_clips() {
+        let mut app = App::new(None);
+        let s = &mut app.state;
+        let pattern = s.pattern;
+        let old = s.project.pattern_length(pattern);
+        let source = os_model::ClipSource::Pattern(pattern);
+        let arr = crate::playlist::arr_mut(s);
+        arr.clips = vec![os_model::Clip::new(0, old, 0, source), os_model::Clip::new(old, old / 2, 1, source)];
+        set_len(s, Some(32));
+        assert_ne!(s.project.pattern_length(pattern), old);
+        assert_eq!(s.project.arrangement().unwrap().clips[0].length, s.project.pattern_length(pattern));
+        assert_eq!(s.project.arrangement().unwrap().clips[1].length, old / 2);
+        set_len(s, None);
+        assert_eq!(s.project.arrangement().unwrap().clips[0].length, old);
     }
 
     /// Mute removed steps: a step turned off keeps its note, muted (the step shows off and stays silent); turned on
