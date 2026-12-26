@@ -26,9 +26,9 @@ const LEAST_FADER: f32 = 92.0;
 const WHITE: Color = Color::rgb(0xffffff);
 const BLACK: Color = Color::rgb(0x000000);
 
-/// Whether the mixer draws these strips: the full view in the Studio skin, until another look is chosen for it.
+/// Whether the mixer draws these strips: the full view in the Studio skin, when they are chosen as the Mixer style.
 pub(crate) fn active(s: &State) -> bool {
-    s.own_strips && mx::view(s) == mx::WIDE && crate::prefs::text(crate::prefs::MIXER_STYLE.key).is_none()
+    s.own_strips && mx::view(s) == mx::WIDE && crate::prefs::index(&crate::prefs::MIXER_STYLE) == super::STRIPS
 }
 
 /// The channels kept at the sides and, between them, the room of the ones that scroll: between the names of the parts
@@ -637,6 +637,34 @@ fn cap(ui: &mut Ui, x: f32, y: f32, hover: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The clean modern mixer is what a new user sees; the Studio skin's strips are one choice away, and back.
+    #[test]
+    fn the_strips_are_a_mixer_style_of_the_studio_skin() {
+        use crate::{app::App, prefs::{self, MIXER_STYLE}};
+        let mut app = App::new(None);
+        app.set_design(os_theme::design::Design::Lemon, false);
+        let mut canvas = os_ui::Canvas::new(1600, 1000, 1.0).unwrap();
+        app.state.mixer.layout = mx::WIDE;
+        app.paint(&mut canvas, None);
+        assert!(app.state.studio && !active(&app.state), "{}", prefs::choice(&MIXER_STYLE));
+        let offered = |app: &mut App| {
+            app.pref_menu(MIXER_STYLE.label, 10.0, 10.0);
+            app.state.playlist.popup.take().unwrap().items.iter().map(|i| i.label.to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(offered(&mut app), MIXER_STYLE.choices);
+        app.pref_choose(&MIXER_STYLE, super::super::STRIPS);
+        app.paint(&mut canvas, None);
+        assert!(active(&app.state));
+        app.pref_choose(&MIXER_STYLE, 1);
+        app.paint(&mut canvas, None);
+        assert!(!active(&app.state));
+        // In another skin the choice is not there, and a saved one shows the default.
+        prefs::set_choice(&MIXER_STYLE, super::super::STRIPS);
+        app.state.studio = false;
+        assert_eq!(offered(&mut app), MIXER_STYLE.choices[..3]);
+        assert_eq!(super::super::style_index(false), MIXER_STYLE.default);
+    }
 
     #[test]
     fn the_parts_stand_in_order_at_every_height() {

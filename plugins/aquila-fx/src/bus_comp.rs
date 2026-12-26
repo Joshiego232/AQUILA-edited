@@ -39,7 +39,8 @@ const PARAMS: [Param; 10] = [
     hertz("low_cut", "Low cut", 30.0, 300.0, 181).low("Off"),
     percent("mix", "Mix", 0, 100, 100),
     switch("clip", "Clip", false),
-    switch("side_chain", "Side chain", true),
+    // Off as it comes: a host hands over silence where no track is sent, and that would never be held.
+    switch("side_chain", "Side chain", false),
 ];
 
 crate::describe!("ML Bus Comp", "Holds a drum or a mix bus together", (640, 404), PARAMS);
@@ -113,7 +114,7 @@ impl Effect for BusComp {
     fn new(rate: f32) -> BusComp {
         let rate = f64::from(rate);
         let mut made = BusComp {
-            rate, steps: PARAMS.iter().map(|p| p.start).collect(), threshold: 0.0, ratio: 0, range: 0.0, low_cut: None, clip: false, side_chain: true,
+            rate, steps: PARAMS.iter().map(|p| p.start).collect(), threshold: 0.0, ratio: 0, range: 0.0, low_cut: None, clip: false, side_chain: false,
             key: Default::default(), held: 0.0, slow: 0.0, attack: 0.0, release: 0.0, auto: None, makeup: Smooth::new(1.0, 20.0, rate),
             mix: Smooth::new(1.0, 20.0, rate), clipped: Smooth::new(0.0, 10.0, rate), bend: Default::default(), column: (0, 0.0, 0.0),
         };

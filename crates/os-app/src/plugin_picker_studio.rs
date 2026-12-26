@@ -113,8 +113,8 @@ fn side(ui: &mut Ui, s: &State, r: Rect, panes: &[bool]) {
     if chains::allowed(v.target) { rows.push((Some(&glyphs::TRACKS), named("Effect Chains"), Hit::Filter(chains::FILTER), chain_mode, None)); }
     let first = rows.len();
     if chain_mode {
-        for (i, (label, count, open)) in chains::groups(&v.chains).into_iter().enumerate() {
-            rows.push((None, named(label), Hit::ChainGroup(i), open, Some(count)));
+        for (label, group, count, open) in chains::groups(&v.chains) {
+            rows.push((None, named(label), Hit::ChainGroup(group), open, Some(count)));
         }
     } else if let Some(fx) = one.filter(|_| crate::workspace_visibility::shown(CATEGORY_VISIBILITY)) {
         let list = if fx { &s.plugdb.lists.fx } else { &s.plugdb.lists.gens };

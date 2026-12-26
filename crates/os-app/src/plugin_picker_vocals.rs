@@ -42,6 +42,10 @@ pub enum Step {
     Space { kind: Room, seconds: f64, gap: f64, mix: f64 },
     /// The voice plays a synthesizer.
     Robot,
+    /// Any effect, its knobs as it writes them itself, and how much of it is heard (percent).
+    Fx { effect: &'static str, knobs: &'static [(&'static str, &'static str)], mix: f64 },
+    /// One of an effect's own presets, and how much of it is heard (percent).
+    Preset { effect: &'static str, preset: &'static str, mix: f64 },
 }
 use Step::*;
 
@@ -109,6 +113,10 @@ const fn hall(seconds: f64, gap: f64, mix: f64) -> Step { Space { kind: Room::Ha
 const fn ride(gain: f64) -> Step { Level { threshold: -24., ratio: 2., attack: 120., release: 600., gain } }
 /// Brings the quiet words up more than it holds the loud ones down.
 const fn lift(gain: f64) -> Step { Level { threshold: -36., ratio: 1.7, attack: 4., release: 120., gain } }
+
+/// Every recipe of the picker, under the group it is shown in (`super::GROUPS`). Favorites are remembered by place: what is
+/// new goes to the end.
+pub const BOOKS: [(usize, &[Recipe]); 1] = [(1, &RECIPES)];
 
 pub const RECIPES: [Recipe; 29] = [
     Recipe { name: "Trap – Triplet Hall", words: "travis scott", steps: &[
@@ -203,6 +211,9 @@ pub const RECIPES: [Recipe; 29] = [
 pub struct Set {
     pub effect: &'static str,
     pub knobs: Vec<(&'static str, f64)>,
+    /// Knobs set to what the effect writes beside them.
+    pub texts: &'static [(&'static str, &'static str)],
+    pub preset: Option<&'static str>,
     pub mix: f64,
 }
 
@@ -212,7 +223,7 @@ impl Recipe {
 }
 
 pub fn set(step: &Step) -> Set {
-    let whole = |effect, knobs| Set { effect, knobs, mix: 1. };
+    let whole = |effect, knobs| Set { effect, knobs, texts: &[], preset: None, mix: 1. };
     match *step {
         Gate(threshold) => whole("ML Limiter", vec![
             ("Noise threshold", limiter_level(threshold)), ("Noise gain", limiter_level(-14.)), ("Noise release time", limiter_time(90.)),
@@ -260,7 +271,7 @@ pub fn set(step: &Step) -> Set {
             let swing = (2f64.powf(cents / 1200.) - 1.) / (4. * hz[1]) * 1000.;
             // The slot turns the voice down as it brings the copies in: this is the share that leaves them `mix` beside it.
             let copies = mix * 0.016;
-            Set { effect: "ML Chorus", mix: copies / (1. + copies), knobs: vec![
+            Set { effect: "ML Chorus", mix: copies / (1. + copies), texts: &[], preset: None, knobs: vec![
                 ("Delay", 14. / 29.95 * 1024.), ("Depth", (swing * 1000f64).min(5000.)), ("Stereo", 1024.),
                 ("LFO 1 speed", 5000. * (hz[0] / 5f64).sqrt()), ("LFO 2 speed", 5000. * (hz[1] / 5f64).sqrt()), ("LFO 3 speed", 5000. * (hz[2] / 5f64).sqrt()),
                 ("Wet only", 1024.), ("Delay interpolation", 1.),
@@ -299,6 +310,8 @@ pub fn set(step: &Step) -> Set {
                 ("HF decay ratio", if chamber { 420. } else { 350. }), ("Modulation", 250.), ("Width", 1000.), ("Mix", 1000. * room / (room + alone)),
             ])
         }
+        Fx { effect, knobs, mix } => Set { texts: knobs, mix: mix / 100., ..whole(effect, Vec::new()) },
+        Preset { effect, preset, mix } => Set { preset: Some(preset), mix: mix / 100., ..whole(effect, Vec::new()) },
         // It sings what the voice sings, through a bright saw.
         Robot => whole("ML Vocoder", vec![
             ("Internal source", 2.), ("Resonance", 700.), ("Clarity", 60.), ("Sibilance", 700.), ("Waveform", 3.), ("Unison", 2.), ("Detune", 12.), ("Sub", 20.),

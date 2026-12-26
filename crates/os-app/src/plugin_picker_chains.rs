@@ -11,10 +11,16 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use std::path::Path;
 #[path = "plugin_picker_vocals.rs"]
 pub(crate) mod vocals;
+#[cfg(test)]
+#[path = "plugin_picker_chain_bench.rs"]
+mod bench;
 
 pub const FILTER: u8 = 6;
 pub const BATCH_VISIBILITY: &str = "visible_effect-chain-batch";
-const GROUPS: [&str; 8] = ["All Chains", "Vocals", "Drums", "Bass", "Guitar", "Mix Bus", "Mastering", "My Chains"];
+/// Saved chains hold their group's place here: a new group goes to the end, and `ORDER` says where it is shown.
+const GROUPS: [&str; 10] = ["All Chains", "Vocals", "Drums", "Bass", "Guitar", "Mix Bus", "Mastering", "My Chains", "Instruments", "Creative"];
+const ORDER: [usize; GROUPS.len()] = [0, 1, 2, 3, 4, 8, 9, 5, 6, 7];
+const MINE: usize = 7;
 const MAX_CHAIN_BYTES: usize = 32 * 1024 * 1024;
 
 fn wet() -> f64 { 1. }
@@ -32,6 +38,9 @@ pub struct Stage {
     /// Knobs by name, in the plugin's own values, as a parameter-list preset holds them; the others keep their defaults.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     knobs: Vec<(String, f64)>,
+    /// Knobs by name, set to what the effect writes beside them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    texts: Vec<(String, String)>,
     #[serde(flatten)]
     appearance: mixer::SlotAppearance,
     #[serde(default = "enabled")]
@@ -87,21 +96,19 @@ impl View {
             group: *group,
             stages: stages.iter().map(|&(name, preset)| Stage {
                 name: name.into(), uid: None, preset: (!preset.is_empty()).then(|| preset.into()),
-                state: None, knobs: Vec::new(), modulation:None, appearance: Default::default(), on: true, mix: 1.,
+                state: None, knobs: Vec::new(), texts: Vec::new(), modulation:None, appearance: Default::default(), on: true, mix: 1.,
             }).collect(),
             favorite: favorites.contains(&i),
             words: "",
         }).collect();
         // After the others: a favorite is remembered by its place in the list.
-        for recipe in &vocals::RECIPES {
-            chains.push(Chain {
-                name: recipe.name.into(), group: 1, favorite: favorites.contains(&chains.len()), words: recipe.words,
-                stages: recipe.sets().into_iter().map(|set| Stage {
-                    name: set.effect.into(), uid: None, preset: None, state: None,
-                    knobs: set.knobs.into_iter().map(|(name, value)| (name.into(), value)).collect(),
-                    modulation: None, appearance: Default::default(), on: true, mix: set.mix,
-                }).collect(),
-            });
+        for (group, recipes) in vocals::BOOKS {
+            for recipe in recipes {
+                chains.push(Chain {
+                    name: recipe.name.into(), group, favorite: favorites.contains(&chains.len()), words: recipe.words,
+                    stages: recipe.sets().into_iter().map(Stage::from).collect(),
+                });
+            }
         }
         let factory_count = chains.len();
         let personal: Vec<Chain> = crate::plugin_db::read_json("effect_chains.json").unwrap_or_default();
@@ -121,7 +128,8 @@ impl View {
 
     pub fn matches(&self, query: &str, sort: u8) -> Vec<usize> {
         let query = query.to_lowercase();
-        let shown = |c: &Chain| format!("{} {} {}", c.name, GROUPS[c.group],
+        let language = crate::prefs::language::Language::current();
+        let shown = |c: &Chain| format!("{} {} {} {}", c.name, GROUPS[c.group], language.text(GROUPS[c.group]),
             c.stages.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(" ")).to_lowercase();
         let has = |text: &str| query.split_whitespace().all(|q| text.contains(q));
         let mut rows: Vec<_> = self.chains.iter().enumerate()
@@ -174,8 +182,19 @@ impl View {
     fn in_group(&self, i: usize, group: usize) -> bool {
         match group {
             0 => true,
-            7 => i >= self.factory_count,
+            MINE => i >= self.factory_count,
             _ => self.chains[i].group == group,
+        }
+    }
+}
+
+impl From<vocals::Set> for Stage {
+    fn from(set: vocals::Set) -> Self {
+        Self {
+            name: set.effect.into(), uid: None, preset: set.preset.map(str::to_owned), state: None,
+            knobs: set.knobs.into_iter().map(|(name, value)| (name.into(), value)).collect(),
+            texts: set.texts.iter().map(|&(name, text)| (name.into(), text.into())).collect(),
+            modulation: None, appearance: Default::default(), on: true, mix: set.mix,
         }
     }
 }
@@ -187,6 +206,7 @@ fn valid(chain: &Chain) -> bool {
             && s.uid.as_ref().is_none_or(|id| !id.is_empty() && id.len() <= 1024)
             && s.preset.as_ref().is_none_or(|name| name.len() <= 256)
             && s.knobs.len() <= 4096 && s.knobs.iter().all(|(name, value)| name.len() <= 256 && value.is_finite())
+            && s.texts.len() <= 4096 && s.texts.iter().all(|(name, text)| name.len() <= 256 && text.len() <= 256)
             && s.mix.is_finite() && (0. ..=1.).contains(&s.mix)
             && s.appearance.label.as_ref().is_none_or(|name| name.len() <= 512))
         && chain.stages.iter().filter_map(|s| s.state.as_ref()).map(String::len).sum::<usize>() <= MAX_CHAIN_BYTES - 128 * 1024
@@ -213,7 +233,7 @@ pub fn import(app: &mut App, path: &Path) -> String {
             let index = v.chains.chains.len();
             v.chains.chains.push(chain);
             v.chains.save();
-            v.chains.group = 7;
+            v.chains.group = MINE;
             v.query.clear();
             v.chains.reset_selection();
             v.chains.selected = v.chains.matches("", v.sort).iter().position(|&i| i == index).unwrap_or(0);
@@ -316,6 +336,10 @@ fn insert_many(app: &mut App, chains: &[Chain], destinations: &[(u16, Option<u8>
             let missing = Plugins::apply_plugin_params(&mut *plugin, &knobs);
             if !missing.is_empty() { return Err(format!("{} is missing these knobs: {}", stage.name, missing.join(", "))); }
         }
+        if !stage.texts.is_empty() {
+            let missing = Plugins::apply_plugin_texts(&mut *plugin, &stage.texts);
+            if !missing.is_empty() { return Err(format!("{} is missing these knobs: {}", stage.name, missing.join(", "))); }
+        }
         // Knob changes wait in a queue until the next block or tick: the project must not store the plugin without them.
         plugin.idle();
         let state = plugin.save_state().ok_or_else(|| format!("{} could not save its state", stage.name))?;
@@ -369,7 +393,7 @@ fn insert_many(app: &mut App, chains: &[Chain], destinations: &[(u16, Option<u8>
 pub(crate) fn place_effect(app: &mut App, track: u16, effect: &str, label: &str, knobs: &[(&'static str, f64)]) -> Result<(), String> {
     let stage = Stage {
         modulation: None, name: effect.into(), uid: None, preset: None, state: None,
-        knobs: knobs.iter().map(|&(name, value)| (name.to_owned(), value)).collect(),
+        knobs: knobs.iter().map(|&(name, value)| (name.to_owned(), value)).collect(), texts: Vec::new(),
         appearance: mixer::SlotAppearance { label: Some(label.to_owned()), ..Default::default() }, on: true, mix: 1.,
     };
     insert_many(app, &[Chain { name: label.into(), group: 0, stages: vec![stage], favorite: false, words: "" }], &[(track, None)], false)
@@ -421,10 +445,10 @@ pub(crate) fn insert_effect(app: &mut App, uid: &str, track: u16) -> Result<u8, 
         .ok_or("Free a Mixer effect slot")?;
     let recipe = Chain {
         name: name.clone(),
-        group: 7,
+        group: MINE,
         favorite: false,
         words: "",
-        stages: vec![Stage { name, uid: Some(uid.into()), preset: None, state: None, knobs: Vec::new(), modulation:None, appearance: Default::default(), on: true, mix: 1. }],
+        stages: vec![Stage { name, uid: Some(uid.into()), preset: None, state: None, knobs: Vec::new(), texts: Vec::new(), modulation:None, appearance: Default::default(), on: true, mix: 1. }],
     };
     insert(app, &[recipe], track, Some(slot))?;
     Ok(slot)
@@ -461,7 +485,7 @@ pub fn select_all(v: &mut super::View) {
 pub fn create(app: &mut App, indices: Vec<usize>) {
     let stages: Vec<_> = indices.into_iter().filter_map(|i| app.plugins.effects.get(i)).map(|a| Stage {
         name: a.desc.name.clone(), uid: Some(a.desc.uid()), preset: None,
-        state: None, knobs: Vec::new(), modulation:None, appearance: Default::default(), on: true, mix: 1.,
+        state: None, knobs: Vec::new(), texts: Vec::new(), modulation:None, appearance: Default::default(), on: true, mix: 1.,
     }).collect();
     if stages.is_empty() {
         app.state.message = Some("Select one or more effects in the plugin list, then choose Save as chain".into());
@@ -472,7 +496,7 @@ pub fn create(app: &mut App, indices: Vec<usize>) {
     v.query.clear();
     v.chains.first = 0;
     v.chains.focused = true;
-    v.chains.begin_edit(None, Chain { name: "New Chain".into(), group: 7, stages, favorite: false, words: "" });
+    v.chains.begin_edit(None, Chain { name: "New Chain".into(), group: MINE, stages, favorite: false, words: "" });
 }
 
 impl View {
@@ -495,7 +519,7 @@ pub fn capture(app: &mut App, track: u16) -> Option<String> {
         }
         if stages.is_empty() { return Err("This channel has no effects in its plugin slots".into()); }
         let name = mixer::name(&app.state, track).chars().take(80).collect();
-        let chain = Chain { name, group: 7, stages, favorite: false, words: "" };
+        let chain = Chain { name, group: MINE, stages, favorite: false, words: "" };
         if !valid(&chain) { return Err("The effect chain is too large or contains invalid settings".into()); }
         Ok(chain)
     })();
@@ -538,7 +562,7 @@ fn capture_stage(app: &App, track: u16, slot: u8) -> Result<Stage, String> {
     } else {
         return Err(format!("{} must finish loading before its settings can be saved", effect.name));
     };
-    Ok(Stage { modulation:app.state.project.plugin_modulation.iter().find(|p|p.owner==os_model::modulation::Owner::Effect(track,slot)).cloned(),uid: Some(desc.uid()), name: desc.name, preset: None, state: Some(STANDARD.encode(bytes)), knobs: Vec::new(),
+    Ok(Stage { modulation:app.state.project.plugin_modulation.iter().find(|p|p.owner==os_model::modulation::Owner::Effect(track,slot)).cloned(),uid: Some(desc.uid()), name: desc.name, preset: None, texts: Vec::new(), state: Some(STANDARD.encode(bytes)), knobs: Vec::new(),
         appearance: mixer::slot_appearance(&app.state, track, slot), on: channel.slot_on[k], mix: channel.slot_mix[k] })
 }
 
@@ -546,7 +570,7 @@ pub(crate) fn capture_slot(app: &mut App, track: u16, slot: u8) -> Result<Chain,
     app.mixer_tick();
     app.sync_effects();
     let stage = capture_stage(app, track, slot)?;
-    let chain = Chain { name: stage.name.chars().take(80).collect(), group: 7, stages: vec![stage], favorite: false, words: "" };
+    let chain = Chain { name: stage.name.chars().take(80).collect(), group: MINE, stages: vec![stage], favorite: false, words: "" };
     if !valid(&chain) { return Err("The effect settings are too large to copy".into()); }
     Ok(chain)
 }
@@ -586,7 +610,10 @@ pub fn act(app: &mut App, hit: Hit) {
             c.first = 0;
         }
         Hit::ChainCategory => {
-            if let Some((_, draft)) = &mut c.draft { draft.group = draft.group % (GROUPS.len() - 1) + 1; }
+            if let Some((_, draft)) = &mut c.draft {
+                let at = ORDER.iter().position(|&group| group == draft.group).unwrap_or(0);
+                draft.group = ORDER[at % (ORDER.len() - 1) + 1];
+            }
         }
         Hit::ChainDelete => {
             if let Some(i) = current.filter(|&i| i >= c.factory_count) {
@@ -620,7 +647,7 @@ pub fn act(app: &mut App, hit: Hit) {
             let i = index.unwrap_or(c.chains.len());
             if let Some(index) = index { c.chains[index] = chain; } else { c.chains.push(chain); }
             c.save();
-            c.group = 7;
+            c.group = MINE;
             v.query.clear();
             c.reset_selection();
             c.selected = c.matches("", v.sort).iter().position(|&id| id == i).unwrap_or(0);
@@ -707,10 +734,11 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect) {
     let picked = c.picked(&matches);
     let selected = (picked.len() == 1).then(|| picked[0]);
     ui.c.push_clip(Rect::new(r.x + 16., y, r.w - 32., (bottom - y).max(0.)));
-    for (group, label) in GROUPS.into_iter().enumerate() {
-        if y + group as f32 * 32. + 28. > bottom { break; }
+    for (line, group) in ORDER.into_iter().enumerate() {
+        let label = GROUPS[group];
+        if y + line as f32 * 32. + 28. > bottom { break; }
         let count = (0..c.chains.len()).filter(|&i| c.in_group(i, group)).count();
-        let row = Rect::new(r.x + 18., y + group as f32 * 32., sidebar, 28.);
+        let row = Rect::new(r.x + 18., y + line as f32 * 32., sidebar, 28.);
         let hover = ui.hit(row, Action::PluginPicker(Hit::ChainGroup(group)), label);
         if group == c.group || hover {
             ui.c.fill_rrect(row, 7., if group == c.group { Color::rgb(0x3a3520) } else { Color::rgb(0x28292c) });
@@ -827,10 +855,9 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect) {
     }
 }
 
-/// The chains' groups with how many are in each, and which is open.
-pub(super) fn groups(v: &View) -> Vec<(&'static str, usize, bool)> {
-    GROUPS.into_iter().enumerate()
-        .map(|(group, name)| (name, (0..v.chains.len()).filter(|&i| v.in_group(i, group)).count(), group == v.group)).collect()
+/// The chains' groups in the order they are shown: name, number, how many are in it, and whether it is open.
+pub(super) fn groups(v: &View) -> Vec<(&'static str, usize, usize, bool)> {
+    ORDER.into_iter().map(|group| (GROUPS[group], group, (0..v.chains.len()).filter(|&i| v.in_group(i, group)).count(), group == v.group)).collect()
 }
 
 /// Whether exactly one chain is picked, and whether it is the user's own.

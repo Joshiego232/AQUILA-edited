@@ -2684,7 +2684,7 @@ Réglez **Threshold** juste au-dessus de ce qui doit partir. L’image montre le
 
 **Look-ahead** ouvre le gate 1 ou 5 ms avant l’arrivée du son, aucune attaque n’est perdue. AQUILA retarde les autres pistes d’autant.
 
-Une autre piste peut ouvrir le gate. Sélectionnez cette piste, faites un clic droit sur la flèche de routage de la tranche qui porte le gate et choisissez **Sidechain to this track** ; le menu **Sidechain input** de la fente d’effet en choisit une quand il y en a plusieurs. Une grosse caisse qui ouvre le gate d’une basse tenue est l’emploi classique. Sans sidechain, le gate écoute sa propre tranche, et avec **Side chain** éteint il le fait toujours. **Low cut** et **High cut** écartent une partie de la clé, et **Listen** la fait entendre pendant le réglage ; un export ne la contient jamais.
+Une autre piste peut ouvrir le gate une fois **Side chain** allumé. Sélectionnez cette piste, faites un clic droit sur la flèche de routage de la tranche qui porte le gate et choisissez **Sidechain to this track** ; le menu **Sidechain input** de la fente d’effet en choisit une quand il y en a plusieurs. Une grosse caisse qui ouvre le gate d’une basse tenue est l’emploi classique. Avec **Side chain** éteint, comme au départ, le gate écoute sa propre tranche. **Low cut** et **High cut** écartent une partie de la clé, et **Listen** la fait entendre pendant le réglage ; un export ne la contient jamais.
 
 **Duck** retourne le gate : le son baisse de la valeur de Range tant que la clé dépasse le seuil.
 

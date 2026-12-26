@@ -1,5 +1,6 @@
 OSPRESET 1
 plugin=ML Gate	id=clap:org.aquila.ml-gate	format=clap	body=params
+Side chain = 1
 Threshold = 500
 Hysteresis = 20
 Range = 0

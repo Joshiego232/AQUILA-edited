@@ -138,7 +138,8 @@ pub const SMOOTH_GRID: Combo = Combo {
     key: "appearance_ml_smooth_piano_grid", label: "Piano Roll grid contrast",
     choices: &["Soft", "Defined"], default: 0,
 };
-pub const MIXER_STYLE: Combo = Combo { key: "full_mixer_style", label: "Mixer style", choices: &["Original", "Clean Modern", "Analog"], default: 2 };
+/// "Studio" is the Studio skin's own channel strips, offered only there (`views::mixer::studio`).
+pub const MIXER_STYLE: Combo = Combo { key: "full_mixer_style", label: "Mixer style", choices: &["Original", "Clean Modern", "Analog", "Studio"], default: 1 };
 /// Appearance > Mixer: section divider thickness, shared by the modern Mixer views.
 pub const MIXER_SEPARATOR_WIDTH: Combo = Combo {
     key: "mixer_separator_width", label: "Separator width",
@@ -1080,10 +1081,12 @@ impl App {
     pub(crate) fn pref_menu(&mut self, label: &str, x: f32, y: f32) {
         use crate::playlist::{Cmd, Mark, PItem, Popup};
         let Some(c) = find_combo(label) else { return };
-        let now = index(c);
+        let mixer = c.key == MIXER_STYLE.key;
+        let now = if mixer { crate::views::mixer::style_index(self.state.studio) } else { index(c) };
         // Grey headings stand above the choices they group (`headings`).
         let mut items = Vec::new();
         for (i, &ch) in c.choices.iter().enumerate() {
+            if mixer && i == crate::views::mixer::STRIPS && !self.state.studio { continue; }
             items.extend(headings(c).iter().filter(|h| h.0 == i).map(|h| PItem::head(h.1)));
             let label = if c.key == INTERFACE_LANGUAGE.key { ch } else { language::Language::current().text(ch) };
             items.push(PItem::new(label.to_owned(), Cmd::Pref(c, i)).mark(Mark::Radio(i == now)));
@@ -1555,15 +1558,15 @@ main_gui_scaling = 200%
         let mut app = App::new(None);
         app.open_settings(settings::THEME);
         app.select_appearance_area(crate::advanced_theme::Area::Mixer);
-        assert_eq!(choice(&MIXER_STYLE), "Analog");
-        for index in [1, 2, 0] {
+        assert_eq!(choice(&MIXER_STYLE), "Clean Modern");
+        for index in [2, 0, 1] {
             app.paint(&mut canvas, None);
             let control = app.hits.iter().rev().find(|h| matches!(
                 h.action, Action::Settings(SAct::Combo(label, ..)) if label == MIXER_STYLE.label
             )).expect("full mixer style selector").rect;
             click(&mut app, &mut canvas, control);
             let popup = app.state.playlist.popup.as_ref().expect("mixer style menu");
-            assert_eq!(popup.items.iter().map(|item| item.label.as_ref()).collect::<Vec<_>>(), MIXER_STYLE.choices);
+            assert_eq!(popup.items.iter().map(|item| item.label.as_ref()).collect::<Vec<_>>(), MIXER_STYLE.choices[..3], "the Studio skin's strips are offered there");
             let entry = hit_rect(&app, &Action::PlPopup(index));
             click(&mut app, &mut canvas, entry);
             assert_eq!(choice(&MIXER_STYLE), MIXER_STYLE.choices[index as usize]);

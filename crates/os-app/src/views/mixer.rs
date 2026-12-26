@@ -14,7 +14,7 @@ mod vintage_cap;
 mod console_skin;
 mod themed;
 pub use console_skin::Finish;
-pub(crate) use console_skin::style_index;
+pub(crate) use console_skin::{style_index, STRIPS};
 pub(crate) use console_skin::insert_knob;
 pub(crate) use traditional::preview_peak_meter;
 mod material;
