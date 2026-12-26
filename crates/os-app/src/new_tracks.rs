@@ -107,7 +107,6 @@ pub(crate) fn file(app: &mut App, path: std::path::PathBuf) {
     app.state.song_mode = true;
     if midi {
         app.midi_drop(path, false, Some((row, at)));
-        pl::reveal_track(&mut app.state, row);
         return app.invalidate();
     }
     if let Err(reason) = pl::drop_audio_clip(&mut app.state, &path.to_string_lossy(), row, at) {
@@ -137,12 +136,20 @@ pub(crate) fn instrument_added(app: &mut App, row: u16, pattern: u16) {
 
 /// Another track like the selected one: its name, colour and height, and an instrument of its own that sounds the same.
 pub(crate) fn duplicate(app: &mut App) {
+    if app.state.rec.recording() || app.audio_rec.is_some() {
+        app.state.message = Some("Finish recording before changing the track layout".into());
+        return app.invalidate();
+    }
     let row = app.state.playlist.track;
     let instrument = crate::playlist_tracks::header_instrument(&app.state, row).map(|ch| app.state.project.channels[ch].index);
     let Some(new) = next_row(app) else { return };
     let info = pl::track_info(&app.state, row).cloned();
     let before = app.state.history.begin_sequence();
-    app.state.message = pl::run(app, pl::Cmd::TrackInsert(new));
+    if let Some(reason) = pl::run(app, pl::Cmd::TrackInsert(new)) {
+        crate::history::end_sequence(&mut app.state, before, "Duplicate track");
+        app.state.message = Some(reason);
+        return app.invalidate();
+    }
     let s = &mut app.state;
     pl::reveal_track(s, new);
     if let (Some(info), Some(track)) = (info, pl::arr_mut(s).tracks.get_mut(usize::from(new))) {
@@ -153,8 +160,10 @@ pub(crate) fn duplicate(app: &mut App) {
     let made = instrument.is_none() || app.state.project.channels.len() > channels;
     let s = &mut app.state;
     s.playlist.track = new;
+    // Check inside the open sequence: once history is full, comparing done() across end_sequence misses new steps.
+    let recorded = s.history.done() > 0;
     crate::history::end_sequence(s, before, "Duplicate track");
-    if !made {
+    if !made && recorded {
         // Without its instrument it would not be like the other one.
         crate::history::undo(s);
         s.playlist.track = row;
@@ -331,6 +340,47 @@ mod tests {
         assert_eq!((pl::clips(&app.state).len(), app.state.playlist.track), (clips, 1));
         crate::history::undo(&mut app.state).unwrap();
         assert_eq!(pl::track_count(&app.state), 1);
+    }
+
+    #[test]
+    fn duplicating_a_track_while_recording_keeps_the_take() {
+        let (mut app, _) = studio();
+        app.act(Action::NewTrack(Kind::Drums));
+        let first = crate::playlist_tracks::header_instrument(&app.state, 0).unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !app.plugins.hosted.contains_key(&first) {
+            app.tick();
+            app.plugin_tick();
+            assert!(std::time::Instant::now() < until, "{:?}", app.state.message);
+        }
+        app.state.rec.armed = true;
+        app.transport.pretend_at(10., true);
+        app.record_down_with(crate::step_edit::Src::Midi(60), 60, 100, crate::record::Extra::default());
+        app.transport.pretend_at(60., true);
+        app.record_up_with(crate::step_edit::Src::Midi(60), None);
+        let pattern = app.state.pattern;
+        let notes = app.state.project.pattern(pattern).unwrap().notes.len();
+        assert_eq!(notes, 1);
+        app.act(Action::PlDuplicateTrack);
+        assert_eq!(app.state.project.pattern(pattern).unwrap().notes.len(), 1);
+        assert_eq!(app.state.history.newest_done(), Some(crate::record::RECORDED));
+        assert_eq!((pl::track_count(&app.state), app.state.playlist.track), (1, 0));
+    }
+
+    #[test]
+    fn an_unreadable_midi_file_adds_no_track() {
+        let (mut app, _) = studio();
+        let before = (pl::track_count(&app.state), app.state.history.done());
+        let dir = tempfile::tempdir().unwrap();
+        let empty_track = b"MThd\0\0\0\x06\0\0\0\x01\0\x60MTrk\0\0\0\x04\0\xff\x2f\0";
+        for (name, bytes) in [("empty.mid", &empty_track[..]), ("bad.mid", b"not midi bytes")] {
+            app.state.dialogs.clear();
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            file(&mut app, path);
+            assert_eq!((pl::track_count(&app.state), app.state.history.done()), before, "{name}");
+            assert!(!app.state.dialogs.is_empty(), "{name}");
+        }
     }
 
     #[test]
