@@ -206,17 +206,29 @@ pub fn sources(s: &State) -> Vec<u16> { parts_of(s).1 }
 
 /// Where the mix comes together (the Master or that one bus) and the `sources` that feed it.
 fn parts_of(s: &State) -> (u16, Vec<u16>) {
-    let played = |n: u16| s.project.channels.iter().any(|ch| ch.mixer_track == n);
+    let played = |n: u16| s.project.channels.iter().any(|ch| ch.kind != os_model::ChannelKind::Automation && ch.mixer_track == n);
+    let split_to = |n: u16| s.project.channels.iter().any(|ch| ch.kind != os_model::ChannelKind::Automation && ch.misc.split_outputs && ch.mixer_track > 0 && ch.mixer_track < n);
     let fed = |n: u16| played(n) || s.project.mixer.iter().any(|m| m.index != n && m.routes.contains(&n));
     let feeding = |to: u16| -> Vec<u16> {
         s.project.mixer.iter().filter(|m| m.index > 0 && m.index != to && !m.clip_fx && m.routes.contains(&to) && fed(m.index)).map(|m| m.index).collect()
+    };
+    let video = s.project.arrangement().is_some_and(|a| a.timeline.videos.iter().any(|v| v.audio));
+    // Stop at `to` when anything besides `bus` reaches it (a channel, a clip-effect or split-output insert, or video sound).
+    let extra_to = |to: u16, bus: u16| {
+        played(to)
+            || split_to(to)
+            || (to == 0 && video)
+            || s.project.mixer.iter().any(|m| {
+                m.index > 0 && m.index != to && m.index != bus && m.routes.contains(&to)
+                    && ((m.clip_fx && fed(m.index)) || split_to(m.index))
+            })
     };
     let (mut to, mut found) = (0, feeding(0));
     // Each bus is passed once: a mixer has no more of them than inserts.
     for _ in 0..s.project.mixer.len() {
         let [bus] = found[..] else { break };
         let before = feeding(bus);
-        if played(bus) || before.is_empty() || room(s, bus).is_some() { break; }
+        if extra_to(to, bus) || played(bus) || before.is_empty() || room(s, bus).is_some() { break; }
         (to, found) = (bus, before);
     }
     (to, found)
@@ -654,6 +666,21 @@ mod tests {
         set(&mut app.state, 1, Some(Room { x: 0., y: 1., z: 0., size: 0.2 }));
         assert_eq!(sources(&app.state), [1]);
         set(&mut app.state, 1, None);
+        // A channel on the Master stops at the Master, unless it is only automation.
+        let saved = app.state.project.channels[0].mixer_track;
+        app.state.project.channels[0].mixer_track = 0;
+        assert_eq!(sources(&app.state), [1]);
+        let kind = std::mem::replace(&mut app.state.project.channels[0].kind, os_model::ChannelKind::Automation);
+        assert_eq!(sources(&app.state), [3, 4]);
+        app.state.project.channels[0].kind = kind;
+        app.state.project.channels[0].mixer_track = saved;
+        // A clip-effect insert fed by a channel and routed to the Master stops there too.
+        mixer::track_mut(&mut app.state, 5).unwrap().clip_fx = true;
+        mixer::track_mut(&mut app.state, 5).unwrap().routes = vec![0];
+        app.state.project.channels[0].mixer_track = 5;
+        assert_eq!(sources(&app.state), [1]);
+        mixer::track_mut(&mut app.state, 5).unwrap().clip_fx = false;
+        app.state.project.channels[0].mixer_track = saved;
         app.state.project.channels[1].mixer_track = 1;
         assert_eq!(sources(&app.state), [1]);
         // Two ways to the Master: both are parts of the mix.
