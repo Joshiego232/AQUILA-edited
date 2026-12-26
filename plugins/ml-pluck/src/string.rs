@@ -4,12 +4,15 @@
 
 //! Up to two strings side by side, each swinging in two directions: four waves. A wave goes round a delay line as long
 //! as its pitch (D. A. Jaffe and J. O. Smith, "Extensions of the Karplus-Strong Plucked-String Algorithm", 1983;
-//! M. Karjalainen, V. Välimäki and T. Tolonen, "Plucked-String Models", 1998), and one pole takes what the string and
-//! the air take in a turn. A row of all-passes lets the high partials of a stiff string run ahead (J. Rauhala and
-//! V. Välimäki, "Tunable Dispersion Filter Design for Piano Synthesis", 2006). Where a string comes down on its bridge
-//! it is shorter for as long as it lies there: a second row of all-passes, turned by the wave itself, which can neither
-//! add nor take away anything (J. R. Pierce and S. A. Van Duyne, "A passive nonlinear digital filter design", 1997).
-//! What all of them are late by at the pitch is worked out and taken from the line, so that the string stays in tune.
+//! M. Karjalainen, V. Välimäki and T. Tolonen, "Plucked-String Models", 1998). A step takes what the air takes in a turn,
+//! about as much of everything over 2 kHz, and one pole what the string itself takes, which grows with the frequency's
+//! square (C. Valette, "The Mechanics of Vibrating Strings", 1995): so the highs ring on as they do on a string, where
+//! the pole alone would dull them within a tenth of a second. A row of all-passes lets the high partials of a stiff
+//! string run ahead (J. Rauhala and V. Välimäki, "Tunable Dispersion Filter Design for Piano Synthesis", 2006). Where a
+//! string comes down on its bridge it is shorter for as long as it lies there: a second row of all-passes, turned by the
+//! wave itself, which can neither add nor take away anything (J. R. Pierce and S. A. Van Duyne, "A passive nonlinear
+//! digital filter design", 1997). What all of them are late by at the pitch is worked out and taken from the line, so
+//! that the string stays in tune.
 
 use std::f64::consts::{PI, TAU};
 
@@ -34,8 +37,9 @@ pub struct Want {
     pub hz: f32,
     /// Seconds in which the lowest partial falls by 60 dB.
     pub decay: f32,
-    /// What a partial at 1 kHz loses on top of that, in sixties of dB a second. It grows with the frequency's square.
+    /// What a partial at 1 kHz loses on top of that to the air, in sixties of dB a second, and to the string itself.
     pub damp: f32,
+    pub dull: f32,
     /// Partial n lies at n sqrt(1 + stiff n²).
     pub stiff: f32,
     /// How much shorter the string gets on its bridge, as a share of its length.
@@ -44,11 +48,34 @@ pub struct Want {
 
 /// What runs in the loop of the waves, one value each.
 #[derive(Clone, Copy, Debug, Default)]
-struct Loop { back: Four, long: Four, share: Four, pole: Four, turn: Four, drain: Four, range: Four }
+struct Loop { back: Four, long: Four, share: Four, pole: Four, step: Four, turn: Four, drain: Four, range: Four }
 
 impl Loop {
-    fn parts(&mut self) -> [&mut Four; 7] {
-        [&mut self.back, &mut self.long, &mut self.share, &mut self.pole, &mut self.turn, &mut self.drain, &mut self.range]
+    fn parts(&mut self) -> [&mut Four; 8] {
+        [&mut self.back, &mut self.long, &mut self.share, &mut self.pole, &mut self.step, &mut self.turn, &mut self.drain, &mut self.range]
+    }
+}
+
+/// A step down in the highs, whose corner is the same for all strings: the pole, and what its two weights sum up to.
+#[derive(Clone, Copy, Debug)]
+struct Step { pole: f64, sum: f64 }
+
+/// Where the step is, in Hz.
+const AIR: f64 = 1800.0;
+/// How much more a partial far over it loses than one at 1 kHz.
+const ABOVE: f64 = 4.24;
+
+impl Step {
+    fn new(rate: f64) -> Step { let k = (PI * (AIR / rate).min(0.4)).tan(); Step { pole: (1.0 - k) / (1.0 + k), sum: 2.0 * k / (1.0 + k) } }
+
+    /// The first weight of a step down to `least`.
+    fn weight(&self, least: f64) -> f64 { (least * (1.0 + self.pole) + self.sum) / 2.0 }
+
+    /// What is left at the angle `w` behind the first weight `a`, and by how many samples it is late.
+    fn at(&self, a: f64, w: f64) -> (f64, f64) {
+        let ((s, c), b) = (w.sin_cos(), self.sum - a);
+        let (above, below) = ((a + b * c).hypot(b * s), (1.0 - self.pole * c).hypot(self.pole * s));
+        (above / below, ((b * s).atan2(a + b * c) + (self.pole * s).atan2(1.0 - self.pole * c)) / w)
     }
 }
 
@@ -81,21 +108,19 @@ fn late_between(back: f64, w: f64) -> f64 {
     back.floor() + im.atan2(re) / w
 }
 
-/// The pole and the gain of a filter that leaves `first` of a wave at the angle `w` and `high` at the angle `up`. It never
-/// gives back more than it got, whatever that means for the highs.
-fn loss(w: f64, up: f64, first: f64, high: f64) -> (f64, f64) {
-    let pole = |near: f64, far: f64, r: f64| {
-        if r >= 1.0 - 1e-12 { return 0.0; }
-        let q = (near - r * r * far) / (1.0 - r * r);
-        1.0 / (q + (q * q - 1.0).max(0.0).sqrt())
-    };
-    let c = w.cos();
-    let p = pole(c, up.cos(), high / first).min(pole(1.0, c, first)).clamp(0.0, 0.995);
-    (p, first * (1.0 - 2.0 * p * c + p * p).sqrt() / (1.0 - p))
+/// The pole that leaves `kept` of a wave at the angle `w`, and all of the lowest ones.
+fn pole_for(kept: f64, w: f64) -> f64 {
+    if kept >= 1.0 - 1e-12 { return 0.0; }
+    let q = (1.0 - kept * kept * w.cos()) / (1.0 - kept * kept);
+    (1.0 / (q + (q * q - 1.0).max(0.0).sqrt())).clamp(0.0, 0.995)
 }
+
+/// What such a pole leaves at the angle `w`.
+fn left_by(pole: f64, w: f64) -> f64 { (1.0 - pole) / (1.0 - 2.0 * pole * w.cos() + pole * pole).sqrt() }
 
 pub struct Strings {
     rate: f64,
+    air: Step,
     line: Vec<Four>,
     at: usize,
     /// How many of the waves there are: two, or four with a second string.
@@ -105,10 +130,14 @@ pub struct Strings {
     goal: Loop,
     /// The pitch each wave was last tuned to.
     hz: Four,
-    /// Where they were read before a finger came down elsewhere, and how much of that is still heard.
+    /// Where they were read before a finger came down elsewhere, how much of that is still heard, and how much less with
+    /// every sample. `stopped`: another pluck comes with it.
     old: Four,
     jump: f32,
+    leave: f32,
+    stopped: bool,
     low: Four,
+    high: Four,
     row: [Four; ROW],
     stages: usize,
     lie: [Four; LIE],
@@ -123,8 +152,8 @@ impl Strings {
     pub fn new(rate: f32) -> Strings {
         let (zero, room) = ([0.0; WAVES], (f64::from(rate) / LOWEST) as usize + 8);
         Strings {
-            rate: f64::from(rate), line: vec![zero; room.next_power_of_two()], at: 0, waves: 2, now: Loop::default(), step: Loop::default(), goal: Loop::default(),
-            hz: zero, old: zero, jump: 0.0, low: zero, row: [zero; ROW], stages: 0, lie: [zero; LIE], lies: 0, still: zero, sums: [zero; 2], rest: zero,
+            rate: f64::from(rate), air: Step::new(rate.into()), line: vec![zero; room.next_power_of_two()], at: 0, waves: 2, now: Loop::default(), step: Loop::default(), goal: Loop::default(),
+            hz: zero, old: zero, jump: 0.0, leave: 1.0, stopped: false, low: zero, high: zero, row: [zero; ROW], stages: 0, lie: [zero; LIE], lies: 0, still: zero, sums: [zero; 2], rest: zero,
         }
     }
 
@@ -133,9 +162,9 @@ impl Strings {
     pub fn clear(&mut self, hz: f32) {
         self.line.fill([0.0; WAVES]);
         let zero = [0.0; WAVES];
-        (self.low, self.row, self.lie, self.still, self.sums, self.rest, self.jump) = (zero, [zero; ROW], [zero; LIE], zero, [zero; 2], zero, 0.0);
+        (self.low, self.high, self.row, self.lie, self.still, self.sums, self.rest, self.jump) = (zero, zero, [zero; ROW], [zero; LIE], zero, [zero; 2], zero, 0.0);
         let shortest = (self.rate / f64::from(hz).max(LOWEST)).min(2.2 * self.rate / 2093.0);
-        self.waves = 2;
+        (self.waves, self.stopped) = (2, false);
         (self.stages, self.lies) = match shortest { 80.0.. => (ROW, LIE), 24.0.. => (4, LIE), _ => (0, 0) };
     }
 
@@ -155,11 +184,23 @@ impl Strings {
             // Slowly: what it is late by at the pitch it is not at the partials.
             let drain = 0.0015 * w;
             let (early, through) = late_drain(drain, w);
+            // What is lost in a turn, as powers of e: of the lowest partial, to the air and to the string.
+            let turn = 1000f64.ln() / hz;
+            let (slow, air) = (turn / f64::from(want.decay).max(0.01), turn * ABOVE * f64::from(want.damp));
             let up = (6.0 * hz).max(3000.0).min(0.22 * self.rate);
-            let left = |rate: f64| 10f64.powf(-3.0 * rate / hz);
-            let slow = 1.0 / f64::from(want.decay).max(0.01);
-            let (pole, gain) = loss(w, TAU * up / self.rate, left(slow), left(slow + f64::from(want.damp) * (up / 1000.0).powi(2)));
-            let rest = long - early - late_pole(pole, w) - self.lies as f64 * late_pass(range / (2.0 + range), w);
+            let (inside, up) = (turn * f64::from(want.dull) * (up / 1000.0).powi(2), TAU * up / self.rate);
+            let made = |much: f64| {
+                let (weight, pole) = (self.air.weight((-much * air).exp()), pole_for((-much * inside).exp(), up));
+                let (kept, late) = self.air.at(weight, w);
+                (weight, pole, kept * left_by(pole, w), late + late_pole(pole, w))
+            };
+            let mut lost = made(1.0);
+            // The lowest partial rings as long as it shall, and the loop never gives back more than it got: where the highs
+            // would lose so much that it lost more as well, they lose less.
+            if -lost.2.ln() > 0.98 * slow { lost = made(-0.98 * slow / lost.2.ln()); }
+            let (weight, pole, kept, late) = lost;
+            let gain = ((-slow).exp() / kept).min(1.0);
+            let rest = long - early - late - self.lies as f64 * late_pass(range / (2.0 + range), w);
             // The all-passes bend as the string does where its partials begin: D (D² - 1) = 3 N³ B / (2 π² stages), as far
             // as there is room for them.
             let mut a = 0.0;
@@ -173,15 +214,18 @@ impl Strings {
             let rest = rest - self.stages as f64 * late_pass(a, w);
             let mut back = rest;
             for _ in 0..2 { back = (back + rest - late_between(back.max(2.0), w)).max(2.0); }
-            let made = [back, long, gain / through * (1.0 - pole), pole, a, drain, range];
+            let made = [back, long, gain / through * (1.0 - pole), pole, weight, a, drain, range];
             for (part, v) in self.goal.parts().into_iter().zip(made) { part[l] = v as f32; }
         }
         if at_once {
             (self.now, self.step) = (self.goal, Loop::default());
         } else {
             if far {
-                // No slide: the string is heard at both lengths for a moment.
+                // No slide: the string is heard at both lengths for a moment. What is plucked anew finds only the new one
+                // when it comes round for the first time, or it would be lost.
+                let turn = self.goal.back[..self.waves].iter().fold(f32::MAX, |least, back| least.min(*back));
                 (self.old, self.jump) = (self.now.back, 1.0);
+                self.leave = 1.0 / (JUMP * self.rate as f32).min(if self.stopped { turn } else { f32::MAX }).max(1.0);
                 self.now.back = self.goal.back;
             }
             let share = 1.0 / frames.max(1) as f32;
@@ -189,10 +233,12 @@ impl Strings {
                 for l in 0..WAVES { step[l] = (goal[l] - now[l]) * share; }
             }
         }
+        self.stopped = false;
     }
 
     /// Most of what the strings still swing is taken away, as by a finger that comes back to them.
     pub fn hush(&mut self, keep: f32) {
+        self.stopped = true;
         let mask = self.line.len() - 1;
         for l in 0..WAVES {
             let long = (self.now.back[l] as usize + 2).min(mask);
@@ -200,16 +246,16 @@ impl Strings {
             let soft = (long as f32 / 6.0).min(0.0015 * self.rate as f32).max(1.0);
             for k in 1..=long {
                 let near = (k.min(long + 1 - k) as f32 / soft).min(1.0);
-                self.line[self.at.wrapping_sub(k) & mask][l] *= 1.0 - (1.0 - keep) * near;
+                self.line[self.at.wrapping_sub(k) & mask][l] *= 1.0 - (1.0 - keep) * near * near * (3.0 - 2.0 * near);
             }
         }
     }
 
     /// The next samples. `feed`: what plucks the two strings; `lean`: how much of it goes into either direction. `place`:
-    /// where a pickup is, as a share of the length from the bridge. `bridge` and `coil` get what is heard there.
+    /// where a pickup was and is, as a share of the length from the bridge. `bridge` and `coil` get what is heard there.
     /// `touch`: from which height on, and how steeply, a string comes down on its bridge.
-    pub fn run(&mut self, feed: &[[f32; 2]], lean: [f32; 2], place: Option<f32>, touch: [f32; 2], bridge: &mut [[f32; 2]], coil: &mut [[f32; 2]]) {
-        let leave = (1.0 / (JUMP * self.rate as f32)).min(1.0);
+    pub fn run(&mut self, feed: &[[f32; 2]], lean: [f32; 2], place: Option<[f32; 2]>, touch: [f32; 2], bridge: &mut [[f32; 2]], coil: &mut [[f32; 2]]) {
+        let leave = self.leave;
         let on = self.goal.range.iter().chain(&self.now.range).any(|r| *r > 0.0) && self.lies > 0;
         let moves = self.step.parts().into_iter().flatten().any(|v| *v != 0.0);
         let mean: Four = std::array::from_fn(|l| (self.hz[l] / (1.5 * self.rate as f32)).min(1.0));
@@ -219,27 +265,31 @@ impl Strings {
         let (mut lean_now, lean_step): (Four, Four) = (self.rest, std::array::from_fn(|l| (goal[l] - self.rest[l]) / feed.len().max(1) as f32));
         self.rest = goal;
         // All that the loop holds, close at hand.
-        let (mut now, mut low, mut row, mut lie, mut still, mut sums, mut at) = (self.now, self.low, self.row, self.lie, self.still, self.sums, self.at);
+        let (mut now, mut low, mut high, mut row, mut lie, mut still, mut sums, mut at) = (self.now, self.low, self.high, self.row, self.lie, self.still, self.sums, self.at);
+        let (sum, held_back) = (self.air.sum as f32, self.air.pole as f32);
         let (mut step, old, stages, lies, mut jump) = (self.step, self.old, self.stages, self.lies, self.jump);
         let (steps, mut turn) = (step.parts().map(|part| *part), lies.saturating_sub(1));
         let line = &mut self.line[..];
         let mask = line.len() - 1;
+        let (mut there, moved) = (0.0, 1.0 / feed.len().max(1) as f32);
+        // Whole samples back, and the weights of the four around the place; once for all while nothing moves.
+        let reads = |back: &Four| -> [(usize, [f32; 4]); WAVES] { back.map(|back| (back as usize, between(back.fract()))) };
+        let (mut heads, before) = (reads(&now.back), reads(&old));
         for ((feed, bridge), coil) in feed.iter().zip(bridge.iter_mut()).zip(coil.iter_mut()) {
             let mut y = [0.0; WAVES];
             for l in 0..waves {
-                let read = |back: f32| {
-                    let k = back as usize;
+                let read = |(k, [a, b, c, d]): (usize, [f32; 4])| {
                     let at = at.wrapping_sub(k);
-                    let [a, b, c, d] = between(back - k as f32);
                     a * line[at.wrapping_add(1) & mask][l] + b * line[at & mask][l] + c * line[at.wrapping_sub(1) & mask][l] + d * line[at.wrapping_sub(2) & mask][l]
                 };
-                y[l] = read(now.back[l]);
-                if jump > 0.0 { y[l] += jump * (read(old[l]) - y[l]); }
+                y[l] = read(heads[l]);
+                if jump > 0.0 { y[l] += jump * (read(before[l]) - y[l]); }
             }
             jump = (jump - leave).max(0.0);
             for l in 0..WAVES {
                 low[l] = y[l] * now.share[l] + low[l] * now.pole[l];
-                y[l] = low[l];
+                y[l] = now.step[l] * low[l] + high[l];
+                high[l] = (sum - now.step[l]) * low[l] + held_back * y[l];
             }
             for held in &mut row[..stages] {
                 for l in 0..WAVES {
@@ -281,14 +331,20 @@ impl Strings {
             }
             line[at & mask] = y;
             *bridge = [y[0] + ASIDE * y[1], y[2] + ASIDE * y[3]];
-            if let Some(place) = place {
+            if let Some([was, is]) = place {
                 // The wave passes the pickup on its way to the bridge and, upside down, on its way back.
+                there += moved;
                 let mut heard = [0.0; WAVES];
                 for l in 0..waves {
-                    let back = place * now.long[l];
-                    let k = back as usize;
-                    let (a, b) = (line[at.wrapping_sub(k) & mask][l], line[at.wrapping_sub(k + 1) & mask][l]);
-                    heard[l] = y[l] - (a + (b - a) * (back - k as f32));
+                    let passed = |place: f32| {
+                        let back = place * now.long[l];
+                        let k = back as usize;
+                        let (a, b) = (line[at.wrapping_sub(k) & mask][l], line[at.wrapping_sub(k + 1) & mask][l]);
+                        a + (b - a) * (back - k as f32)
+                    };
+                    let mut back = passed(is);
+                    if was != is { back += (1.0 - there) * (passed(was) - back); }
+                    heard[l] = y[l] - back;
                 }
                 *coil = [heard[0] + ASIDE * heard[1], heard[2] + ASIDE * heard[3]];
             }
@@ -297,14 +353,15 @@ impl Strings {
                 for (now, step) in now.parts().into_iter().zip(steps) {
                     for l in 0..WAVES { now[l] += step[l]; }
                 }
+                heads = reads(&now.back);
             }
         }
         // In the order of the row again: the newest first.
         if !on && lies > 0 { lie[..lies].rotate_left((turn + 1) % lies); }
-        for held in row.iter_mut().chain(&mut lie).chain([&mut low, &mut still]).chain(&mut sums) {
+        for held in row.iter_mut().chain(&mut lie).chain([&mut low, &mut high, &mut still]).chain(&mut sums) {
             for v in held { *v = settled(*v); }
         }
-        (self.low, self.row, self.lie, self.still, self.sums, self.at, self.jump) = (low, row, lie, still, sums, at, jump);
+        (self.low, self.high, self.row, self.lie, self.still, self.sums, self.at, self.jump) = (low, high, row, lie, still, sums, at, jump);
         // What the small steps have left over.
         (self.now, self.step) = (self.goal, Loop::default());
     }

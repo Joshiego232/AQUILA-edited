@@ -17,8 +17,6 @@ use crate::wheels::{BARS, Tones, WHEELS, wheel};
 pub const PAIR: usize = 2;
 /// Percussion listens to the contacts of the 4' and the next one, the 2 2/3'.
 pub const STRUCK: usize = 3;
-/// How often a contact parts again before it stays closed.
-const BOUNCES: u8 = 3;
 
 /// What all keys share.
 pub struct Patch {
@@ -53,14 +51,16 @@ impl Patch {
     }
 }
 
-/// How two contacts meet: how far they get in a frame, how far they part when they bounce, and for how many frames at most.
+/// How two contacts meet: how far they get in a frame, how far they part when they bounce, for how many frames at most,
+/// and how often before they stay together or apart.
 #[derive(Clone, Copy, Debug, Default)]
-struct Touch { pace: f32, apart: f32, long: f32 }
+struct Touch { pace: f32, apart: f32, long: f32, bounces: u8 }
 
 impl Touch {
     fn new(click: f32, velocity: f32, rate: f32) -> Touch {
         let seconds = 0.002 * 0.015f32.powf(click) * (1.5 * (0.8 - velocity)).exp2();
-        Touch { pace: (1.0 / (seconds * rate)).min(0.67), apart: ((click - 0.1) / 0.65).clamp(0.0, 1.0) * (0.4 + 0.75 * velocity).min(1.0), long: 0.0007 * rate }
+        let apart = ((click - 0.1) / 0.65).clamp(0.0, 1.0) * (0.4 + 0.75 * velocity).min(1.0);
+        Touch { pace: (1.0 / (seconds * rate)).min(0.67), apart, long: (0.0003 + 0.0014 * click) * rate, bounces: 2 + (4.0 * click) as u8 }
     }
 }
 
@@ -85,7 +85,7 @@ impl Contact {
             // The last turn is the one that stays.
             let there = if self.turns.is_multiple_of(2) { 1.0 } else { 1.0 - touch.apart };
             self.goal = if closing { there } else { 1.0 - there };
-            self.wait += touch.long * (0.6 + 0.5 * noise.next()) * f32::from(self.turns + 1) / f32::from(2 * BOUNCES + 1);
+            self.wait += touch.long * (0.6 + 0.5 * noise.next()) * f32::from(self.turns + 1) / f32::from(2 * touch.bounces + 1);
         }
         self.at += (self.goal - self.at).clamp(-touch.pace, touch.pace);
         self.at * self.at * (3.0 - 2.0 * self.at)
@@ -121,7 +121,7 @@ impl Voice for Key {
         let spread = (0.0012 + 0.008 * slow * slow) * self.rate;
         let places: [f32; BARS] = std::array::from_fn(|bar| 0.85 * place(note.key, bar) + 0.15 * note.chance(bar as u32).abs());
         let first = places.iter().fold(1.0, |a: f32, b| a.min(*b));
-        self.contacts = places.map(|place| Contact { wait: (place - first) * spread, turns: 1 + 2 * BOUNCES, ..Contact::default() });
+        self.contacts = places.map(|place| Contact { wait: (place - first) * spread, turns: 1 + 2 * self.touch.bounces, ..Contact::default() });
     }
 
     fn stop(&mut self, note: &Note, patch: &Patch) {
@@ -130,7 +130,7 @@ impl Voice for Key {
         self.touch = Touch::new(patch.click, note.velocity, self.rate);
         for (bar, contact) in self.contacts.iter_mut().enumerate() {
             // One that has not closed yet stays open.
-            contact.turns = if contact.at == 0.0 && contact.goal == 0.0 { 0 } else { 3 };
+            contact.turns = if contact.at == 0.0 && contact.goal == 0.0 { 0 } else { 1 + 2 * (self.touch.bounces / 2) };
             contact.wait = 0.002 * place(note.key, bar) * self.rate;
         }
     }

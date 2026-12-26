@@ -520,8 +520,3 @@ fn load() {
         println!("ML Mallet, eight keys, {name}: {:.2} %", aquila_synths::proof::load::<Mallet>(set));
     }
 }
-
-#[path = "/private/tmp/claude-501/s/379287095654/scratchpad/synth/check/lab.rs"]
-mod lab;
-#[test]
-fn laboratory() { lab::lab::<Mallet>(); }

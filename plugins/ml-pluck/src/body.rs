@@ -225,11 +225,16 @@ impl Body {
 }
 
 /// How loud a body lets each frequency through, for the window.
-pub struct Curve { modes: Option<([Mode; MODES], &'static Wood)>, size: f32, amount: f32 }
+pub struct Curve { modes: Option<([Bell; MODES], &'static Wood)>, size: f32, amount: f32 }
+
+/// A resonance as the curve needs it: its frequency, one over its width, and both sides' strength.
+#[derive(Clone, Copy)]
+struct Bell { hz: f32, narrow: f32, gain: [f32; 2] }
 
 impl Curve {
     pub fn new(which: usize, size: f32, amount: f32) -> Curve {
-        Curve { modes: which.checked_sub(1).and_then(|k| WOODS.get(k)).map(|wood| (lay(wood, which as u32), wood)), size: size.max(0.1), amount }
+        let modes = which.checked_sub(1).and_then(|k| WOODS.get(k)).map(|wood| (lay(wood, which as u32).map(|m| Bell { hz: m.place.exp2(), narrow: 0.5 / m.wide, gain: m.gain }), wood));
+        Curve { modes, size: size.max(0.1), amount }
     }
 
     pub fn at(&self, hz: f32) -> f32 {
@@ -237,11 +242,53 @@ impl Curve {
         let hz = hz * self.size;
         let mut sides = [(gain(wood.past.0) * rise(wood, hz) / (1.0 + (hz / wood.past.3).powi(2)).sqrt(), 0.0f32); 2];
         for mode in modes {
-            let x = (hz / mode.place.exp2() - mode.place.exp2() / hz) * 0.5 / mode.wide;
-            for ((re, im), gain) in sides.iter_mut().zip(mode.gain) { (*re, *im) = (*re + gain / (1.0 + x * x), *im - gain * x / (1.0 + x * x)); }
+            let x = (hz / mode.hz - mode.hz / hz) * mode.narrow;
+            let part = 1.0 / (1.0 + x * x);
+            for ((re, im), gain) in sides.iter_mut().zip(mode.gain) { (*re, *im) = (*re + gain * part, *im - gain * x * part); }
         }
         let low = hz / wood.least;
         let body = (sides.iter().map(|(re, im)| re * re + im * im).sum::<f32>() / 2.0).sqrt() * low * low / (1.0 + low * low) * gain(wood.level);
         1.0 + self.amount * (body - 1.0)
+    }
+}
+
+/// The curve at places as far apart as a sixth of a tone, for the hand: it plucks softer where the body answers most.
+#[derive(Clone, Copy, Debug)]
+pub struct Answer { of: (usize, f32, f32), at: [f32; ANSWERS] }
+
+const ANSWERS: usize = 288;
+/// From which frequency on, as octaves over 1 Hz, and places in an octave.
+const LEAST: f32 = 5.0;
+const PLACES: f32 = 36.0;
+/// The partials a string's loudness is judged by.
+const HEARD: usize = 40;
+
+impl Default for Answer {
+    fn default() -> Answer { Answer { of: (0, 1.0, 0.0), at: [1.0; ANSWERS] } }
+}
+
+impl Answer {
+    /// The same one, for another body, size or amount.
+    pub fn to(mut self, which: usize, size: f32, amount: f32) -> Answer {
+        if self.of != (which, size, amount) {
+            let curve = Curve::new(which, size, amount);
+            self = Answer { of: (which, size, amount), at: std::array::from_fn(|k| curve.at((LEAST + k as f32 / PLACES).exp2())) };
+        }
+        self
+    }
+
+    /// How loud a string is on it that is `hz` high, `own` being how strong its partials are.
+    pub fn loudness(&self, hz: f32, own: impl Fn(f32) -> f32) -> f32 {
+        let mut sum = 0.0;
+        for n in 1..=HEARD {
+            let (n, at) = (n as f32, n as f32 * hz);
+            if n > 1.0 && at > 7000.0 { break; }
+            // The ear hears the lowest ones less, and those over 1.5 kHz more.
+            let ear = at * at / (at * at + 3600.0) * (1.0 + 0.58 * at * at / (at * at + 2.25e6));
+            let place = ((at.max(1.0).log2() - LEAST) * PLACES).clamp(0.0, (ANSWERS - 2) as f32);
+            let (k, part) = (place as usize, place.fract());
+            sum += (own(n) * ear * (self.at[k] + part * (self.at[k + 1] - self.at[k]))).powi(2);
+        }
+        sum.sqrt()
     }
 }

@@ -10,4 +10,4 @@ Damping = 25
 Stiffness = 17
 Sympathy = 15
 Knock = 35
-Output = 220
+Output = 245

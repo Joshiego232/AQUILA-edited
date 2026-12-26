@@ -14,7 +14,7 @@ mod string;
 #[cfg(test)]
 mod tests;
 
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use aquila_synths::control::{decibels, names, percent, time};
@@ -22,10 +22,10 @@ use aquila_synths::env::{Glide, Lfo, Slow};
 use aquila_synths::filter::{Svf, Tuning};
 use aquila_synths::half::Half;
 use aquila_synths::osc::Noise;
-use aquila_synths::panel::{EDGE, MUTED, Panel, TEXT};
+use aquila_synths::panel::{BACK, EDGE, MUTED, Panel, TEXT};
 use aquila_synths::player::hertz as pitch_hertz;
 use aquila_synths::{Instrument, Mode, Note, Param, Player, STRETCH, Song, Spec, Start, Synth, Voice, cents, semitones};
-use body::{Body, Curve};
+use body::{Answer, Body, Curve};
 use nih_plug::prelude::*;
 use open::Open;
 use os_ui::{Color, Rect};
@@ -36,7 +36,11 @@ const MOST: usize = 24;
 /// The longest stretch of a voice, in frames of its own rate.
 const LONGEST: usize = 4 * STRETCH;
 /// What brings the strings to the level of the other instruments.
-const LEVEL: f32 = 0.156;
+const LEVEL: f32 = 0.159;
+/// The coil of a pickup and its cable ring a little where the highs end: at how many Hz, and how sharply.
+const COIL: (f32, f32) = (4600.0, 2.0);
+/// How much of what a body and a pickup make louder or softer from key to key is taken away again.
+const EVEN: f32 = 0.8;
 
 const PARAMS: [Param; 32] = [
     percent("place", "Pluck place", 2, 50, 15),
@@ -84,6 +88,7 @@ pub struct Patch {
     velocity: f32,
     touch: f32,
     decay: f32,
+    /// What a partial at 1 kHz loses to the air on middle C, in sixties of dB a second.
     damp: f32,
     stiff: f32,
     sway: f32,
@@ -96,9 +101,14 @@ pub struct Patch {
     detune: f32,
     pickup: f32,
     pickup_at: f32,
+    /// By the bridge a pickup has less to hear.
+    nearer: f32,
     coil: Option<Tuning>,
     /// How much of the pull on the bridge the body feels when the string is let go of.
     knock: f32,
+    /// How loud the body makes each partial, and the tone's gain below and above its middle.
+    body: Answer,
+    tone: [f32; 2],
     /// Seconds, or none when the strings ring on.
     release: Option<f32>,
     finger: f32,
@@ -106,7 +116,29 @@ pub struct Patch {
     tune: f32,
     /// The wheel's slow wave, in semitones.
     vibrato: f32,
+    /// From key to key it takes some time.
+    slides: bool,
 }
+
+impl Patch {
+    /// How hard a string is plucked for its key to be about as loud as the others: one whose partials meet a resonance of
+    /// the body would stand out by 10 dB. `end`: where the pluck's highs end, in Hz.
+    fn even(&self, pitch: f32, place: f32, end: f32) -> f32 {
+        let hz = pitch_hertz(pitch);
+        let part = |n: f32, place: f32| (PI * n * place).sin();
+        let own = |n: f32| {
+            let [coil, tone] = [COIL.0, MIDDLE].map(|at| (n * hz / at).powi(2));
+            let coil = 2.0 * self.nearer * part(n, self.pickup_at).abs() / ((1.0 - coil).powi(2) + coil / (COIL.1 * COIL.1)).sqrt();
+            let tone = ((self.tone[0].powi(2) + self.tone[1].powi(2) * tone) / (1.0 + tone)).sqrt();
+            part(n, place) / n / (1.0 + (n * hz / end).powi(2)) * (1.0 + self.pickup * (coil - 1.0)) * tone
+        };
+        // What a body cannot play at all no hand makes loud.
+        self.body.loudness(hz, own).max(0.12).powf(-EVEN)
+    }
+}
+
+/// Whatever the host may call a pitch.
+fn audible(pitch: f32, key: f32) -> f32 { if pitch.is_finite() { pitch.clamp(-24.0, 160.0) } else { key } }
 
 /// The share of the way to a new value that a filter of one pole at `hz` goes in a frame.
 fn pole(hz: f32, rate: f32) -> f32 { 1.0 - (-TAU * hz / rate).exp() }
@@ -160,6 +192,11 @@ impl Corner {
         (self.level * (self.edge - self.slow) + *low - *mid, self.level * self.soft[0][1])
     }
 
+    /// What has died away is nothing.
+    fn settle(&mut self) {
+        for v in self.soft.iter_mut().flatten().chain(&mut self.through).chain(&mut self.loud).chain([&mut self.edge, &mut self.slow]) { if v.abs() < 1e-15 { *v = 0.0; } }
+    }
+
     fn over(&self) -> bool { self.when[1] < -1.0 && self.edge.abs() + self.slow.abs() + self.soft[1][1] + self.loud[1] + self.through[0].abs() + self.through[1].abs() < 1e-6 }
 }
 
@@ -177,8 +214,9 @@ pub struct Course {
     flux: [f32; 2],
     /// Semitones a hard pluck still stretches the string by.
     sharp: f32,
-    /// How many times it was plucked.
+    /// How many times it was plucked, and the seconds since.
     count: u32,
+    since: f32,
     /// Semitones from the first string to the second one.
     apart: f32,
     /// Up or down: by turns, so that the strings of a chord do not all pull the bridge the same way.
@@ -190,15 +228,19 @@ pub struct Course {
     up: bool,
     fade: f32,
     loud: f32,
-    mix: [Glide; 2],
+    /// How much of the pickup and of the second string is heard, and what brings a pickup by the bridge up.
+    mix: [Glide; 3],
+    /// Where the pickup was.
+    under: f32,
     /// The share of a turn it is in since it was plucked, for the window.
     turned: f32,
     hz: f32,
 }
 
 impl Course {
-    /// `much` of a pluck: a whole one, or the little that a finger does which comes down on the string.
-    fn pluck(&mut self, note: &Note, patch: &Patch, much: f32) {
+    /// `much` of a pluck: a whole one, or the little that a finger does which comes down on the string. `at`: the pitch the
+    /// string has just now, which is not yet the key's when it slides there.
+    fn pluck(&mut self, note: &Note, patch: &Patch, much: f32, at: f32) {
         self.count = self.count.wrapping_add(1);
         // Numbers of its own for every pluck.
         let count = self.count.wrapping_mul(32);
@@ -210,15 +252,18 @@ impl Course {
         let strong = much * (1.0 - patch.velocity * (1.0 - velocity * velocity.sqrt()));
         self.lean = (patch.sway * (0.9 + 0.25 * chance(1))).clamp(0.0, 1.1);
         self.sharp = 0.8 * patch.stretch * patch.stretch.sqrt() * strong * strong;
-        let long = self.rate / pitch_hertz(pitch);
+        let long = self.rate / pitch_hertz(audible(at, pitch));
         for (k, corner) in self.corners.iter_mut().enumerate() {
             let own = 8 * k as u32;
             let long = if k == 1 && self.apart > 0.0 { 0.5 * long } else { long };
             let place = (patch.place * (1.0 + 0.07 * chance(2 + own))).clamp(0.01, 0.5);
-            let hard = patch.hard + 0.7 * patch.touch * (velocity - 0.75) + 0.03 * chance(3 + own) + 0.4 * (note.brightness.max(0.0) - 0.5);
-            let hard = (hard * if much < 1.0 { 0.7 } else { 1.0 }).clamp(-0.2, 1.1);
-            // As loud wherever it is plucked, and nearly so with a softer finger.
-            let even = (0.127 / (place * (1.0 - place))).powf(0.3) * (1.0 + 2.0 * (1.0 - hard).powi(2));
+            let hand = patch.hard + 0.03 * chance(3 + own) + 0.4 * (note.brightness.max(0.0) - 0.5);
+            let hard = ((hand + 0.7 * patch.touch * (velocity - 0.75)) * if much < 1.0 { 0.7 } else { 1.0 }).clamp(-0.2, 1.1);
+            // Where the highs end.
+            let end = |hard: f32| 300.0 * (5.2 * hard + 0.35 * octaves).exp2();
+            // About as loud wherever it is plucked, with a softer finger, and on every key: a hand holds back where the body
+            // answers most. What a gentle touch takes away stays away.
+            let even = patch.even(pitch + if k == 1 { self.apart } else { 0.0 }, place, end(hand.clamp(-0.2, 1.1)));
             let was = corner.level;
             corner.level = strong * even * (1.0 + 0.06 * chance(4 + own));
             let same = was / corner.level.max(1e-6);
@@ -226,7 +271,7 @@ impl Course {
             // The hand reaches the second string a moment later.
             let late = if k == 0 { 0.0 } else { (0.0022 + 0.0012 * chance(5)) * self.rate };
             corner.when = [late, late + place * long];
-            corner.speed = pole(300.0 * (5.2 * hard + 0.35 * octaves).exp2(), self.rate);
+            corner.speed = pole(end(hard), self.rate);
             corner.keep = 1.0 - (TAU / long / 6.0).min(0.5);
             let seed = note.seed.wrapping_add(self.count.wrapping_mul(0x9e37_79b9)).wrapping_add(own);
             corner.noise = [Noise::new(seed); 2];
@@ -236,7 +281,7 @@ impl Course {
             corner.colour = [pole(colour, self.rate), pole(0.25 * colour, self.rate)];
         }
         self.plucking = true;
-        (self.up, self.turned) = (false, 0.0);
+        (self.up, self.turned, self.since) = (false, 0.0, 0.0);
     }
 
     /// What the four waves shall be at `pitch`.
@@ -245,22 +290,26 @@ impl Course {
         // The palm on the strings leaves them a tenth of a second or so, and takes the highs first.
         let palm = |open: f32, muted: f32| if patch.mute > 0.0 { open.powf(1.0 - patch.mute) * muted.powf(patch.mute) } else { open };
         let mut decay = palm(patch.decay * (-0.55 * octaves).exp2(), 0.16 * (-0.4 * octaves).exp2());
-        let mut damp = palm(patch.damp * (-1.2 * octaves).exp2(), 7.0 * (-0.8 * octaves).exp2());
+        let mut damp = palm(patch.damp * (-1.2 * octaves).exp2(), 14.0 * (-0.8 * octaves).exp2());
         if let Some(release) = patch.release.filter(|_| self.up) {
             decay = decay.min(2.0 * release);
-            damp += 0.15 / release;
+            damp += 0.3 / release;
         }
         let (s, c) = self.lean.sin_cos();
         // A note is quick at first and slow later, and down by 60 dB when it should be.
         let share = (ASIDE * s / (c + ASIDE * s)).max(1e-3);
         let slow = decay * 3.0 / (3.0 + share.log10()).max(1.0);
         let quick = decay * (1.0 - 0.6 * patch.sway);
+        // The two strings of a course lie on either side of the note, the louder one nearer to it: together they are in tune.
+        let share = if self.strings.waves() < WAVES { 0.0 } else { patch.second * patch.second / (1.0 + patch.second * patch.second) };
         std::array::from_fn(|l| {
-            let hz = pitch_hertz(if l < 2 { pitch } else { pitch + self.apart + patch.detune });
+            let hz = pitch_hertz(if l < 2 { pitch - share * patch.detune } else { pitch + self.apart + (1.0 - share) * patch.detune });
             Want {
                 hz: if l % 2 == 0 { hz } else { hz + patch.sway * (0.25 + 0.0006 * hz).min(0.0025 * hz) },
                 decay: if patch.sway <= 0.0 { decay } else if l % 2 == 0 { quick } else { slow },
                 damp,
+                // The low ones are wound: wire rubs on wire.
+                dull: damp * 0.06 * (-0.9 * octaves).exp2(),
                 stiff: (patch.stiff * (1.5 * octaves.max(0.0)).exp2()).min(0.02),
                 lie: 0.012 * patch.buzz * (130.0 / hz).min(1.0).powf(0.7),
             }
@@ -276,28 +325,33 @@ impl Voice for Course {
 
     fn new(rate: f32) -> Course {
         Course {
-            rate, strings: Strings::new(rate), corners: Default::default(), plucking: false, pull: 0.0, rub: Corner::default(), coils: Default::default(), flux: [0.0; 2], sharp: 0.0, count: 0,
-            apart: 0.0, stroke: 1.0, lean: 0.0, fresh: true, want: Default::default(), up: false, fade: 1.0, loud: 0.0, mix: [Glide::new(0.0); 2], turned: 0.0, hz: 100.0,
+            rate, strings: Strings::new(rate), corners: Default::default(), plucking: false, pull: 0.0, rub: Corner::default(), coils: Default::default(), flux: [0.0; 2], sharp: 0.0, count: 0, since: 0.0,
+            apart: 0.0, stroke: 1.0, lean: 0.0, fresh: true, want: Default::default(), up: false, fade: 1.0, loud: 0.0, mix: [Glide::new(0.0); 3], under: 0.1, turned: 0.0, hz: 100.0,
         }
     }
 
     fn start(&mut self, note: &Note, patch: &Patch, how: Start) {
-        if how == Start::New {
+        let fresh = how == Start::New;
+        if fresh {
             self.strings.clear(pitch_hertz(note.pitch + patch.tune));
             (self.corners, self.rub, self.coils, self.flux) = (Default::default(), Corner::default(), Default::default(), [0.0; 2]);
             (self.pull, self.count, self.fresh, self.loud, self.fade) = (0.0, 0, true, 0.0, 1.0);
-            self.mix = [Glide::new(patch.pickup), Glide::new(patch.second)];
+            (self.mix, self.under) = ([patch.pickup, patch.second, patch.nearer].map(Glide::new), patch.pickup_at);
             self.stroke = if note.seed & 1 == 0 { 1.0 } else { -1.0 };
             self.hz = pitch_hertz(f32::from(note.key) + patch.tune);
         }
+        // Keys that go down together are one pluck, of the last of them.
+        let how = if how == Start::Tied && self.since < 0.01 { Start::Again } else { how };
         if patch.course > 0 && self.strings.waves() < WAVES { self.strings.double(); }
         if how == Start::Again { self.strings.hush(0.15); }
-        self.pluck(note, patch, if how == Start::Tied { 0.3 } else { 1.0 });
+        let at = if fresh || patch.slides { note.pitch } else { f32::from(note.key) };
+        self.pluck(note, patch, if how == Start::Tied { 0.3 } else { 1.0 }, at + patch.tune);
     }
 
     fn stop(&mut self, note: &Note, patch: &Patch) {
-        let Some(release) = patch.release else { return };
         self.up = true;
+        // Strings that ring on do so until the knob says otherwise.
+        let Some(release) = patch.release else { return };
         // The skin lands on a string that still swings.
         let hard = patch.finger * patch.finger.sqrt() * (0.05 + 1.2 * self.loud.min(1.0)) * (self.rate / 96_000.0).sqrt();
         let hz = 1400.0 * (0.4 * (f32::from(note.key) - 60.0) / 12.0).exp2();
@@ -312,8 +366,12 @@ impl Voice for Course {
         let frames = left.len().min(LONGEST);
         let seconds = frames as f32 / self.rate;
         let pitch = note.pitch + patch.tune + self.sharp + patch.vibrato * note.wheel.max(note.pressure);
-        // Whatever the host may call a pitch.
-        let pitch = if pitch.is_finite() { pitch.clamp(-24.0, 160.0) } else { f32::from(note.key) };
+        let mut pitch = audible(pitch, f32::from(note.key));
+        if patch.slides && !self.fresh {
+            // Were a string to get longer as fast as the wave runs in it, that would stand still.
+            let (now, most) = (69.0 + 12.0 * (self.hz / 440.0).log2(), 1000.0 * seconds);
+            pitch = pitch.clamp(now - most.min(12.0 * (1.0 + 0.5 * frames as f32 * self.hz / self.rate).log2()), now + most);
+        }
         self.sharp *= (-seconds / 0.16).exp();
         if self.sharp < 1e-5 { self.sharp = 0.0; }
         let want = self.wants(patch, pitch);
@@ -333,10 +391,12 @@ impl Voice for Course {
                 self.pull *= let_go;
                 *pull = self.pull;
             }
+            self.corners.iter_mut().chain([&mut self.rub]).for_each(Corner::settle);
             self.plucking = self.pull > 1e-6 || !self.corners[..strings].iter().chain([&self.rub]).all(Corner::over);
         }
         let (s, c) = self.lean.sin_cos();
-        let place = Some(patch.pickup_at).filter(|_| patch.pickup > 0.0 || self.mix[0].now > 0.0);
+        let place = Some([self.under, patch.pickup_at]).filter(|_| patch.pickup > 0.0 || self.mix[0].now > 0.0);
+        self.under = patch.pickup_at;
         let near = 1.0 - patch.buzz;
         self.strings.run(&feed[..frames], [c, s], place, [0.45 * near * near.sqrt(), 1.2 * (2.5 * patch.buzz).exp2()], &mut bridge, &mut coil);
         // Low keys to the left, high ones to the right, and the strings of a course a little apart.
@@ -345,14 +405,11 @@ impl Voice for Course {
         // Half of what a finger takes is taken here, the other half in the strings. Plucked again it is all there at once,
         // but not within a frame.
         let (fall, rise) = match patch.release { Some(release) if self.up => ((-3.4539 / (release * self.rate)).exp(), 0.0), _ => (1.0, (1.0 / (0.0008 * self.rate)).min(1.0)) };
-        self.mix[0].to(patch.pickup, frames);
-        self.mix[1].to(patch.second, frames);
+        for (mix, to) in self.mix.iter_mut().zip([patch.pickup, patch.second, patch.nearer]) { mix.to(to, frames); }
         let (swing, still) = (8.0 * self.hz / self.rate, 1.0 - 3.0 * self.hz / self.rate);
-        // By the bridge a pickup has less to hear.
-        let nearer = 0.8 * (0.18 / patch.pickup_at.max(0.02)).powf(0.35);
         let mut most = 0.0f32;
         for n in 0..frames {
-            let (coils, second) = (self.mix[0].next(), self.mix[1].next());
+            let [coils, second, nearer] = self.mix.each_mut().map(Glide::next);
             let mut heard = bridge[n];
             if let (Some(tuning), Some(_)) = (&patch.coil, place) {
                 for k in 0..strings {
@@ -374,29 +431,35 @@ impl Voice for Course {
         self.loud = most.max(self.loud * (-seconds / 0.05).exp());
         self.hz = pitch_hertz(pitch);
         self.turned = (self.turned + seconds * self.hz).fract();
+        self.since += seconds;
         self.plucking || self.loud > 1.5e-5
     }
 }
 
-/// More of the highs or less, about 900 Hz, and nothing below what can be heard.
+/// Where the tone's lows end and its highs begin, in Hz.
+const MIDDLE: f32 = 900.0;
+
+/// More of the highs or less, and nothing below what can be heard.
 struct Tone { rate: f32, still: [f32; 2], low: [f32; 2], top: [f32; 2], gain: [Glide; 3], to: [f32; 3] }
 
 impl Tone {
     fn new(rate: f32) -> Tone { Tone { rate, still: [0.0; 2], low: [0.0; 2], top: [0.0; 2], gain: [Glide::new(1.0); 3], to: [1.0; 3] } }
 
-    /// `much`: -1 to 1.
+    /// The gain of the lows and of the highs; `much`: -1 to 1.
+    fn shelves(much: f32) -> [f32; 2] { [much * if much < 0.0 { -3.0 } else { -5.0 }, much * if much < 0.0 { 16.0 } else { 10.0 }].map(|db| 10f32.powf(db / 20.0)) }
+
     fn set(&mut self, much: f32) {
-        let gain = |db: f32| 10f32.powf(db / 20.0);
         // Turned down it also closes from the top, as the knob of an electric guitar does.
         let end = if much < 0.0 { pole(20_000.0 * (4.6 * much).exp2(), self.rate) } else { 1.0 };
-        self.to = [gain(much * if much < 0.0 { -3.0 } else { -5.0 }), gain(much * if much < 0.0 { 16.0 } else { 10.0 }), end];
+        let [low, high] = Tone::shelves(much);
+        self.to = [low, high, end];
     }
 
     fn reset(&mut self) { (self.still, self.low, self.top, self.gain) = ([0.0; 2], [0.0; 2], [0.0; 2], self.to.map(Glide::new)); }
 
     fn run(&mut self, left: &mut [f32], right: &mut [f32]) {
         for (gain, to) in self.gain.iter_mut().zip(self.to) { gain.to(to, left.len()); }
-        let (split, least) = (pole(900.0, self.rate), pole(12.0, self.rate));
+        let (split, least) = (pole(MIDDLE, self.rate), pole(12.0, self.rate));
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             let [low, high, end] = self.gain.each_mut().map(Glide::next);
             for (k, v) in [l, r].into_iter().enumerate() {
@@ -457,7 +520,7 @@ impl Pluck {
             velocity: part("velocity"),
             touch: part("touch"),
             decay: v("decay") / 1000.0,
-            damp: 0.003 * (10.0 * part("damp")).exp2(),
+            damp: 0.006 * (10.0 * part("damp")).exp2(),
             stiff: 2e-5 * ((8.6 * part("stiff")).exp2() - 1.0),
             sway: part("sway"),
             mute: part("mute"),
@@ -468,21 +531,24 @@ impl Pluck {
             detune: v("detune") / 100.0,
             pickup: part("pickup"),
             pickup_at: part("pickup_at"),
-            // The coil and its cable ring a little where the highs end.
-            coil: Some(Tuning::new(4600.0, 2.0, f64::from(self.rate) * self.over as f64)),
+            nearer: 0.8 * (0.18 / part("pickup_at").max(0.02)).powf(0.35),
+            coil: Some(Tuning::new(COIL.0.into(), COIL.1.into(), f64::from(self.rate) * self.over as f64)),
             knock: (2.0 * part("knock")).powf(1.5) * amount,
+            body: self.patch.body.to(body, part("size"), amount),
+            tone: Tone::shelves(part("tone")),
             release: Some(v("release") / 1000.0).filter(|s| *s < 9.99),
             finger: part("finger"),
             width: part("width"),
             tune: v("tune"),
             vibrato: self.patch.vibrato,
+            slides: v("glide") > 4.0,
         };
         self.trembles = 0.6 * part("vibrato");
         self.body.set(body, part("size"), amount);
         self.open.set(0.6 * part("sympathy") * part("sympathy").sqrt() * (1.0 - self.patch.mute));
         self.tone.set(part("tone"));
         self.player.mode = [Mode::Poly, Mode::Mono, Mode::Legato][(v("mode") as usize).min(2)];
-        self.player.glide = if v("glide") <= 4.0 { 0.0 } else { v("glide") / 1000.0 };
+        self.player.glide = if self.patch.slides { v("glide") / 1000.0 } else { 0.0 };
         self.player.bends = v("bend");
         self.level = 10f32.powf(v("output") / 20.0);
     }
@@ -581,7 +647,19 @@ impl Synth for Pluck {
         for (k, (id, name)) in [("release", "Release"), ("finger", "Finger"), ("glide", "Glide"), ("bend", "Bend"), ("vibrato", "Vibrato"), ("tune", "Tune"), ("width", "Width"), ("output", "Output")].into_iter().enumerate() {
             p.knob_as(id, name, 748.0 + 62.0 * (k % 4) as f32, if k < 4 { one } else { two }, r);
         }
+        let (body, amount) = (p.value("body") > 0.0, p.value("amount") > 0.0);
+        let still = [
+            (p.value("pickup") > 0.0, Rect::new(832.0, 62.0, 64.0, 88.0)), (body, Rect::new(766.0, 170.0, 64.0, 88.0)), (body && amount, Rect::new(832.0, 170.0, 132.0, 88.0)),
+            (p.value("course") > 0.0, Rect::new(548.0, 388.0, 132.0, 88.0)),
+        ];
+        for (_, r) in still.into_iter().filter(|(on, _)| !on) { faint(p, r); }
     }
+}
+
+/// Knobs that change nothing as the others stand step back.
+fn faint(p: &mut Panel, r: Rect) {
+    let back = |y: f32| BACK.shade(0.05).mix(BACK.shade(-0.04), y / SPEC.size.1 as f32).with_alpha(150);
+    p.c.fill_rect_gradient(r, back(r.y), back(r.bottom()), 0.0);
 }
 
 /// The string as it swings, slowed down, over what the body makes of its partials.
@@ -634,11 +712,11 @@ fn strings(p: &mut Panel, well: Rect, picture: &Picture) {
     let mut sum = 0.0;
     for v in &mut wave { sum += (*v - mean) / PLACES as f32; *v = sum; }
     let bent = |turn: f32| { let at = turn.rem_euclid(1.0) * PLACES as f32; let k = at as usize; wave[k % PLACES] + (wave[(k + 1) % PLACES] - wave[k % PLACES]) * at.fract() };
-    let swing: Vec<(f32, f32)> = (0..=160).map(|k| {
-        let share = k as f32 / 160.0;
-        let v = if loud > 1e-4 { 460.0 * (bent(slow + 0.5 * share) - bent(slow - 0.5 * share)) } else { 0.0 };
-        (place(share), rest - 46.0 * (v / 46.0).tanh())
-    }).collect();
+    let swing: Vec<(f32, f32)> = (0..=160).map(|k| { let share = k as f32 / 160.0; (share, bent(slow + 0.5 * share) - bent(slow - 0.5 * share)) }).collect();
+    // From about as far as the hand pulled it, and still to be seen when it is nearly at rest.
+    let far = if loud > 1e-4 { swing.iter().fold(1e-6f32, |m, (_, v)| m.max(v.abs())) } else { 1.0 };
+    let by = 33.0 * (far / 0.13).sqrt().min(1.3) / far * if loud > 1e-4 { 1.0 } else { 0.0 };
+    let swing: Vec<(f32, f32)> = swing.into_iter().map(|(share, v)| (place(share), rest - by * v)).collect();
     p.c.polyline(&swing, 2.0, TEXT);
     p.c.pop_clip();
 }

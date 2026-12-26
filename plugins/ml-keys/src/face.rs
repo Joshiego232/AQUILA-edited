@@ -38,7 +38,7 @@ impl Picture {
     }
 
     /// How loud it is, where the slow turn stands, and what the loudest voice shows.
-    fn read(&self) -> (f32, f32, Shown) {
+    pub fn read(&self) -> (f32, f32, Shown) {
         let v = |of: &AtomicU32| f32::from_bits(of.load(Relaxed));
         let of = |all: &[AtomicU32; TURN]| std::array::from_fn(|k| v(&all[k]));
         (v(&self.level), v(&self.turn), Shown { kind: Kind::of(self.kind.load(Relaxed) as i32), swing: v(&self.swing), age: v(&self.age), wave: of(&self.wave), string: of(&self.string) })
@@ -50,8 +50,9 @@ const DARK: Color = Color::rgb(0x6d7480);
 const BLOCK: Color = Color::rgb(0x343841);
 const COPPER: Color = Color::rgb(0xb07a55);
 const ACCENT: Color = Keys::ACCENT;
-/// A width of the magnet's field, in the picture.
+/// A width of the magnet's field, and of the plate's, in the picture.
 const WIDTH: f32 = 25.0;
+const PLATE: f32 = 12.0;
 
 pub fn draw(p: &mut Panel, picture: &Picture) {
     let kind = Kind::of(p.value("model") as i32);
@@ -78,7 +79,7 @@ pub fn draw(p: &mut Panel, picture: &Picture) {
     let (heard, mute) = (now_heard(p.value("pickups")), p.value("mute") / 100.0);
     let c = &mut *p.c;
     let near = (2.2 * (0.5 - distance)).exp2();
-    let middle = match kind { Kind::Tine => 0.9 * near, _ => 0.9 * (1.0 - (-1.9 * near).exp()) };
+    let middle = near * if kind == Kind::Reed { 3.0 } else { 0.9 };
     let (swing, turn) = if sounds { (shown.swing, at) } else { (0.0, 0.0) };
     // The hammer is up when a key goes down, and falls back.
     let up = if sounds { (-shown.age / 0.07).exp() } else { 0.0 };
@@ -185,36 +186,23 @@ fn rod(c: &mut Canvas, r: Rect, place: f32, distance: f32, swing: f32, turn: f32
 }
 
 fn reed(c: &mut Canvas, r: Rect, place: f32, distance: f32, swing: f32, turn: f32, up: f32) {
-    let (rest, from, to) = (r.y + r.h * 0.54, r.x + 58.0, r.right() - 112.0);
-    let gap = 26.0 + 20.0 * distance;
-    let middle = rest - (gap - 9.0) * 0.6 * place;
-    // The plate: a slot that the reed's end swings in.
-    let back = Rect::new(to - 34.0, middle - gap - 26.0, 84.0, 2.0 * gap + 52.0);
-    let inside = Rect::new(back.x - 1.0, middle - gap, 62.0, 2.0 * gap);
-    c.fill_rect_gradient(back, BLOCK.shade(0.16), BLOCK.shade(0.02), 5.0);
-    c.fill_rect(inside, aquila_synths::panel::WELL);
+    let (rest, from, edge) = (r.y + r.h * 0.54, r.x + 58.0, r.right() - 122.0);
+    let (to, aside) = (edge - 6.0 - 24.0 * distance, sound::aside(Kind::Reed, f64::from(place)) as f32);
+    // How far its end is off the rest just now, and how much of its charge the plate holds with it there.
+    let now = swing * (TAU * turn).sin();
+    let charge = sound::capacity(f64::from(now + aside)).powi(2) as f32;
+    let (far, now, level) = (within(swing * PLATE, 58.0), within(now * PLATE, 58.0), rest + aside * PLATE);
+    // The plate, seen from its side: the reed's end swings past it.
+    c.fill_rect_gradient(Rect::new(edge, level - PLATE, r.right() - edge + 8.0, 2.0 * PLATE), STEEL.shade(-0.22), DARK.shade(-0.14), 3.0);
+    block(c, Rect::new(r.right() - 64.0, level - 28.0, 40.0, 56.0));
+    let light = ACCENT.with_alpha((36.0 + 200.0 * charge) as u8);
+    c.fill_rrect(Rect::new(edge - 1.0, level - PLATE, 4.0, 2.0 * PLATE), 2.0, light);
+    for k in -2..=2 { let k = k as f32; c.line(to + 2.0, rest - now + 1.8 * k, edge - 1.0, level + 4.6 * k, 1.2, light); }
     hammer(c, from + (to - from) * 0.5, rest + 5.0 + 29.0 * (1.0 - up));
-    let far = (gap - 7.0) * swing.min(1.0);
-    let now = far * (TAU * turn).sin();
-    // The nearer the reed, the more the edge is charged.
-    for (y, gone) in [(inside.y, rest - now - inside.y), (inside.bottom(), inside.bottom() - rest + now)] {
-        let close = (1.0 - gone / (2.0 * gap)).clamp(0.0, 1.0).powi(2);
-        c.line(inside.x + 1.0, y, inside.right(), y, 2.5, ACCENT.with_alpha((70.0 + 180.0 * close) as u8));
-        let long = if y == inside.y { 13.0 } else { -13.0 };
-        for k in 0..5 { let x = inside.x + 8.0 + 11.0 * k as f32; c.line(x, y + 0.3 * long, x, y + long, 1.4, ACCENT.with_alpha((26.0 + 130.0 * close) as u8)); }
-    }
-    let bar = |far: f32, thick: f32| {
-        let edge = |side: f32| (0..=20).map(move |k| { let k = k as f32 / 20.0; (from + (to - from) * k, rest - far * bent(k) + side * thick * (1.0 - 0.35 * k)) }).collect::<Vec<_>>();
-        let mut all = edge(-1.0);
-        all.extend(edge(1.0).into_iter().rev());
-        all
-    };
-    if far > 0.3 {
-        let mut face: Vec<(f32, f32)> = (0..=24).map(|k| { let k = k as f32 / 24.0; (from + (to - from) * k, rest - far * bent(k)) }).collect();
-        face.extend((0..=24).rev().map(|k| { let k = k as f32 / 24.0; (from + (to - from) * k, rest + far * bent(k)) }));
-        c.fill_polygon(&face, ACCENT.with_alpha(34));
-    }
-    c.fill_polygon(&bar(now, 3.4), STEEL);
+    let edge = |far: f32, off: f32| (0..=24).map(move |k| { let k = k as f32 / 24.0; (from + (to - from) * k, rest - far * bent(k) + off) });
+    let between = |far: [f32; 2], off: f32| edge(far[0], -off).chain(edge(far[1], off).rev()).collect::<Vec<_>>();
+    if far > 0.3 { c.fill_polygon(&between([far, -far], 0.0), ACCENT.with_alpha(34)); }
+    c.fill_polygon(&between([now; 2], 2.8), STEEL);
     // The drop of solder that tunes it.
     c.fill_rect_gradient(Rect::new(to - 24.0, rest - now - 7.0, 24.0, 13.0), STEEL.shade(0.06), DARK, 6.0);
     block(c, Rect::new(r.x + 18.0, rest - 34.0, 40.0, 62.0));

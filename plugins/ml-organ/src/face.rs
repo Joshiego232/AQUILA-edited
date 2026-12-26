@@ -8,11 +8,11 @@
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 use aquila_synths::osc::Noise;
-use aquila_synths::panel::{MUTED, Panel, WELL};
+use aquila_synths::panel::{BACK, MUTED, Panel, WELL};
 use lemon_small_fx::view::{Hit, Target};
 use os_ui::{Color, Font, Rect};
 
-use crate::PARAMS;
+use crate::{PARAMS, SPEC};
 use crate::wheels::BARS;
 
 const BROWN: [Color; 4] = [Color::rgb(0x935a35), Color::rgb(0x5a3019), Color::rgb(0x6b3d21), Color::rgb(0xf3dfbd)];
@@ -40,6 +40,14 @@ pub fn draw(p: &mut Panel, [horn, drum, fast, loud, hit]: [f32; 5]) {
     p.row(&["click", "age", "bend", "drive", "tone", "swell"], 16.0, 590.0, 424.0, 18.0);
     p.row(&["weight", "balance", "depth"], 606.0, 944.0, 339.0, 18.0);
     p.row(&["spread", "room", "output"], 606.0, 944.0, 424.0, 18.0);
+    if p.value("percussion") < 0.5 { faint(p, Rect::new(290.0, 302.0, 302.0, 30.0)); }
+    if p.value("speaker") < 0.5 { for (w, y) in [(338.0, 298.0), (112.0, 383.0)] { faint(p, Rect::new(606.0, y, w, 82.0)); } }
+}
+
+/// What would change nothing just now steps back.
+fn faint(p: &mut Panel, r: Rect) {
+    let back = |y: f32| BACK.shade(0.05).mix(BACK.shade(-0.04), y / SPEC.size.1 as f32).with_alpha(165);
+    p.c.fill_rect_gradient(r, back(r.y), back(r.bottom()), 0.0);
 }
 
 /// A rounded face from one shade to another. Only its ends are drawn as round shapes, which take far longer.
@@ -77,7 +85,7 @@ fn bars(p: &mut Panel, r: Rect, bright: f32, hit: f32) {
     wood(p, r, deep, 7);
     plate(p, deep, 6.0, Color::rgb(0x120c08), Color::rgb(0x21160e));
     p.c.stroke_rrect(deep.inset(0.5), 5.5, 1.0, Color::rgb(0x0a0604));
-    let each = deep.w / BARS as f32;
+    let (each, struck) = (deep.w / BARS as f32, p.value("percussion") as usize);
     for (k, ([light, shade, stem, ink], feet)) in LOOKS.into_iter().zip(FEET).enumerate() {
         let id = PARAMS[k].id;
         let out = p.value(id);
@@ -96,15 +104,18 @@ fn bars(p: &mut Panel, r: Rect, bright: f32, hit: f32) {
         // Hollowed for a finger.
         p.c.fill_rrect(Rect::new(cap.x + 7.0, cap.y + 11.0, cap.w - 14.0, 9.0), 4.5, shade.mix(Color::rgb(0), 0.25).with_alpha(90));
         p.c.fill_rrect(Rect::new(cap.x + 7.0, cap.y + 19.0, cap.w - 14.0, 1.5), 0.7, Color::rgb(0xffffff).with_alpha(60));
-        p.c.text_center(Font::new(12).bold(), Rect::new(x - each / 2.0, foot + 9.0, each, 16.0), Color::rgb(0xf0d3a4), feet);
+        // Percussion works the contact of the last one, which is silent meanwhile.
+        let taken = k == BARS - 1 && struck > 0;
+        if taken { p.c.fill_rect(Rect::new(cap.x - 2.0, cap.y - 2.0, cap.w + 4.0, foot - cap.y + 2.0), Color::rgb(0x1a110b).with_alpha(170)); }
+        p.c.text_center(Font::new(12).bold(), Rect::new(x - each / 2.0, foot + 9.0, each, 16.0), Color::rgb(0xf0d3a4).with_alpha(if taken { 110 } else { 255 }), feet);
         p.hits.push(Hit { r: Rect::new(x - each / 2.0, deep.y, each, r.bottom() - deep.y), t: Target::Fader(id.into(), 8.0 * EACH) });
     }
     // The edge they come out over. It shines under those that sound, and where percussion strikes.
     p.c.fill_rect(Rect::new(deep.x, deep.bottom() - 2.0, deep.w, 2.0), Color::rgb(0x0a0604).with_alpha(190));
     p.c.fill_rect(Rect::new(deep.x, deep.bottom(), deep.w, 1.0), Color::rgb(0xd9a873).with_alpha(150));
-    let struck = p.value("percussion") as usize + 2;
     for (k, param) in PARAMS[..BARS].iter().enumerate() {
-        let shine = (bright * p.value(param.id) / 8.0).max(if k == struck && k > 2 { hit } else { 0.0 });
+        let out = if k == BARS - 1 && struck > 0 { 0.0 } else { p.value(param.id) / 8.0 };
+        let shine = (bright * out).max(if struck > 0 && k == struck + 2 { hit } else { 0.0 });
         if shine > 0.02 { p.c.fill_rrect(Rect::new(deep.x + (k as f32 + 0.5) * each - 23.0, deep.bottom() - 1.0, 46.0, 3.0), 1.5, GOLD.with_alpha((235.0 * shine) as u8)); }
     }
 }

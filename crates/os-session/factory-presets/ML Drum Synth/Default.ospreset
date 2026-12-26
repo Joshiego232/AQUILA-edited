@@ -1,0 +1,2 @@
+OSPRESET 1
+plugin=ML Drum Synth	id=clap:org.aquila.ml-drum-synth	format=clap	body=params

@@ -131,10 +131,10 @@ impl Chorus {
 }
 
 /// The loudness goes up and down, on both sides alike or from one to the other.
-pub struct Tremolo { depth: [Smooth; 2] }
+pub struct Tremolo { depth: [Smooth; 2], wave: Smooth }
 
 impl Tremolo {
-    pub fn new(rate: f32) -> Tremolo { Tremolo { depth: [Smooth::new(0.0, 25.0, f64::from(rate)); 2] } }
+    pub fn new(rate: f32) -> Tremolo { Tremolo { depth: [Smooth::new(0.0, 25.0, f64::from(rate)); 2], wave: Smooth::new(0.0, 3.0, f64::from(rate)) } }
 
     /// `turn` (0 to 1) at the start, and what each sample adds to it.
     pub fn run(&mut self, depth: f32, sides: bool, mut turn: f32, step: f32, left: &mut [f32], right: &mut [f32]) {
@@ -142,9 +142,10 @@ impl Tremolo {
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             let [both, apart] = [0, 1].map(|k| self.depth[k].to(f64::from(goal[k])) as f32);
             turn += step;
+            // It follows a moment behind: a song that jumps takes the wave with it.
+            let wave = self.wave.to(f64::from(sine(turn - turn.floor()))) as f32;
             if both + apart <= 0.0 { continue; }
             // A little flatter at the top and the foot than a sine.
-            let wave = sine(turn - turn.floor());
             let wave = wave * (1.25 - 0.25 * wave * wave);
             let through = |depth: f32, wave: f32| (1.0 - depth * (0.5 - 0.5 * wave)) * (1.0 + 0.25 * depth);
             let same = through(both, wave);

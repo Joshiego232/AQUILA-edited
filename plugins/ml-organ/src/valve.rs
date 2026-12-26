@@ -38,6 +38,8 @@ pub struct Valve {
     past: [f32; 2 * SIDE],
     lean: Lean,
     bend: Bend,
+    /// What the valve took in last.
+    fed: f64,
     half: Half,
     /// Bass that is held back before the valve, which it would choke, and given back after it.
     held: Gentle,
@@ -53,22 +55,29 @@ pub struct Valve {
 impl Valve {
     pub fn new(rate: f32) -> Valve {
         Valve {
-            past: [0.0; 2 * SIDE], lean: Lean::new(Shape::Soft, 0.0), bend: Bend::default(), half: Half::default(),
+            past: [0.0; 2 * SIDE], lean: Lean::new(Shape::Soft, 0.0), bend: Bend::default(), fed: 0.0, half: Half::default(),
             held: Gentle::new(120.0, rate), given: Gentle::new(60.0, rate), still: [Gentle::new(14.0, rate); 2], split: Gentle::new(650.0, rate),
             cabinet: [(36.0, 0.8), (2200.0, HORN), (5600.0, 0.9)].map(|(hz, q)| (Svf::default(), Tuning::new(hz, q, f64::from(rate)))),
         }
     }
 
-    pub fn reset(&mut self) {
-        (self.past, self.bend, self.half) = ([0.0; 2 * SIDE], Bend::default(), Half::default());
+    pub fn reset(&mut self, drive: f32) {
+        (self.past, self.bend, self.fed, self.half) = ([0.0; 2 * SIDE], Bend::default(), 0.0, Half::default());
         for (filter, _) in &mut self.cabinet { *filter = Svf::default(); }
         for part in [&mut self.held, &mut self.given, &mut self.split].into_iter().chain(&mut self.still) { part.low = 0.0; }
+        self.to(drive);
+    }
+
+    /// Leans as far as `drive` asks. What it holds leans with it: left behind, it would jump there with the next sample.
+    fn to(&mut self, drive: f32) {
+        self.lean.to(Shape::Soft, f64::from(0.04 + 0.24 * drive));
+        self.bend.lean(&self.lean, self.fed);
     }
 
     /// `drive`: 0 to 1, before and after these frames. `tone`: what the lows and the highs are multiplied with.
     pub fn run(&mut self, x: &mut [f32], drive: [f32; 2], tone: [[f32; 2]; 2]) {
         let frames = x.len();
-        self.lean.to(Shape::Soft, f64::from(0.04 + 0.24 * drive[1]));
+        if drive[0] != drive[1] { self.to(drive[1]); }
         let into = drive.map(|drive| 10f32.powf(1.8 * drive));
         let out = into.map(|into| ((1.0 + (USUAL * into).powi(2)) / (1.0 + USUAL * USUAL)).sqrt() / into);
         let ways = along(into, frames).zip(along(out, frames)).zip(along(tone[0], frames).zip(along(tone[1], frames)));
@@ -76,7 +85,8 @@ impl Valve {
             self.past.copy_within(..2 * SIDE - 1, 1);
             self.past[0] = *x - 0.5 * self.held.low(*x);
             let middle: f32 = (0..SIDE).map(|k| BETWEEN[k] * (self.past[SIDE - 1 - k] + self.past[SIDE + k])).sum();
-            let [first, second] = [self.past[SIDE], middle].map(|v| self.bend.lean(&self.lean, f64::from(v * into)) as f32);
+            self.fed = f64::from(middle * into);
+            let [first, second] = [f64::from(self.past[SIDE] * into), self.fed].map(|v| self.bend.lean(&self.lean, v) as f32);
             let mut y = self.half.down(first, second) * out;
             for still in &mut self.still { y -= still.low(y); }
             y += self.given.low(y);
@@ -91,9 +101,9 @@ impl Valve {
         let [(drum, bass), (horn, middle), (both, top)] = &mut self.cabinet;
         for (x, share) in x.iter_mut().zip(along(share, frames)) {
             let v = drum.high(bass, f64::from(*x));
-            // 3 dB more in the horn's middle, and 3 dB in all, which the speaker takes away as it turns.
+            // 3 dB more in the horn's middle.
             let v = v + 0.42 / HORN * horn.run(middle, v)[1];
-            *x += share * (1.4 * both.low(top, v) as f32 - *x);
+            *x += share * (both.low(top, v) as f32 - *x);
         }
     }
 }

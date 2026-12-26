@@ -9,6 +9,7 @@ mod face;
 mod key;
 mod room;
 mod scanner;
+mod speaker;
 #[cfg(test)]
 mod tests;
 mod valve;
@@ -16,8 +17,6 @@ mod wheels;
 
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-use aquila_fx::Effect;
-use aquila_fx::rotor::Rotor;
 use aquila_synths::control::{Scale, decibels, names, percent};
 use aquila_synths::panel::Panel;
 use aquila_synths::{Instrument, Param, Player, STRETCH, Song, Spec, Synth, semitones};
@@ -26,6 +25,7 @@ use nih_plug::prelude::*;
 use os_ui::Color;
 use room::Room;
 use scanner::Scanner;
+use speaker::Speaker;
 use valve::Valve;
 use wheels::{BARS, Wheels, needed};
 
@@ -50,7 +50,7 @@ const PARAMS: [Param; 26] = [
     names("strike", "Percussion level", &["Soft", "Loud"], 0),
     names("fade", "Percussion decay", &["Fast", "Slow"], 0),
     names("vibrato", "Vibrato", scanner::NAMES, 6),
-    percent("click", "Click", 0, 100, 40),
+    percent("click", "Click", 0, 100, 35),
     percent("age", "Age", 0, 100, 20),
     semitones("bend", "Bend", 0, 12, 2),
     percent("drive", "Drive", 0, 100, 15),
@@ -59,7 +59,7 @@ const PARAMS: [Param; 26] = [
     names("speaker", "Speaker", &["Off", "Stop", "Slow", "Fast"], 2),
     percent("weight", "Weight", 0, 200, 100),
     percent("balance", "Drum to horn", -100, 100, 0),
-    percent("depth", "Depth", 0, 100, 60),
+    percent("depth", "Depth", 0, 100, 75),
     percent("spread", "Microphones", 0, 100, 80),
     percent("room", "Room", 0, 100, 15),
     decibels("output", "Output", -24, 12, 0),
@@ -73,10 +73,6 @@ const FULL: f32 = 0.08;
 const FADES: [f32; 2] = [1.0, 4.0];
 /// What each further key takes from the others, as they share one amplifier's input.
 const SHARED: f32 = 0.11;
-/// What goes into the speaker's own valve, which rounds the loudest chords; the speaker gives the rest back.
-const SPARED: f32 = 0.8;
-/// Turns in a second of the horn and the drum, slow and fast, and the seconds that a change takes (63 %).
-const TURNS: [([f32; 3], f32); 2] = [([0.0, 0.8, 6.7], 0.55), ([0.0, 0.68, 5.8], 1.7)];
 
 /// The settings as the organ needs them, or where it is on the way to them.
 #[derive(Clone, Copy, Debug, Default)]
@@ -101,18 +97,6 @@ fn asked(speaker: usize, wheel: f32) -> usize { if speaker == 0 { 0 } else if wh
 /// What the microphones give at most: untouched to 0.7, and with every bar out and both hands down never over the top.
 fn held(x: f32) -> f32 { if x.abs() <= 0.7 { x } else { (0.7 + 0.28 * ((x.abs() - 0.7) / 0.28).tanh()).copysign(x) } }
 
-/// How the horn or the drum turns, for the picture: the speaker itself keeps it to itself.
-#[derive(Clone, Copy, Debug, Default)]
-struct Turning { at: f32, speed: f32 }
-
-impl Turning {
-    fn go(&mut self, goal: f32, takes: f32, seconds: f32) {
-        let left = (-seconds / takes).exp();
-        self.at = (self.at + goal * seconds + (self.speed - goal) * takes * (1.0 - left)).fract();
-        self.speed = goal + (self.speed - goal) * left;
-    }
-}
-
 pub struct Organ {
     rate: f32,
     steps: Vec<i32>,
@@ -135,12 +119,9 @@ pub struct Organ {
     /// What the swell leaves of the lows.
     low: f32,
     valve: Valve,
-    speaker: usize,
-    weight: f32,
-    rotor: Rotor,
-    /// The speaker's settings, as its own steps.
-    turner: [i32; 8],
-    turning: [Turning; 2],
+    /// Which of its settings the speaker is on.
+    asked: usize,
+    speaker: Speaker,
     room: Room,
     pair: [Vec<f32>; 2],
     /// Seconds since something was heard.
@@ -170,20 +151,19 @@ impl Organ {
         self.goal.taps = [if percussion == 1 { hit } else { 0.0 }, if percussion == 2 { hit } else { 0.0 }];
         self.fade = 0.001f32.powf(1.0 / (FADES[usize::from(v("fade") > 0.5)] * self.rate));
         self.vibrato = v("vibrato") as usize;
-        self.patch.click = part("click");
+        // So that it is heard from the first tenth of the way on.
+        self.patch.click = part("click").powf(0.8);
         self.player.bends = v("bend");
         let tone = v("tone") / 100.0;
         let shut = (1.0 - part("swell")).powf(1.5);
-        (self.speaker, self.weight) = (v("speaker") as usize, part("weight").max(0.02));
+        self.asked = v("speaker") as usize;
         self.goal = Set {
             age: part("age"), drive: part("drive"), tone: [decibels(-4.0 * tone), decibels(if tone < 0.0 { 15.0 } else { 9.0 } * tone)],
             // Closed, it leaves more of the lows than of the rest.
             swell: [decibels(-40.0 * shut), decibels(-28.0 * shut)],
-            cabinet: if self.speaker > 0 { 1.0 } else { 0.0 }, room: part("room"), output: decibels(v("output")), ..self.goal
+            cabinet: if self.asked > 0 { 1.0 } else { 0.0 }, room: part("room"), output: decibels(v("output")), ..self.goal
         };
-        let step = |id: &str| steps[at(id)];
-        // The last one is its output: 1.9 dB, for what `SPARED` takes.
-        self.turner = [0, step("weight"), 0, step("balance"), step("depth"), step("spread"), if self.speaker > 0 { 100 } else { 0 }, 199];
+        self.speaker.set(self.asked > 0, part("weight"), part("balance"), part("depth"), part("spread"));
     }
 }
 
@@ -201,7 +181,7 @@ impl Synth for Organ {
         let mut organ = Organ {
             rate, steps: steps.clone(), patch: Patch::new(), player: Player::new(rate * PAIR as f32, MOST), wheels: Wheels::new(rate), speed: 1.0,
             played: false, load: 1.0, goal: Set::default(), now: Set::default(), vibrato: 0, scanner: Scanner::new(rate), hit: 0.0, rising: false, fade: 1.0, low: 0.0,
-            valve: Valve::new(rate), speaker: 0, weight: 1.0, rotor: Rotor::new(rate), turner: [0; 8], turning: Default::default(), room: Room::new(rate),
+            valve: Valve::new(rate), asked: 0, speaker: Speaker::new(rate), room: Room::new(rate),
             pair: [vec![0.0; PAIR * STRETCH], vec![0.0; PAIR * STRETCH]], quiet: 1.0,
         };
         organ.take(&steps);
@@ -217,14 +197,9 @@ impl Synth for Organ {
         (self.now, self.speed, self.played, self.load) = (self.goal, 1.0, false, 1.0);
         (self.hit, self.rising, self.low, self.quiet) = (0.0, false, 0.0, 1.0);
         self.scanner.reset(self.vibrato);
-        self.valve.reset();
+        self.valve.reset(self.goal.drive);
         self.room.reset();
-        // It is at its speed when a song starts.
-        let asked = asked(self.speaker, 0.0);
-        self.turner[0] = asked as i32;
-        self.rotor.set(&self.turner, false);
-        self.rotor.reset();
-        for (turning, (speeds, _)) in self.turning.iter_mut().zip(TURNS) { *turning = Turning { at: 0.0, speed: speeds[asked] }; }
+        self.speaker.reset(asked(self.asked, 0.0));
     }
 
     fn set(&mut self, steps: &[i32], _: &Song) { if self.steps != steps { self.take(steps); } }
@@ -284,12 +259,7 @@ impl Synth for Organ {
         let tone = [near(&mut now.tone[0], goal.tone[0], share), near(&mut now.tone[1], goal.tone[1], share)];
         self.valve.run(left, near(&mut now.drive, goal.drive, share), tone);
         self.valve.cabinet(left, near(&mut now.cabinet, goal.cabinet, share));
-        for x in left.iter_mut() { *x *= SPARED; }
-        right.copy_from_slice(left);
-        let asked = asked(self.speaker, self.player.wheel());
-        self.turner[0] = asked as i32;
-        self.rotor.set(&self.turner, false);
-        self.rotor.process(left, right, None, None);
+        self.speaker.run(asked(self.asked, self.player.wheel()), share, left, right);
         self.room.run(near(&mut now.room, goal.room, 0.3 * share)[1], left, right);
         let mut most = 0.0f32;
         for ((l, r), gain) in left.iter_mut().zip(right.iter_mut()).zip(along(near(&mut now.output, goal.output, share), frames)) {
@@ -298,10 +268,9 @@ impl Synth for Organ {
             (*l, *r) = (a * gain, b * gain);
         }
         self.quiet = if most > 1e-5 { 0.0 } else { self.quiet + seconds };
-        for (turning, (speeds, takes)) in self.turning.iter_mut().zip(TURNS) { turning.go(speeds[asked], takes * self.weight, seconds); }
         if let Some(Picture(shown)) = picture {
             let was = f32::from_bits(shown[3].load(Relaxed));
-            let [horn, drum] = self.turning;
+            let (horn, drum) = (self.speaker.horn, self.speaker.drum);
             let level = most.max(was * (-seconds / 0.25).exp());
             for (to, v) in shown.iter().zip([horn.at, drum.at, horn.speed, level, if keys != 0 { self.hit } else { 0.0 }]) { to.store(v.to_bits(), Relaxed); }
         }

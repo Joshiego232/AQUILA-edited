@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
 
+use aquila_synths::filter::{Svf, Tuning};
 use aquila_synths::proof::*;
 
 use lemon_small_fx::editor::Extension;
@@ -22,6 +23,14 @@ fn centre(v: &[f32]) -> f64 {
     let bins = spectrum(v);
     let each = f64::from(RATE) / (2.0 * bins.len() as f64);
     bins.iter().enumerate().map(|(k, a)| k as f64 * each * a * a).sum::<f64>() / bins.iter().map(|a| a * a).sum::<f64>()
+}
+
+/// How loud the ear takes a sound to be, in dB: the lowest tones count for little, those over 2 kHz for more.
+fn heard(v: &[f32]) -> f64 {
+    let (rate, mut low, mut high) = (f64::from(RATE), Svf::default(), Svf::default());
+    let (deep, bright) = (Tuning::new(38.0, 0.5, rate), Tuning::flat(1680.0, rate));
+    let v: Vec<f32> = v.iter().map(|x| { let x = low.high(&deep, f64::from(*x)); (x + 0.585 * high.high(&bright, x)) as f32 }).collect();
+    db(rms(&v))
 }
 
 /// Seconds that the part at `hz` takes to lose 60 dB, from `after` seconds on.
@@ -163,8 +172,8 @@ fn high_keys_do_not_fold_back() {
 #[test]
 fn keys_last_as_long_as_the_knob_says() {
     // Struck softly, where the pickup is nearly straight; seconds at 100 %.
-    let metal = |long: f64, half: f64, key: u8| long / (1.0 + (hertz(key) / half).powf(1.15));
-    let (tine, reed) = (|key| ("Tine", key, metal(13.4, 400.0, key)), |key| ("Reed", key, metal(8.4, 300.0, key)));
+    let metal = |long: f64, half: f64, steep: f64, key: u8| long / (1.0 + (hertz(key) / half).powf(steep));
+    let (tine, reed) = (|key| ("Tine", key, metal(16.0, 520.0, 1.15, key)), |key| ("Reed", key, metal(13.8, 420.0, 1.4, key)));
     for (model, key, seconds) in [tine(36), tine(60), tine(96), reed(36), reed(60), reed(96), ("Clav", 36, 9.07), ("Clav", 60, 4.23), ("Clav", 84, 1.98)] {
         for (knob, times) in [("50", 0.5), ("100", 1.0), ("200", 2.0)] {
             let mut bench = bare(RATE, &[("model", model), ("decay", knob)]);
@@ -187,7 +196,7 @@ fn the_felt_takes_the_time_of_its_knob() {
             bench.off(60);
             let heard = falls(&mut bench, hertz(60), 0.25 * seconds, 0.3 * seconds);
             // The rod, the reed and the string fall by themselves as well.
-            let own = [8.28, 4.52, 4.23][MODELS.iter().position(|m| *m == model).unwrap()];
+            let own = [11.0, 9.1, 4.23][MODELS.iter().position(|m| *m == model).unwrap()];
             let wanted = 1.0 / (1.0 / f64::from(seconds) + 1.0 / own);
             println!("{model}, {knob}: {heard:.3} s for {wanted:.3} s");
             assert!((heard / wanted - 1.0).abs() < 0.12, "{model}, {knob}: {heard:.3} s for {wanted:.3} s");
@@ -241,15 +250,16 @@ fn a_pickup_on_the_axis_hears_the_octave() {
         };
         let (on, usual, off) = (octave("0"), octave("35"), octave("100"));
         println!("{model}: the octave is at {on:.1}, {usual:.1} and {off:.1} dB");
-        assert!(on > 5.0 && (-16.0..0.0).contains(&usual) && off < usual - 3.0, "{model}: {on:.1} {usual:.1} {off:.1}");
+        // A reed that swings through its slot and far out of it has louder and quieter ones on the way.
+        assert!(on > 5.0 && usual < on - 6.0 && (model == "Reed" || usual > -16.0 && off < usual - 3.0), "{model}: {on:.1} {usual:.1} {off:.1}");
     }
 }
 
 #[test]
 fn the_strings_pickups_are_four_voices() {
-    let heard = |pickups: &str| { let v = bare(RATE, &[("model", "Clav"), ("pickups", pickups)]).note(48, 0.8, 0.5, 0.0).0; [1.0, 2.0, 5.0, 9.0].map(|n| db(level(&v, n * hertz(48), RATE))) };
+    let heard = |pickups: &str| { let v = bare(RATE, &[("model", "Clav"), ("pickups", pickups)]).note(48, 0.8, 0.5, 0.0).0; [1.0, 2.0, 8.0, 9.0].map(|n| db(level(&v, n * hertz(48), RATE))) };
     let [neck, bridge, both, thin] = ["Neck", "Bridge", "Both", "Thin"].map(heard);
-    // The one further from the bridge has a knot of the fifth harmonic over it.
+    // The one further from the bridge has a knot of the eighth harmonic over it.
     assert!(neck[2] - neck[0] < bridge[2] - bridge[0] - 15.0, "{neck:?} {bridge:?}");
     // Against each other they lose the lows.
     assert!(thin[3] - thin[0] > both[3] - both[0] + 8.0, "{both:?} {thin:?}");
@@ -278,20 +288,127 @@ fn one_key_and_eight_are_as_loud_as_they_should_be() {
 #[test]
 fn every_preset_has_room_for_both_hands() {
     let mut over = Vec::new();
-    for (name, set) in super::presets::PRESETS {
-        let mut bench = Bench::<Keys>::new(RATE, set);
-        let mut most = 0.0f32;
-        // Two chords of eight keys, the second into the end of the first.
-        for keys in [[36, 43, 48, 52, 55, 60, 64, 67], [33, 45, 52, 57, 60, 64, 67, 72]] {
-            for key in keys { bench.on(key, 0.85); }
-            let (l, r) = bench.run(0.6);
-            most = most.max(peak(&l)).max(peak(&r));
-            for key in keys { bench.off(key); }
-        }
-        println!("room {:.1} dB  {name}", -db(f64::from(most)));
-        if most >= 0.98 { over.push((name, most)); }
+    let models = MODELS.map(|model| [("model", model)]);
+    let all = super::presets::PRESETS.iter().copied().chain(MODELS.into_iter().zip(&models).map(|(name, set)| (name, &set[..])));
+    for (name, set) in all {
+        // Two chords of eight keys, the second into the end of the first; and all the strength there is, once.
+        let mut most = [0.0f32; 2];
+        let mut play = |k: usize, chords: &[[u8; 8]], velocity: f32| {
+            let mut bench = Bench::<Keys>::new(RATE, set);
+            for keys in chords {
+                for key in keys { bench.on(*key, velocity); }
+                let (l, r) = bench.run(0.6);
+                most[k] = most[k].max(peak(&l)).max(peak(&r));
+                for key in keys { bench.off(*key); }
+            }
+        };
+        play(0, &[[36, 43, 48, 52, 55, 60, 64, 67], [33, 45, 52, 57, 60, 64, 67, 72]], 0.85);
+        play(1, &[[36, 43, 48, 52, 55, 60, 64, 67]], 1.0);
+        println!("room {:.1} and {:.1} dB  {name}", -db(f64::from(most[0])), -db(f64::from(most[1])));
+        if most[0].max(most[1]) >= 0.98 { over.push((name, most)); }
     }
     assert!(over.is_empty(), "{over:?}");
+}
+
+/// Four chords as a hand lays them, let go of before the next: how loud, for each preset.
+#[test]
+fn the_presets_are_about_as_loud_as_each_other() {
+    let mut loud: Vec<(f64, &str)> = super::presets::PRESETS.iter().map(|(name, set)| {
+        let (mut bench, mut all) = (Bench::<Keys>::new(RATE, set), Vec::new());
+        for keys in [[38, 53, 60, 64, 69], [43, 53, 59, 64, 69], [36, 52, 59, 62, 67], [33, 55, 61, 65, 72]] {
+            for key in keys { bench.on(key, 0.65); }
+            all.push(bench.run(0.7));
+            for key in keys { bench.off(key); }
+            all.push(bench.run(0.15));
+        }
+        let [l, r] = [0, 1].map(|side| all.iter().flat_map(|v| if side == 0 { &v.0 } else { &v.1 }).copied().collect::<Vec<f32>>());
+        (10.0 * ((10f64.powf(heard(&l) / 10.0) + 10f64.powf(heard(&r) / 10.0)) / 2.0).log10(), *name)
+    }).collect();
+    loud.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (v, name) in &loud { println!("{v:.1} dB  {name}"); }
+    let middle = loud[loud.len() / 2].0;
+    assert!(loud.iter().all(|(v, _)| (v - middle).abs() < 3.0), "{:?} and {:?} for {middle:.1}", loud[0], loud[loud.len() - 1]);
+}
+
+#[test]
+fn the_keys_are_even() {
+    for model in MODELS {
+        let loud: Vec<f64> = (0..12).map(|k| heard(&bare(RATE, &[("model", model)]).note(30 + 6 * k, 0.65, 0.4, 0.0).0)).collect();
+        println!("{model}, every sixth key from 30 on: {loud:.1?} dB");
+        let (low, high) = loud.iter().fold((0.0f64, -99.0f64), |(a, b), v| (a.min(*v), b.max(*v)));
+        assert!(high - low < 2.5, "{model}: {loud:.1?}");
+    }
+}
+
+/// The harmonics of the reed piano recorded for the arranger, struck hard, from 50 to 250 milliseconds on, in dB against
+/// the strongest one.
+const RECORDED: [(u8, [f64; 8]); 5] = [
+    (44, [-12.8, 0.0, -1.1, -2.0, -0.3, -7.5, -1.9, -14.8]), (48, [-13.3, 0.0, -2.1, -2.6, -1.9, -8.5, -4.1, -15.8]), (52, [-10.7, 0.0, -2.1, -5.9, -5.1, -12.9, -8.8, -19.8]),
+    (60, [-0.1, -1.1, 0.0, -15.6, -4.7, -23.6, -10.5, -19.5]), (72, [0.0, -24.2, -12.7, -17.7, -41.7, -28.4, -35.4, -45.6]),
+];
+
+#[test]
+fn the_reed_sounds_as_a_recorded_one() {
+    for (key, wanted) in RECORDED {
+        let v = bare(RATE, &[("model", "Reed"), ("bell", "100")]).note(key, 0.95, 0.25, 0.0).0;
+        let all: Vec<f64> = (1..=8).map(|n| db(level(&v[2400..], f64::from(n) * hertz(key), RATE))).collect();
+        let top = all.iter().fold(-99.0f64, |m, v| m.max(*v));
+        // What lies further down than 30 dB is not heard beside the others.
+        let near: Vec<f64> = all.iter().zip(wanted).filter(|(_, w)| *w > -30.0).map(|(v, w)| (v - top - w).abs()).collect();
+        let off = near.iter().sum::<f64>() / near.len() as f64;
+        println!("reed {key}: {off:.1} dB off on the average");
+        assert!(off < 5.0, "{key}: {off:.1} dB, {all:.1?} for {wanted:?}");
+    }
+}
+
+/// A wave needs ten milliseconds from the tip of the lowest strings to their pickups. No player should wait for that.
+#[test]
+fn the_string_speaks_at_once() {
+    for key in [28, 36, 48, 60] {
+        for pickups in ["Neck", "Bridge"] {
+            let v = bare(RATE, &[("model", "Clav"), ("pickups", pickups)]).note(key, 0.8, 0.2, 0.0).0;
+            let late = v.iter().position(|x| x.abs() > 0.1 * peak(&v)).unwrap() as f32 / 48.0;
+            assert!(late < 1.0, "{pickups} {key}: {late:.1} ms");
+        }
+    }
+}
+
+/// The graph of the string's sound goes with the picture beside it: what runs under a pickup is what is heard just then.
+#[test]
+fn the_strings_picture_goes_with_its_sound() {
+    let mut bench = bare(RATE, &[("model", "Clav")]);
+    bench.picture = Some(Picture::default());
+    bench.on(60, 0.8);
+    bench.run(0.2);
+    let (_, _, shown) = bench.picture.as_ref().unwrap().read();
+    let runs = |place: f32| { let k = place.rem_euclid(1.0) * sound::TURN as f32; let (a, b) = (shown.string[k as usize % sound::TURN], shown.string[(k as usize + 1) % sound::TURN]); a + (b - a) * k.fract() };
+    let (mut both, mut one, mut other) = (0.0, 0.0, 0.0);
+    for (k, heard) in shown.wave.iter().enumerate() {
+        let turn = k as f32 / sound::TURN as f32;
+        let under: f32 = [0.165, 0.085].map(|place: f32| runs(0.5 * (1.0 - place) - turn) - runs(0.5 * (1.0 + place) - turn)).iter().sum();
+        (both, one, other) = (both + heard * under, one + heard * heard, other + under * under);
+    }
+    let alike = both / (one * other).sqrt();
+    assert!(alike > 0.95, "{alike}");
+}
+
+/// How far the reed is seen to swing goes with how hard it was struck, and dies away.
+#[test]
+fn the_reeds_picture_follows_its_swing() {
+    let high = |velocity: f32, seconds: f32| {
+        let mut bench = Bench::<Keys>::new(RATE, &[("model", "Reed")]);
+        bench.picture = Some(Picture::default());
+        bench.on(60, velocity);
+        bench.run(seconds);
+        let window = aquila_synths::Window::<Keys> { picture: bench.picture.take().unwrap(), keys: Default::default() };
+        let mut canvas = os_ui::Canvas::new(SPEC.size.0, SPEC.size.1, 1.0).unwrap();
+        window.render(&mut canvas, &Steps(&SPEC, bench.steps.clone()), &lemon_small_fx::view::ViewState::default(), "").unwrap();
+        // How much of a line down the picture, near the reed's end, is not the ground.
+        let at = |y: usize| canvas.pixmap.data()[4 * (y * SPEC.size.0 as usize + 380)..][..3].to_vec();
+        (60..226).filter(|y| at(*y) != at(60)).count()
+    };
+    let (soft, hard, later) = (high(0.3, 0.1), high(1.0, 0.1), high(1.0, 4.0));
+    assert!(soft > 5 && hard as f32 > 1.6 * soft as f32 && later < soft, "{soft} {hard} {later}");
 }
 
 #[test]
@@ -311,20 +428,53 @@ fn stolen_voices_do_not_click() {
 fn moved_knobs_do_not_click() {
     for model in MODELS {
         for param in PARAMS.iter().filter(|p| !["model", "beat", "bend"].contains(&p.id)) {
-            let k = PARAMS.iter().position(|p| p.id == param.id).unwrap();
-            let mut bench = bare(RATE, &[("model", model), ("tremolo", "30"), ("phaser", "30"), ("hardness", "0")]);
-            bench.on(48, 0.2);
-            bench.run(0.3);
-            let calm = corner(&bench.run(0.2).0);
-            let mut moved = Vec::new();
-            for step in [SPEC.settings[k].range.1, 0, bench.steps[k]] {
-                bench.steps[k] = step;
-                moved.extend(bench.run(0.06).0);
+            // A host may cut its blocks as short as it likes.
+            for block in [8, STRETCH] {
+                let k = PARAMS.iter().position(|p| p.id == param.id).unwrap();
+                let mut bench = bare(RATE, &[("model", model), ("tremolo", "30"), ("phaser", "30"), ("hardness", "0")]);
+                bench.on(48, 0.2);
+                bench.run(0.3);
+                let calm = corner(&bench.run(0.2).0);
+                let mut moved = Vec::new();
+                for step in [SPEC.settings[k].range.1, 0, bench.steps[k]] {
+                    bench.steps[k] = step;
+                    moved.extend(bench.run_in(0.06, block).0);
+                }
+                let moved = corner(&moved);
+                assert!(moved < calm.max(0.004) * 4.0, "{model} {} in blocks of {block}: {moved:.4} for {calm:.4}", param.id);
             }
-            let moved = corner(&moved);
-            assert!(moved < calm.max(0.004) * 4.0, "{model} {}: {moved:.4} for {calm:.4}", param.id);
         }
     }
+}
+
+/// A key that comes up while its own knock still sounds adds a second one, and does not cut the first one off.
+#[test]
+fn a_short_key_does_not_click() {
+    for model in MODELS {
+        let play = |up: bool| {
+            let mut bench = Bench::<Keys>::new(RATE, &[("model", model), ("noise", "100"), ("release", "1 s"), ("drive", "0"), ("chorus", "0")]);
+            bench.on(48, 0.3);
+            bench.run(0.008);
+            if up { bench.off(48); }
+            bench.run(0.03).0
+        };
+        let apart: Vec<f32> = play(true).iter().zip(play(false)).map(|(a, b)| a - b).collect();
+        let (at_once, most) = (peak(&apart[..12]), peak(&apart));
+        assert!(most > 1e-3 && at_once < 0.1 * most, "{model}: {at_once} of {most}");
+    }
+}
+
+#[test]
+fn a_song_that_jumps_does_not_click() {
+    // From where the tremolo is all but shut to where it is open.
+    let mut bench = bare(RATE, &[("tremolo", "100"), ("way", "Level"), ("beat", "1/4"), ("decay", "300")]);
+    bench.on(48, 0.2);
+    let mut run = |beats: f64| { bench.song = Song { tempo: 120.0, beats: Some(beats) }; bench.run_in(0.1, 8).0 };
+    run(8.25);
+    let calm = corner(&run(8.25));
+    run(9.75);
+    let jump = corner(&run(11.25));
+    assert!(jump < 4.0 * calm.max(0.004), "{jump} for {calm}");
 }
 
 #[test]

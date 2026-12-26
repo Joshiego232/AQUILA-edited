@@ -1,11 +1,11 @@
 OSPRESET 1
 plugin=ML Pluck	id=clap:org.aquila.ml-pluck	format=clap	body=params
-Pluck place = 10
-Hardness = 82
-Noise = 45
-Damping = 28
+Pluck place = 14
+Hardness = 74
+Noise = 40
+Damping = 30
 Stiffness = 15
-Palm mute = 62
-Knock = 70
+Palm mute = 52
+Knock = 50
 Release = 155
-Output = 270
+Output = 305

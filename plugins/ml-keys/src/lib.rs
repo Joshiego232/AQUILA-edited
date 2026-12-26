@@ -2,15 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
 
-//! ML Keys: three electric pianos. A hammer strikes a steel rod before a magnet, or a reed between the edges of a
-//! charged plate, or a rubber tip strikes a string over two pickups. Nothing is recorded: how a key sounds follows from
-//! how hard it is struck and where its pickup stands. Behind them are the tone controls, the amplifier and the effects
-//! such pianos are played through.
+//! ML Keys: three electric pianos. A hammer strikes a steel rod before a magnet, or a reed in the slot of a charged
+//! plate, or a rubber tip strikes a string over two pickups. Nothing is recorded: how a key sounds follows from how hard
+//! it is struck and where its pickup stands. Behind them are the tone controls, the amplifier and the effects such pianos
+//! are played through.
 
 mod after;
 mod face;
-#[cfg(test)]
-mod measure;
 #[cfg(test)]
 mod presets;
 mod sound;
@@ -19,7 +17,8 @@ mod tests;
 mod wire;
 
 use aquila_synths::control::{Scale, decibels, names, percent, switch, time};
-use aquila_synths::env::{BEATS, Glide, Lfo, Slow};
+use aquila_synths::env::{BEATS, Lfo, Slow};
+use aquila_synths::filter::Smooth;
 use aquila_synths::half::Half;
 use aquila_synths::panel::Panel;
 use aquila_synths::{Instrument, Param, Player, STRETCH, Song, Spec, Synth, semitones};
@@ -78,8 +77,6 @@ pub struct Keys {
     rate: f32,
     steps: Vec<i32>,
     patch: Patch,
-    /// Where place, distance, foam and the string's pickups go.
-    goal: [f64; 5],
     player: Player<Tone>,
     song: Song,
     amp: Amp,
@@ -96,8 +93,8 @@ pub struct Keys {
     phase: [f32; 2],
     blend: f32,
     boxed: bool,
-    output: Glide,
-    level: f32,
+    output: Smooth,
+    level: f64,
     room: [Vec<f32>; 2],
     /// Frames since the window was last shown anything, and the slow swing it sees.
     since: usize,
@@ -116,8 +113,8 @@ impl Keys {
         // Knobs that say how much go up slowly at first.
         patch.bell = f64::from(part("bell")).powf(1.8);
         patch.noise = f64::from(part("noise")).powf(1.6) * 3.0;
-        let [neck, bridge] = [[1.0, 0.0], [0.0, 1.0], [0.8, 0.8], [0.8, -0.8]][(v("pickups") as usize).min(3)];
-        self.goal = [part("place"), part("distance"), part("mute"), neck, bridge].map(f64::from);
+        patch.pickups = [[1.0, 0.0], [0.0, 1.0], [0.8, 0.8], [0.8, -0.8]][(v("pickups") as usize).min(3)];
+        [patch.place, patch.distance, patch.mute] = ["place", "distance", "mute"].map(|id| f64::from(part(id)));
         patch.decay = f64::from(part("decay"));
         patch.release = f64::from(v("release")) / 1000.0;
         (patch.stretch, patch.wear) = (part("stretch"), part("wear"));
@@ -125,16 +122,7 @@ impl Keys {
         (self.depth, self.hz, self.beat, self.sides) = (part("tremolo"), v("rate"), v("beat") as usize, v("way") > 0.5);
         (self.phase, self.blend, self.boxed) = ([part("phaser"), v("speed")], part("chorus"), v("cabinet") > 0.5);
         self.player.bends = v("bend");
-        self.level = 10f32.powf(v("output") / 20.0);
-    }
-
-    /// `part` of the way to where the knobs stand that a sounding key hears move.
-    fn settle(&mut self, part: f64) {
-        let Patch { place, distance, mute, pickups: [neck, bridge], .. } = &mut self.patch;
-        for (v, goal) in [place, distance, mute, neck, bridge].into_iter().zip(self.goal) {
-            *v += (goal - *v) * part;
-            if (goal - *v).abs() < 1e-4 { *v = goal; }
-        }
+        self.level = 10f64.powf(f64::from(v("output")) / 20.0);
     }
 }
 
@@ -152,9 +140,9 @@ impl Synth for Keys {
         let steps: Vec<i32> = PARAMS.iter().map(|p| p.start).collect();
         let twice = rate * OVER as f32;
         let mut synth = Keys {
-            rate, steps: steps.clone(), patch: Patch::default(), goal: [0.0; 5], player: Player::new(twice, MOST), song: Song::default(), amp: Amp::new(f64::from(twice)), down: Default::default(),
+            rate, steps: steps.clone(), patch: Patch::default(), player: Player::new(twice, MOST), song: Song::default(), amp: Amp::new(f64::from(twice)), down: Default::default(),
             phaser: Phaser::new(rate), chorus: Chorus::new(rate), tremolo: Tremolo::new(rate), cabinet: Cabinet::new(rate), slow: Lfo::new(1), depth: 0.0, hz: 5.0, beat: 0, sides: true,
-            phase: [0.0, 0.5], blend: 0.0, boxed: false, output: Glide::new(1.0), level: 1.0, room: [vec![0.0; OVER * STRETCH], vec![0.0; OVER * STRETCH]], since: 0, swing: 0.0,
+            phase: [0.0, 0.5], blend: 0.0, boxed: false, output: Smooth::new(1.0, 8.0, f64::from(rate)), level: 1.0, room: [vec![0.0; OVER * STRETCH], vec![0.0; OVER * STRETCH]], since: 0, swing: 0.0,
         };
         synth.take(&steps);
         synth.reset();
@@ -163,13 +151,12 @@ impl Synth for Keys {
 
     fn reset(&mut self) {
         self.player.reset();
-        self.settle(1.0);
         self.amp.reset();
         (self.down, self.slow, self.since, self.swing) = (Default::default(), Lfo::new(1), 0, 0.0);
         (self.phaser, self.tremolo) = (Phaser::new(self.rate), Tremolo::new(self.rate));
         self.chorus.reset();
         self.cabinet.reset();
-        self.output = Glide::new(self.level);
+        self.output.jump(self.level);
     }
 
     fn set(&mut self, steps: &[i32], song: &Song) {
@@ -182,8 +169,6 @@ impl Synth for Keys {
     fn render(&mut self, left: &mut [f32], right: &mut [f32], picture: Option<&Picture>) {
         let frames = left.len();
         let seconds = frames as f32 / self.rate;
-        let part = if self.player.playing() { 1.0 - (-seconds / 0.015).exp() } else { 1.0 };
-        self.settle(f64::from(part));
         // A hundred pictures a second are enough.
         self.since += frames;
         let shows = picture.filter(|_| self.since as f32 >= 0.01 * self.rate);
@@ -212,9 +197,8 @@ impl Synth for Keys {
         let on = (self.slow.phase - was).rem_euclid(1.0);
         self.tremolo.run(depth, self.sides, was, on / frames.max(1) as f32, left, right);
         self.cabinet.run(self.boxed, left, right);
-        self.output.to(self.level, frames);
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
-            let gain = self.output.next();
+            let gain = self.output.to(self.level) as f32;
             (*l, *r) = (*l * gain, *r * gain);
         }
         if let Some(picture) = shows {

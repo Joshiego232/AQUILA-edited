@@ -35,6 +35,28 @@ fn off(v: &[f32], hz: f64, rate: f32) -> f64 {
     1200.0 * (1.0 + whole / last as f64 * f64::from(rate) / hz).log2()
 }
 
+/// How loud a note is at its loudest, as the ear takes short sounds: weighted after ITU-R BS.1770, over 125 ms, in dB.
+fn loudest((l, r): &Stereo) -> f64 {
+    let share = 1.0 - (-1.0 / (0.125 * f64::from(RATE))).exp();
+    let stages = [([1.53512485958697, -2.69169618940638, 1.19839281085285], [-1.69065929318241, 0.73248077421585]), ([1.0, -2.0, 1.0], [-1.99004745483398, 0.99007225036621])];
+    let (mut held, mut mean, mut most) = ([[[0.0f64; 2]; 2]; 2], 0.0, 0.0f64);
+    for (l, r) in l.iter().zip(r) {
+        let mut sum = 0.0;
+        for (x, held) in [l, r].into_iter().zip(&mut held) {
+            let mut x = f64::from(*x);
+            for ((b, a), z) in stages.iter().zip(held) {
+                let y = b[0] * x + z[0];
+                *z = [b[1] * x - a[0] * y + z[1], b[2] * x - a[1] * y];
+                x = y;
+            }
+            sum += x * x;
+        }
+        mean += (sum - mean) * share;
+        most = most.max(mean);
+    }
+    10.0 * most.max(1e-12).log10() - 0.691
+}
+
 #[test]
 fn it_holds() { holds::<Pluck>(&[], &[("body", "None"), ("pickup", "100"), ("course", "Twelve"), ("place", "35"), ("mode", "Mono")]); }
 
@@ -158,6 +180,17 @@ fn a_stiff_string_lets_its_highs_run_ahead() {
     }
 }
 
+#[test]
+fn the_highs_of_a_steel_string_ring_on() {
+    // On recorded ones a partial at 6 kHz takes seconds to fall by 60 dB, not a third of one.
+    let mut bench = bare(&[("damp", "32"), ("hard", "90"), ("decay", "4.5 s")]);
+    bench.on(64, 0.8);
+    bench.run(0.05);
+    let (hz, v) = (key_hertz(64.0) * 18.0, bench.run(0.5).0);
+    let long = 0.4 * 60.0 / (db(level(&v[..4800], hz, RATE)) - db(level(&v[19_200..], hz, RATE)));
+    assert!((1.0..3.5).contains(&long), "{long:.2} s");
+}
+
 /// How loud the loudest part from 40 Hz to 20 kHz is that belongs to no partial of a key, against the loudest partial, in
 /// dB: a third of a second, soon after the pluck.
 fn odd(key: u8, rate: f32, set: &[(&str, &str)]) -> f64 {
@@ -247,19 +280,33 @@ fn keys_that_come_up_stop_the_string_in_time() {
 
 #[test]
 fn twelve_strings_are_an_octave_apart_below_and_alike_above() {
-    // The second one is half a semitone up, to be told apart: how loud it is on its own pitch and an octave over it.
+    // The two are half a semitone apart, to be told from each other, and as loud: each lies as far from the note. How loud
+    // the second one is on its own pitch and an octave over it.
     let second = |course: &str, key: u8| {
         let mut bench = bare(&[("course", course), ("detune", "50"), ("second", "100"), ("place", "20")]);
         bench.on(key, 0.8);
         bench.run(0.1);
         let v = bench.run(1.4).0;
-        let hz = key_hertz(f64::from(key));
-        let of = |hz: f64| db(level(&v, hz, RATE) / level(&v, key_hertz(f64::from(key)), RATE));
-        [of(hz * 2f64.powf(50.0 / 1200.0)), of(2.0 * hz * 2f64.powf(50.0 / 1200.0))]
+        let of = |octave: f64, cents: f64| level(&v, octave * key_hertz(f64::from(key) + cents / 100.0), RATE);
+        [db(of(1.0, 25.0) / of(1.0, -25.0)), db(of(2.0, 25.0) / of(1.0, -25.0))]
     };
     for (course, key, octave) in [("Unison", 45, false), ("Octave", 45, true), ("Twelve", 45, true), ("Twelve", 64, false), ("Octave", 64, true)] {
         let [alike, above] = second(course, key);
         assert!((alike > -12.0) != octave && above > -20.0, "{course} on {key}: {alike:.1} and {above:.1} dB");
+    }
+}
+
+#[test]
+fn a_course_is_in_tune_as_a_whole() {
+    for second in ["100", "60"] {
+        let mut bench = bare(&[("course", "Unison"), ("detune", "50"), ("second", second), ("decay", "12 s")]);
+        bench.on(57, 0.8);
+        bench.run(0.1);
+        let v = bench.run(1.4).0;
+        // Where the middle of its lowest partials lies, by their strength.
+        let (mut sum, mut all) = (0.0, 0.0);
+        for cent in -60..=60 { let a = level(&v, key_hertz(57.0 + f64::from(cent) / 100.0), RATE).powi(2); (sum, all) = (sum + a * f64::from(cent), all + a); }
+        assert!((sum / all).abs() < 4.0, "{second}: {:+.1} cents", sum / all);
     }
 }
 
@@ -273,6 +320,63 @@ fn no_two_plucks_are_alike() {
     let apart = db(rms(&apart[..19_200])) - db(rms(&one[..19_200]));
     assert!((-32.0..-4.0).contains(&apart), "{apart:.1} dB");
     assert!((db(rms(&one[..19_200])) - db(rms(&two[..19_200]))).abs() < 1.5);
+}
+
+#[test]
+fn no_key_stands_out() {
+    // Partials that meet a resonance of the body made some keys 10 dB louder than others a tone away.
+    for (body, from) in [("Large guitar", 40), ("Small guitar", 48), ("Double bass", 28), ("Harp", 36), ("Box", 48), ("Skin", 50)] {
+        let loud: Vec<f64> = (from..from + 30u8).map(|key| { let mut bench = Bench::<Pluck>::new(RATE, &[("body", body)]); bench.on(key, 0.8); loudest(&bench.run(0.4)) }).collect();
+        for k in 5..25 {
+            let around = loud[k - 5..=k + 5].iter().sum::<f64>() / 11.0;
+            assert!((loud[k] - around).abs() < 3.2, "{body}, key {}: {:+.1} dB against its neighbours", from + k as u8, loud[k] - around);
+        }
+        let (low, high) = (loud[..10].iter().sum::<f64>() / 10.0, loud[20..].iter().sum::<f64>() / 10.0);
+        assert!((low - high).abs() < 5.0, "{body}: {low:.1} dB below, {high:.1} dB above");
+    }
+}
+
+#[test]
+fn one_voice_plucks_as_loud_as_many() {
+    // A leap while the last key still dies away, and two keys at once.
+    let after = |mode: &str, before: Option<(u8, f32)>, key: u8| {
+        let mut bench = bare(&[("mode", mode), ("release", "250 ms")]);
+        if let Some((old, gap)) = before {
+            bench.on(old, 0.8);
+            if gap > 0.0 { bench.run(0.4); bench.off(old); bench.run(gap); }
+        }
+        bench.on(key, 0.8);
+        loudest(&bench.run(0.4))
+    };
+    for key in [52, 64, 76, 88] {
+        let alone = after("Poly", None, key);
+        for (mode, before) in [("Mono", (45, 0.02)), ("Mono", (60, 0.1)), ("Legato", (57, 0.05)), ("Legato", (48, 0.0)), ("Mono", (48, 0.0))] {
+            let here = after(mode, Some(before), key);
+            assert!((here - alone).abs() < 2.5, "{mode}, {key} after {before:?}: {here:.1} dB, alone {alone:.1}");
+        }
+    }
+}
+
+#[test]
+fn the_presets_are_as_loud_as_each_other() {
+    let mut loud: Vec<(f64, &str)> = PRESETS.iter().map(|(name, set)| {
+        let mut bench = Bench::<Pluck>::new(RATE, set);
+        let middle = if name.starts_with("Bass") { 36 } else { 60 };
+        let notes = [-8i32, -5, 0, 4, 7, 12].map(|off| loudest(&bench.note((middle + off) as u8, 0.8, 0.35, 0.05)));
+        (notes.iter().sum::<f64>() / 6.0, *name)
+    }).collect();
+    loud.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let middle = loud[loud.len() / 2].0;
+    for (v, name) in &loud { assert!((v - middle).abs() < 2.0, "{name}: {v:.1} dB, the middle one {middle:.1}"); }
+}
+
+#[test]
+fn strings_that_ring_on_can_still_be_stopped() {
+    let mut bench = bare(&[("release", "Ring"), ("decay", "10 s")]);
+    bench.note(60, 0.8, 0.1, 0.3);
+    bench.change(&[("release", "50 ms")]);
+    bench.run(1.0);
+    assert!(!bench.synth.player().0.playing());
 }
 
 #[test]
@@ -316,8 +420,8 @@ fn stolen_voices_and_moved_knobs_do_not_click() {
         }
         assert!(steepest(&all) < 0.09 * peak(&all), "{mode}: {} of {}", steepest(&all), peak(&all));
     }
-    for (id, to) in [("mute", "100"), ("decay", "100 ms"), ("damp", "100"), ("stiff", "100"), ("buzz", "100"), ("sway", "100"), ("body", "Harp"), ("body", "Skin"), ("size", "200"), ("tone", "-100"), ("sympathy", "100"), ("pickup", "100"), ("output", "-24")] {
-        let mut bench = bare(soft);
+    for (id, to) in [("mute", "100"), ("decay", "100 ms"), ("damp", "100"), ("stiff", "100"), ("buzz", "100"), ("sway", "100"), ("body", "Harp"), ("body", "Skin"), ("size", "200"), ("tone", "-100"), ("sympathy", "100"), ("pickup", "100"), ("output", "-24"), ("pickup_at", "2"), ("pickup_at", "50")] {
+        let mut bench = bare(&[soft, if id == "pickup_at" { &[("pickup", "100")] } else { &[] }].concat());
         bench.on(57, 0.8);
         let before = steepest(&bench.run(0.5).0[12_000..]);
         bench.change(&[(id, to)]);
@@ -435,8 +539,3 @@ fn load() {
         println!("ML Pluck, eight keys, {name}: {best:.1} %");
     }
 }
-
-#[path = "/private/tmp/claude-501/s/379287095654/scratchpad/synth/check/lab.rs"]
-mod lab;
-#[test]
-fn laboratory() { lab::lab::<Pluck>(); }

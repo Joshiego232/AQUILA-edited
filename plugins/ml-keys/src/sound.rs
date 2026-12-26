@@ -8,12 +8,13 @@
 //! they are follows from the hammer: a short push reaches far up, a long one hardly over the key's own pitch. All else
 //! comes from the pickup. The rod's end passes a magnet, whose flux it changes by 1 / (1 + u²)^1.5, and what is heard is
 //! the change in time (T. Shear and M. Wright, NIME 2011; M. Muenster and F. Pfeifle, ISMA 2014; F. Pfeifle, DAFx 2017;
-//! L. Gabrielli et al., JASA 2020). The reed swings between the edges of a charged plate, whose capacity grows with
-//! 1 / (1 - x) towards the nearer one; the current that loads it leaves out the lows. The third model, a string, has a
-//! file of its own (`wire`).
+//! L. Gabrielli et al., JASA 2020). The reed swings through a slot in a charged plate, whose capacity is greatest while it
+//! is in there; the current that loads the plate leaves out the lows. How that capacity falls off, how far the reeds swing
+//! and how long they ring was measured on the recordings of a reed piano that lie in the repository for the arranger. The
+//! third model, a string, has a file of its own (`wire`).
 
 use std::cell::Cell;
-use std::f64::consts::{LN_10, TAU};
+use std::f64::consts::{LN_10, PI, TAU};
 
 use aquila_synths::env::Glide;
 use aquila_synths::filter::{Svf, Tuning};
@@ -65,7 +66,7 @@ pub const TURN: usize = 128;
 #[derive(Clone, Copy)]
 pub struct Shown {
     pub kind: Kind,
-    /// How far the rod or the reed goes, against the width of its pickup.
+    /// How far the rod or the reed swings, against the width of its pickup.
     pub swing: f32,
     /// Seconds since the key went down.
     pub age: f32,
@@ -80,69 +81,76 @@ impl Default for Shown {
 
 /// What sets the rod and the reed apart. Seconds are those to 60 dB less.
 struct Make {
-    /// How long the lowest keys last, and the pitch at which it is half of that.
+    /// How long the lowest keys last, the pitch at which it is half of that, and how steeply it goes down there.
     long: f64,
     half: f64,
-    /// A part of the first swing goes to the bar beside the rod: so much of it, gone in this part of the time.
+    steep: f64,
+    /// A part of the first swing is soon gone: so much of it, in this part of the time.
     share: f64,
     short: f64,
-    /// The two overtones: times the pitch, how that moves in an octave, how strong, and seconds at C4.
-    over: [[f64; 4]; 2],
+    /// The two overtones: times the pitch, how that moves in an octave, how strong, seconds at C4, and by how many octaves
+    /// these change in one of the keys.
+    over: [[f64; 5]; 2],
     /// Milliseconds the hammer stays, at a middle strength and hardness, at C3.
     push: f64,
     /// What the coil and the cable let through, in Hz.
     cable: f64,
 }
 
-const TINE: Make = Make { long: 13.4, half: 400.0, share: 0.22, short: 0.2, over: [[7.05, -0.15, 3.3, 0.42], [19.6, -0.6, 4.6, 0.18]], push: 1.3, cable: 6500.0 };
-const REED: Make = Make { long: 8.4, half: 300.0, share: 0.14, short: 0.25, over: [[6.27, 0.0, 2.0, 0.28], [17.5, 0.0, 2.8, 0.10]], push: 1.3, cable: 4800.0 };
+const TINE: Make = Make { long: 16.0, half: 520.0, steep: 1.15, share: 0.22, short: 0.2, over: [[7.05, -0.15, 3.3, 0.42, -0.5], [19.6, -0.6, 4.6, 0.18, -0.5]], push: 1.3, cable: 6500.0 };
+const REED: Make = Make { long: 13.8, half: 420.0, steep: 1.4, share: 0.33, short: 0.2, over: [[6.4, 0.0, 2.0, 0.11, -0.15], [17.7, 0.0, 2.8, 0.05, -0.15]], push: 1.3, cable: 5500.0 };
 
 /// C3, from which the octaves count, in Hz.
 const LOW: f64 = 130.81;
 /// Under this the current through the plate falls with the pitch, in Hz.
-const PLATE: f64 = 1400.0;
+const PLATE: f64 = 600.0;
+/// Overtones over this are not heard, and are left out: what the pickup makes of them would be.
+const HIGHEST: f64 = 16_000.0;
 
 /// The flux through the magnet's coil when the rod's end is `u` of its width off the axis.
 fn flux(u: f64) -> f64 { let far = 1.0 + u * u; 1.0 / (far * far.sqrt()) }
 
-/// The capacity of the plate when the reed is at `x` of the way to its edge: a part that is the same to both sides and
-/// one that is not, `ways` of each.
-fn capacity(x: f64, ways: [f64; 2]) -> f64 {
-    // Near the edge it is held back.
-    let far = x.abs();
-    let x = if far > 0.75 { x.signum() * (0.75 + 0.18 * (1.0 - ((0.75 - far) / 0.18).exp())) } else { x };
-    (ways[0] * x * x + ways[1] * x) / (1.0 - x * x)
+/// The capacity of the plate when the reed's end is `u` off its slot: it falls off sooner to the one side.
+pub fn capacity(u: f64) -> f64 {
+    if u > 0.0 { return 1.0 / (1.0 + u * u).sqrt(); }
+    let far = 1.0 + 0.16 * u * u;
+    1.0 / (far * far.sqrt()).sqrt()
 }
 
-/// How far the rod's end rests off the magnet's axis.
-fn aside(place: f64) -> f64 { 0.05 + 0.8 * place }
-
-/// How the reed rests between the edges: in their middle both do the same to it.
-fn ways(place: f64) -> [f64; 2] {
-    let (s, c) = ((0.06 + 0.88 * place.powf(0.8)) * TAU / 4.0).sin_cos();
-    [1.41 * c, 1.41 * s]
+/// How much a pickup gives for a little step at `u`.
+fn slope(kind: Kind, u: f64) -> f64 {
+    match kind {
+        Kind::Reed if u > 0.0 => -u * flux(u),
+        Kind::Reed => -0.24 * u * (1.0 + 0.16 * u * u).powf(-1.75),
+        _ => -3.0 * u * flux(u) / (1.0 + u * u),
+    }
 }
+
+/// How far the end swings against the width of its pickup, struck as hard as can be: the shorter, the less.
+fn most(kind: Kind, octave: f64) -> f64 {
+    match kind {
+        Kind::Reed => 3.4 - 0.8 * octave.max(-0.2) - 0.8 * (octave - 1.9).max(0.0),
+        _ => 0.55 - 0.42 * octave.max(-1.5) - 0.3 * (octave - 2.0).max(0.0),
+    }.exp2()
+}
+
+/// How far off the magnet's axis, or the slot, the end rests.
+pub fn aside(kind: Kind, place: f64) -> f64 { 0.05 + place * if kind == Kind::Reed { 3.3 } else { 0.8 } }
 
 /// One turn of what the pickup gives, against the speed of the turn, at `N` places.
 pub fn turn<const N: usize>(kind: Kind, swing: f64, place: f64, hz: f64) -> [f64; N] {
-    let at = |k: usize| (TAU * k as f64 / N as f64).sin_cos();
-    if kind == Kind::Reed {
-        let (ways, g) = (ways(place), std::f64::consts::PI * PLATE / (hz * N as f64));
-        let (mut out, mut held) = ([0.0; N], 0.0);
-        for k in 0..3 * N {
-            let now = capacity(swing * at(k).0, ways);
-            let half = (now - held) * g / (1.0 + g);
-            out[k % N] = now - held - half;
-            held += 2.0 * half;
-        }
-        return out;
+    let (aside, at) = (aside(kind, place), |k: usize| (TAU * k as f64 / N as f64).sin_cos());
+    if kind != Kind::Reed { return std::array::from_fn(|k| { let (s, c) = at(k); slope(kind, swing * s - aside) * swing * c }); }
+    // It takes the current a while to settle.
+    let g = PI * PLATE / (hz * N as f64);
+    let (mut out, mut held) = ([0.0; N], capacity(aside));
+    for k in 0..3 * N {
+        let now = capacity(swing * at(k).0 + aside);
+        let half = (now - held) * g / (1.0 + g);
+        out[k % N] = now - held - half;
+        held += 2.0 * half;
     }
-    let aside = aside(place);
-    std::array::from_fn(|k| {
-        let (s, c) = at(k);
-        let u = swing * s - aside;
-        -3.0 * u * flux(u) / (1.0 + u * u) * swing * c
-    })
+    out
 }
 
 /// How much the ear makes of a tone.
@@ -151,22 +159,26 @@ pub fn ear(hz: f64) -> f64 {
     x / (x + 2000.0) * (1.0 + x / 6.25e6).sqrt() / (1.0 + x / 6.4e7)
 }
 
-/// How loud a turn is heard at `hz`.
-fn loudness(turn: &[f64; 64], hz: f64) -> f64 {
+/// The places of a turn that is measured: enough for the narrowest peaks of the lowest keys.
+const FINE: usize = 256;
+
+/// How loud a turn is heard at `hz`, with all its harmonics.
+fn loudness(turn: &[f64; FINE], hz: f64) -> f64 {
+    // The ear gains from 2.5 kHz on, as the slope does.
+    let step = hz * FINE as f64 / (TAU * 2500.0);
     let mut sum = 0.0;
-    for n in 1..=20 {
-        let own = hz * f64::from(n);
-        if n > 1 && own > 12_000.0 { break; }
-        let (s, c) = (TAU * f64::from(n) / 64.0).sin_cos();
-        let (mut at, mut part) = ((1.0, 0.0), (0.0, 0.0));
-        for v in turn {
-            part = (part.0 + v * at.0, part.1 + v * at.1);
-            at = (at.0 * c - at.1 * s, at.0 * s + at.1 * c);
-        }
-        sum += (part.0 * part.0 + part.1 * part.1) * (ear(own) / 32.0).powi(2);
+    for (k, v) in turn.iter().enumerate() { sum += v * v + ((turn[(k + 1) % FINE] - v) * step).powi(2); }
+    sum /= FINE as f64;
+    // Of the lowest tones it makes little.
+    for own in (1..=5).map(|n| hz * f64::from(n)).take_while(|own| *own < 260.0) {
+        let (s, c) = turn.iter().enumerate().fold((0.0, 0.0), |(a, b), (k, v)| { let (s, c) = (TAU * k as f64 * own / (hz * FINE as f64)).sin_cos(); (a + v * s, b + v * c) });
+        sum -= 2.0 * (s * s + c * c) / (FINE * FINE) as f64 * (1.0 - ear(own).powi(2)).max(0.0);
     }
-    (sum / 2.0).sqrt()
+    sum.max(0.0).sqrt()
 }
+
+/// How much of its first strength a tone has over the first 0.4 seconds, if it loses 60 dB in `seconds`.
+fn lasts(seconds: f64) -> f64 { let x = 5.5 / seconds.max(1e-3); (1.0 - (-x).exp()) / x }
 
 /// The hammer's push: it rises at once and dies away, as half a sine of `ms` but without that one's gaps higher up.
 #[derive(Clone, Copy, Debug, Default)]
@@ -175,7 +187,7 @@ pub struct Push { rising: f64, now: f64, keep: f64 }
 impl Push {
     /// `strength`: the sum of all it gives.
     pub fn new(ms: f64, strength: f64, rate: f64) -> Push {
-        let keep = (-1000.0 * std::f64::consts::PI / (ms.max(0.02) * rate)).exp();
+        let keep = (-1000.0 * PI / (ms.max(0.02) * rate)).exp();
         Push { rising: strength * (1.0 - keep).powi(2) / keep.max(1e-9), now: 0.0, keep }
     }
 
@@ -228,7 +240,7 @@ impl Knock {
         // The noise is spread over the band, of which a resonance takes its part only.
         for ((_, tuning, share), (hz, gives)) in self.parts.iter_mut().zip(parts) { (*tuning, *share) = (Tuning::new(hz, 2.2, rate), 0.6 * gives * (rate / hz).sqrt()); }
         // So that it is `loud` at its loudest.
-        self.breath = Push::new(ms, loud * std::f64::consts::E * ms * rate / (1000.0 * std::f64::consts::PI), rate);
+        self.breath = Push::new(ms, loud * std::f64::consts::E * ms * rate / (1000.0 * PI), rate);
         self.left = (0.16 * rate) as usize;
     }
 
@@ -241,7 +253,7 @@ impl Knock {
 }
 
 /// Where one middle key at a velocity of 0.8 comes to.
-const LEVEL: f64 = 0.09;
+const LEVEL: f64 = 0.084;
 /// Under this nothing is heard any more.
 const NOTHING: f64 = 1.5e-5;
 
@@ -252,15 +264,20 @@ pub struct Tone {
     /// pitch.
     octave: f64,
     odd: [f64; 6],
+    /// Pitch in semitones, how near the pickup is in octaves, and its place: on their way to what is asked for.
+    now: [f64; 3],
     push: Push,
     parts: [Part; 4],
-    knock: Knock,
+    /// Seconds that the key lasts.
+    long: f64,
+    /// Of the key on its way down, and up again.
+    knocks: [Knock; 2],
     wire: Wire,
     /// How strongly it was struck, as the swing goes by it, and what makes it as loud as it should be.
     struck: f64,
     gain: f64,
     swing: Glide,
-    place: Glide,
+    aside: Glide,
     before: f64,
     low: f64,
     cable: f64,
@@ -270,61 +287,71 @@ pub struct Tone {
     quiet: f64,
 }
 
+/// How far a value goes in `seconds` towards where a knob or a wheel has jumped.
+fn along(seconds: f64) -> f64 { 1.0 - (-seconds / 0.01).exp() }
+
 impl Tone {
-    /// How far the rod or the reed swings against the width of its pickup, for a `size` that begins at 1.
-    fn swing(&self, note: &Note, patch: &Patch, size: f64) -> f64 {
-        let near = (2.2 * (0.5 - patch.distance) + 2.0 * (f64::from(note.brightness) - 0.5)).exp2();
-        // The reed never touches the plate: the farther it goes, the less more strength gets it.
-        if self.kind != Kind::Reed { return self.struck * near; }
-        let (size, most) = (size.max(1e-3), 0.85 - 0.05 * (self.octave - 3.0).max(0.0));
-        most * (1.0 - (-self.struck * near * size).exp()) / size
-    }
+    fn make(&self) -> &'static Make { if self.kind == Kind::Reed { &REED } else { &TINE } }
 
-    fn place(&self, patch: &Patch) -> f64 { (patch.place + 0.14 * self.odd[2]).clamp(0.0, 1.0) }
-
-    fn hertz(&self, note: &Note, patch: &Patch) -> f64 {
+    /// What `now` is to be.
+    fn goals(&self, note: &Note, patch: &Patch) -> [f64; 3] {
         // As it is tuned by ear: wider than the numbers at both ends.
         let far = (note.pitch - 60.0) / 36.0;
         let cents = patch.stretch * (5.0 * far + 13.0 * far * far * far) + self.odd[0] as f32;
         // A string goes up a little under a finger that presses on.
         let pressed = if self.kind == Kind::Clav { 0.4 * note.pressure } else { 0.0 };
-        f64::from(hertz(note.pitch + cents / 100.0 + pressed)).clamp(8.0, 0.45 * self.rate)
+        [f64::from(note.pitch + cents / 100.0 + pressed), 2.2 * (0.5 - patch.distance) + 2.0 * (f64::from(note.brightness) - 0.5), (patch.place + 0.14 * self.odd[2]).clamp(0.0, 1.0)]
     }
 
-    /// How loud the overtones will be heard, for a swing of 1.
-    fn strike_metal(&mut self, make: &Make, note: &Note, patch: &Patch, hard: f64, hz: f64) -> f64 {
-        let own = TAU * hz / self.rate;
+    fn hertz(&self) -> f64 { f64::from(hertz(self.now[0] as f32)).clamp(8.0, 0.45 * self.rate) }
+
+    /// How far the rod or the reed swings against the width of its pickup, for a size of 1.
+    fn swing(&self) -> f64 { self.struck * self.now[1].exp2() }
+
+    /// How loud the overtones will be heard.
+    fn strike_metal(&mut self, note: &Note, patch: &Patch, hard: f64, hz: f64) -> f64 {
+        let (make, own) = (self.make(), TAU * hz / self.rate);
         let ms = make.push * (-0.5 * self.octave).exp2() * (1.0 - 1.4 * hard + 3.2 * (0.5 - patch.hardness)).exp2() * (1.0 + 0.06 * f64::from(note.chance(3)));
         // Over a turn it could not push any more: high keys have small, hard hammers.
-        let long = ms / (1.0 + (hz * ms / 450.0).powi(2)).sqrt();
-        self.push = Push::new(long, 1.0, self.rate);
+        let short = ms / (1.0 + (hz * ms / 450.0).powi(2)).sqrt();
+        self.push = Push::new(short, 1.0, self.rate);
         let whole = 1.0 / self.push.reach(own);
         self.parts[0].takes = whole * (1.0 - make.share);
         self.parts[1].takes = whole * make.share;
+        // The pickup gives them as much as it does a little step, on the average of a turn.
+        let (swing, aside) = (self.swing(), aside(self.kind, self.now[2]));
+        let gives = ((0..64).map(|k| slope(self.kind, swing * (TAU * f64::from(k) / 64.0).sin() + if self.kind == Kind::Reed { aside } else { -aside }).powi(2)).sum::<f64>() / 64.0).sqrt() * swing;
         let mut heard = 0.0;
-        for (part, [times, moves, strong, _]) in self.parts[2..].iter_mut().zip(make.over) {
+        for (k, [times, moves, strong, ..]) in make.over.into_iter().enumerate() {
             let times = (times + moves * self.octave) * self.odd[5].exp2();
-            if times * hz >= 0.45 * self.rate { continue; }
-            part.takes = whole * strong * (0.35 * self.octave).exp2() / times * patch.bell * self.odd[4].exp2() * (1.0 + 0.12 * f64::from(note.chance(4)));
+            if times * hz >= HIGHEST.min(0.45 * self.rate) { continue; }
+            let takes = whole * strong * (0.35 * self.octave).exp2() / times * patch.bell * self.odd[4].exp2() * (1.0 + 0.12 * f64::from(note.chance(4)));
+            self.parts[k + 2].takes = takes;
             // The magnet hears the speed, the plate all that is over its corner.
-            let gives = if self.kind == Kind::Tine { 0.55 * times } else { 0.9 * times * hz / (times * hz).hypot(PLATE) };
-            heard += (part.takes * self.push.reach(own * times) * gives * ear(times * hz)).powi(2);
+            let gives = gives * if self.kind == Kind::Reed { times * hz / (times * hz).hypot(PLATE) } else { times };
+            heard += (takes * self.push.reach(own * times) * gives * ear(times * hz)).powi(2) * lasts(self.rings(k, patch)) / lasts(self.long * patch.decay);
         }
-        // They are soon gone, and count for less.
-        0.45 * heard.sqrt()
+        (heard / 2.0).sqrt()
+    }
+
+    /// Seconds that an overtone lasts.
+    fn rings(&self, k: usize, patch: &Patch) -> f64 {
+        let [.., seconds, falls] = self.make().over[k];
+        seconds * (falls * (self.octave - 1.0)).exp2() * patch.decay.sqrt() * (0.7 + 0.3 * patch.bell)
     }
 
     /// Pitch and decay of each part, for the next frames.
-    fn tune_metal(&mut self, make: &Make, patch: &Patch, hz: f64) {
-        let long = make.long / (1.0 + (LOW * self.octave.exp2() / make.half).powf(1.15)) * patch.decay * self.odd[3].exp2();
+    fn tune_metal(&mut self, patch: &Patch, hz: f64) {
+        let (make, long) = (self.make(), self.long * patch.decay);
         // The felt takes the overtones first.
         let with = |seconds: f64, felt: f64| 1.0 / (1.0 / seconds + self.felt / (patch.release * felt));
         let beat = 0.05 + 0.0006 * hz;
         self.parts[0].tune(hz, with(long, 1.0), self.rate);
         self.parts[1].tune(hz + beat, with(long * make.short, 0.8), self.rate);
-        for (part, [times, moves, _, seconds]) in self.parts[2..].iter_mut().zip(make.over) {
-            let long = seconds * (-0.5 * (self.octave - 1.0)).exp2() * patch.decay.sqrt() * (0.7 + 0.3 * patch.bell);
-            part.tune((times + moves * self.octave) * self.odd[5].exp2() * hz, with(long, 0.3), self.rate);
+        for (k, [times, moves, ..]) in make.over.into_iter().enumerate() {
+            if self.parts[k + 2].takes == 0.0 { continue; }
+            let seconds = with(self.rings(k, patch), 0.3);
+            self.parts[k + 2].tune((times + moves * self.octave) * self.odd[5].exp2() * hz, seconds, self.rate);
         }
     }
 
@@ -338,7 +365,7 @@ impl Tone {
         } else {
             let swing = (self.parts[0].size() + self.parts[1].size()) * f64::from(self.swing.now);
             shown.swing = swing as f32;
-            shown.wave = turn(self.kind, swing, f64::from(self.place.now), hz).map(|v| (v * self.gain) as f32);
+            shown.wave = turn(self.kind, swing, self.now[2], hz).map(|v| (v * self.gain) as f32);
         }
         stage.shown.set(shown);
     }
@@ -350,8 +377,8 @@ impl Voice for Tone {
     fn new(rate: f32) -> Tone {
         let rate = f64::from(rate);
         Tone {
-            rate, kind: Kind::Tine, octave: 0.0, odd: [0.0; 6], push: Push::default(), parts: Default::default(), knock: Knock::new(), wire: Wire::new(rate), struck: 0.0, gain: 0.0,
-            swing: Glide::new(0.0), place: Glide::new(0.0), before: 0.0, low: 0.0, cable: 0.0, felt: 0.0, age: 0.0, quiet: 0.0,
+            rate, kind: Kind::Tine, octave: 0.0, odd: [0.0; 6], now: [0.0; 3], push: Push::default(), parts: Default::default(), long: 1.0, knocks: [Knock::new(), Knock::new()], wire: Wire::new(rate),
+            struck: 0.0, gain: 0.0, swing: Glide::new(0.0), aside: Glide::new(0.0), before: 0.0, low: 0.0, cable: 0.0, felt: 0.0, age: 0.0, quiet: 0.0,
         }
     }
 
@@ -364,36 +391,38 @@ impl Voice for Tone {
         let odd = |k: u32, most: f64| most * f64::from(patch.wear * key.chance(k));
         self.odd = [odd(1, 9.0), odd(2, 0.5), odd(3, 1.0), odd(4, 0.7), odd(5, 1.6), odd(6, 0.05)];
         let hard = f64::from(note.velocity.max(0.004).powf(patch.touch));
-        let hz = self.hertz(note, patch);
+        self.now = self.goals(note, patch);
+        let hz = self.hertz();
         (self.felt, self.age, self.quiet, self.before, self.low, self.cable) = Default::default();
         (self.push, self.parts) = Default::default();
-        self.knock.still(note.seed);
-        // Even over the keys; the lowest, all peaks, a little under the others.
-        let mut loud = LEVEL * (self.odd[1] - 0.03 * (self.octave - 1.0) + 0.3 * (self.octave + 0.7).min(0.0)).exp2();
+        for (knock, seed) in self.knocks.iter_mut().zip([note.seed, !note.seed]) { knock.still(seed); }
+        // Even over the keys: the lowest, all peaks, a little under the others, the higher ones, sooner gone, over them.
+        let high = match self.kind { Kind::Tine => 0.25 * (self.octave - 1.5).max(0.0), Kind::Reed => 0.5 * (self.octave - 1.5).max(0.0), Kind::Clav => 0.2 * self.octave.max(0.0) };
+        let mut loud = LEVEL * (self.odd[1] - 0.03 * (self.octave - 1.0) + 0.3 * (self.octave + 0.7).min(0.0) + high).exp2();
         let (sound, ms, parts) = match self.kind {
             Kind::Tine | Kind::Reed => {
-                let make = if self.kind == Kind::Tine { &TINE } else { &REED };
-                self.struck = match self.kind {
-                    Kind::Tine => 1.45 * (-0.30 * self.octave.max(-1.5)).exp2() * (0.05 + 0.95 * hard.powf(1.35)),
-                    _ => 2.9 * (-0.10 * self.octave.max(0.0)).exp2() * (0.12 + 0.88 * hard.powf(1.2)),
-                };
+                let make = self.make();
+                self.long = make.long / (1.0 + (LOW * self.octave.exp2() / make.half).powf(make.steep)) * self.odd[3].exp2();
+                let reed = self.kind == Kind::Reed;
+                self.struck = most(self.kind, self.octave) * if reed { 0.1 + 0.9 * hard.powf(1.6) } else { 0.05 + 0.95 * hard.powf(1.35) };
                 // A hard hammer gives the bar more of its speed.
                 self.struck *= (self.odd[1] + 0.9 * (patch.hardness - 0.5)).exp2();
-                let over = self.strike_metal(make, note, patch, hard, hz);
-                loud *= if self.kind == Kind::Tine { 1.0 } else { 0.95 } * (0.06 + 1.31 * hard.powf(1.5));
-                let (swing, place) = (self.swing(note, patch, 1.0), self.place(patch));
-                (self.swing, self.place) = (Glide::new(swing as f32), Glide::new(place as f32));
-                self.gain = loud / loudness(&turn(self.kind, swing, place, hz), hz).hypot(swing * over).max(1e-3);
-                if self.kind == Kind::Tine { (0.8, 9.0, [(110.0, 1.0), (700.0, 0.45)]) } else { (1.1, 7.0, [(170.0, 0.8), (1150.0, 0.45)]) }
+                let over = self.strike_metal(note, patch, hard, hz);
+                loud *= if reed { 0.95 } else { 1.0 } * (0.06 + 1.31 * hard.powf(1.5));
+                let (swing, aside) = (self.swing(), aside(self.kind, self.now[2]));
+                (self.swing, self.aside) = (Glide::new(swing as f32), Glide::new(aside as f32));
+                self.low = if reed { capacity(aside) } else { 0.0 };
+                self.gain = loud / loudness(&turn(self.kind, swing, self.now[2], hz), hz).hypot(over).max(1e-3);
+                if reed { (1.1, 7.0, [(170.0, 0.8), (1150.0, 0.45)]) } else { (0.8, 9.0, [(110.0, 1.0), (700.0, 0.45)]) }
             }
             Kind::Clav => {
-                loud *= (0.13 + 1.05 * hard.powf(1.25)) * (1.0 + 0.7 * patch.mute);
+                loud *= (0.12 + 0.96 * hard.powf(1.25)) * (1.0 + 0.25 * patch.mute);
                 let ms = 0.25 * (1.3 - 1.9 * hard + 2.4 * (0.5 - patch.hardness)).exp2() * (-0.12 * self.octave).exp2() * (1.0 + 0.05 * f64::from(note.chance(3)));
                 self.gain = loud / self.wire.strike(hz, self.octave, ms, patch).max(1e-6);
                 (1.0, 4.0, [(260.0, 0.6), (2300.0, 0.6)])
             }
         };
-        self.knock.strike(1.2 * LEVEL * sound * patch.noise * (0.25 + 0.75 * hard), ms, parts, self.rate);
+        self.knocks[0].strike(1.2 * LEVEL * sound * patch.noise * (0.25 + 0.75 * hard), ms, parts, self.rate);
     }
 
     fn stop(&mut self, note: &Note, patch: &Patch) {
@@ -406,55 +435,52 @@ impl Voice for Tone {
                 [(210.0, 0.6), (1500.0, 0.6)]
             }
         };
-        self.knock.strike(0.6 * LEVEL * patch.noise * (0.5 + 0.3 * f64::from(note.velocity)), 16.0, parts, self.rate);
+        self.knocks[1].strike(0.6 * LEVEL * patch.noise * (0.5 + 0.3 * f64::from(note.velocity)), 16.0, parts, self.rate);
     }
 
     fn render(&mut self, note: &Note, patch: &Patch, left: &mut [f32], right: &mut [f32]) -> bool {
         const PART: usize = 32;
-        let hz = self.hertz(note, patch);
         let mut level = 0.0;
+        let make = self.make();
         for (left, right) in left.chunks_mut(PART).zip(right.chunks_mut(PART)) {
             let frames = left.len();
             let seconds = frames as f64 / self.rate;
             self.age += seconds;
             if !note.down { self.felt += (1.0 - self.felt) * (1.0 - (-seconds / 0.007).exp()); }
+            let (goals, part) = (self.goals(note, patch), along(seconds));
+            for (v, goal) in self.now.iter_mut().zip(goals) { *v = if (goal - *v).abs() < 1e-6 { goal } else { *v + (goal - *v) * part }; }
+            let hz = self.hertz();
             if self.kind == Kind::Clav {
-                self.wire.tune(hz, patch, self.felt, frames);
+                self.wire.tune(hz, patch, self.felt, part, frames);
                 level = 0.0;
                 for (l, r) in left.iter_mut().zip(right.iter_mut()) {
                     let y = self.wire.next() * self.gain;
                     level = y.abs().max(level);
-                    let y = (y + self.knock.next()) as f32;
+                    let y = (y + self.knocks[0].next() + self.knocks[1].next()) as f32;
                     (*l, *r) = (*l + y, *r + y);
                 }
             } else {
-                let make = if self.kind == Kind::Tine { &TINE } else { &REED };
-                self.tune_metal(make, patch, hz);
-                // Its size counts from when the hammer has left it.
-                let size = if self.push.pushes() { 1.0 } else { self.parts[0].size() + self.parts[1].size() };
-                self.swing.to(self.swing(note, patch, size) as f32, frames);
-                let from = ways(f64::from(self.place.now));
-                self.place.to(self.place(patch) as f32, frames);
-                let to = ways(self.place(patch));
+                self.tune_metal(patch, hz);
+                self.swing.to(self.swing() as f32, frames);
+                self.aside.to(aside(self.kind, self.now[2]) as f32, frames);
                 let cable = 1.0 - (-TAU * make.cable / self.rate).exp();
-                let (speed, tine) = (self.rate / (TAU * hz), self.kind == Kind::Tine);
                 let plate = 1.0 - (-TAU * PLATE / self.rate).exp();
-                for (k, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
+                let (speed, tine) = (self.rate / (TAU * hz), self.kind == Kind::Tine);
+                for (l, r) in left.iter_mut().zip(right.iter_mut()) {
                     let push = self.push.next();
                     let now = self.parts.iter_mut().map(|part| part.next(push)).sum::<f64>();
-                    let (swing, place) = (f64::from(self.swing.next()), f64::from(self.place.next()));
+                    let (swing, aside) = (f64::from(self.swing.next()), f64::from(self.aside.next()));
                     let y = if tine {
                         // Both with the knobs where they stand now, or their own way would be heard.
-                        let (aside, was) = (aside(place), std::mem::replace(&mut self.before, now));
+                        let was = std::mem::replace(&mut self.before, now);
                         (flux(now * swing - aside) - flux(was * swing - aside)) * speed
                     } else {
-                        let part = (k + 1) as f64 / frames as f64;
-                        let now = capacity(now * swing, [0, 1].map(|n| from[n] + (to[n] - from[n]) * part));
+                        let now = capacity(now * swing + aside);
                         self.low += (now - self.low) * plate;
                         now - self.low
                     };
                     self.cable += (y * self.gain - self.cable) * cable;
-                    let y = (self.cable + self.knock.next()) as f32;
+                    let y = (self.cable + self.knocks[0].next() + self.knocks[1].next()) as f32;
                     (*l, *r) = (*l + y, *r + y);
                 }
                 level = self.parts.iter().map(Part::size).sum::<f64>() * f64::from(self.swing.now) * self.gain;
@@ -462,8 +488,8 @@ impl Voice for Tone {
             }
             self.quiet = if level < NOTHING && !self.push.pushes() { self.quiet + seconds } else { 0.0 };
         }
-        self.show(&patch.stage, level as f32, hz);
+        self.show(&patch.stage, level as f32, self.hertz());
         // A string's turn can be long, and what it gives between its peaks is little.
-        self.quiet < 0.1 || self.knock.left > 0
+        self.quiet < 0.1 || self.knocks.iter().any(|knock| knock.left > 0)
     }
 }

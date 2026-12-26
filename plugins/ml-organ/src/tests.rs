@@ -25,6 +25,16 @@ fn cents(a: f64, b: f64) -> f64 { 1200.0 * (a / b).log2() }
 fn it_holds() { holds::<Organ>(&[], &[("bar_4", "4"), ("bar_2", "6"), ("bar_1", "2"), ("speaker", "Fast"), ("percussion", "Off"), ("vibrato", "V2")]); }
 
 #[test]
+fn what_steps_back_leaves_no_edges_in_the_window() {
+    let canvas = window::<Organ>(&[("speaker", "Off"), ("percussion", "Off")], 1.0).0;
+    let at = |x: u32, y: u32| canvas.pixmap.pixel(x, y).map(|p| [p.red(), p.green(), p.blue()]).expect("a place in it");
+    // On either side of where the faint parts begin and end: the same shade, but for its rounding.
+    for (x, from, till) in [(290, 302, 332), (606, 298, 380), (944, 298, 380), (606, 383, 465), (718, 383, 465)] {
+        for y in from..till { assert!(at(x - 2, y).iter().zip(at(x + 1, y)).all(|(a, b)| a.abs_diff(b) < 2), "{x}, {y}: {:?} {:?}", at(x - 2, y), at(x + 1, y)); }
+    }
+}
+
+#[test]
 fn the_wheels_are_as_fast_as_their_gears() {
     assert!((hertz(0) - 32.692).abs() < 1e-3 && (hertz(45) - 440.0).abs() < 1e-9 && (hertz(90) - 5924.571).abs() < 1e-3);
     for k in 0..WHEELS {
@@ -177,6 +187,67 @@ fn the_wheel_brings_the_speaker_up_to_fast() {
 }
 
 #[test]
+fn a_stopped_speaker_comes_to_rest_at_the_front() {
+    // However heavy it is, and however soon after its start it is stopped again.
+    for (weight, speed, long) in [("0", "Fast", 2.0), ("100", "Slow", 0.02), ("100", "Slow", 0.1), ("100", "Fast", 0.06), ("100", "Fast", 3.0), ("150", "Slow", 5.3)] {
+        let mut bench = bare(&[("speaker", "Stop"), ("weight", weight)]);
+        bench.change(&[("speaker", speed)]);
+        bench.run(long);
+        bench.change(&[("speaker", "Stop")]);
+        bench.run(14.0);
+        let Speaker { horn, drum, .. } = &bench.synth.speaker;
+        for (one, rest) in [(horn, 0.01), (drum, 0.0)] {
+            let off = (one.at - rest + 0.5).rem_euclid(1.0) - 0.5;
+            assert!(off.abs() < 0.03 && one.speed < 0.03, "weight {weight}, {speed} for {long} s: {off:.3} off, {:.3} turns a second", one.speed);
+        }
+    }
+}
+
+#[test]
+fn the_speaker_turns_the_highs_and_leaves_the_bass() {
+    let heard = |key: u8, depth: &str| {
+        let mut bench = bare(&[("speaker", "Fast"), ("depth", depth)]);
+        bench.on(key, 0.8);
+        bench.run(0.5);
+        // In pieces of one wave of the lowest.
+        let loud: Vec<f64> = bench.run(3.0).0.chunks_exact(734).map(rms).collect();
+        let whole = (loud.iter().map(|v| v * v).sum::<f64>() / loud.len() as f64).sqrt();
+        (db(loud.iter().copied().fold(0.0, f64::max) / loud.iter().copied().fold(1.0, f64::min)), db(whole))
+    };
+    let (bass, middle, high) = (heard(36, "100"), heard(60, "100"), heard(96, "100"));
+    assert!(bass.0 < 2.5 && middle.0 > 6.0 && high.0 > 6.0, "{bass:.1?} {middle:.1?} {high:.1?}");
+    // On the whole each is as loud as without the turning; what the walls add to a single high tone or take from it is a little.
+    for (key, turned) in [(36, bass), (60, middle), (96, high)] {
+        let still = heard(key, "0");
+        assert!(still.0 < 0.5 && (still.1 - turned.1).abs() < if key < 80 { 0.5 } else { 2.5 }, "{key}: {still:.1?} {turned:.1?}");
+    }
+}
+
+#[test]
+fn without_a_key_nothing_is_heard() {
+    // Whatever is turned, however far.
+    let mut bench = Bench::<Organ>::new(RATE, &[("output", "12")]);
+    let start = bench.steps.clone();
+    for (k, setting) in SPEC.settings.iter().enumerate() {
+        for step in [setting.range.0, setting.range.1, setting.start] {
+            bench.steps.copy_from_slice(&start);
+            bench.steps[k] = step;
+            let (l, r) = bench.run(0.05);
+            assert!(l.iter().chain(&r).all(|v| *v == 0.0), "{}: {:.1} dB", setting.id, db(f64::from(peak(&l).max(peak(&r)))));
+        }
+    }
+}
+
+#[test]
+fn what_rings_on_ends_in_nothing() {
+    // And not in numbers that grow ever smaller, which some processors take long for.
+    let mut bench = Bench::<Organ>::new(RATE, &[("room", "1"), ("speaker", "Off")]);
+    bench.note(60, 0.8, 0.3, 2.7);
+    let (l, r) = bench.run(0.1);
+    assert!(l.iter().chain(&r).all(|v| *v == 0.0), "{:e}", peak(&l));
+}
+
+#[test]
 fn nothing_foreign_is_heard() {
     // The clean organ, and the driven valve on the highest keys, where its harmonics fold back first.
     for (drive, most) in [("0", -110.0), ("60", -100.0), ("100", -80.0)] {
@@ -296,6 +367,8 @@ fn it_asks_for_no_memory_while_it_plays() {
             bench.synth.set(&bench.steps, &bench.song);
             bench.synth.render(&mut l, &mut r, None);
         }
+        // Nor when a song starts anew.
+        if round % 9 == 8 { bench.synth.reset(); }
     }
     let asked = ASKED.replace(None);
     assert_eq!(asked, Some(0));
@@ -313,43 +386,43 @@ macro_rules! stops {
 
 const PRESETS: Presets = &[
     ("Default", &[]),
-    stops!("Jazz/Trio lead", 8 8 8 0 0 0 0 0 0, percussion "Third", strike "Soft", fade "Fast", vibrato "C3", click "50", drive "20", speaker "Slow", room "15"),
-    stops!("Jazz/Late set", 8 2 6 4 2 0 0 0 0, percussion "Third", strike "Soft", fade "Slow", vibrato "C2", click "25", drive "10", tone "-15", swell "65", speaker "Slow", depth "40", room "35", output "3.5"),
-    stops!("Jazz/Whistling chords", 8 0 0 0 0 0 8 8 8, percussion "Off", vibrato "C3", click "35", drive "10", speaker "Slow", room "20", output "-2"),
-    stops!("Jazz/Bright trio", 8 8 8 8 4 2 0 0 0, percussion "Third", strike "Soft", fade "Fast", vibrato "C3", click "60", drive "22", tone "15", speaker "Slow", room "15", output "-1.5"),
-    stops!("Jazz/Left hand comp", 0 0 8 5 3 0 0 0 0, percussion "Off", vibrato "C1", click "45", drive "10", speaker "Stop", room "15", output "2.5"),
-    stops!("Jazz/Walking bass", 8 4 8 0 0 0 0 0 0, percussion "Off", vibrato "Off", click "75", drive "42", tone "-15", speaker "Stop", balance "-25", room "10", output "1"),
-    stops!("Gospel/Shout", 8 8 8 8 8 8 8 8 8, percussion "Off", vibrato "C3", click "45", drive "35", speaker "Fast", room "25", output "-4.5"),
-    stops!("Gospel/Sunday morning", 8 8 8 8 0 0 0 0 8, percussion "Off", vibrato "C3", click "40", drive "25", speaker "Slow", room "30", output "-2.5"),
-    stops!("Gospel/Quiet prayer", 8 0 8 0 0 0 0 0 6, percussion "Off", vibrato "C3", click "25", drive "10", swell "55", speaker "Slow", room "45", output "6.5"),
-    stops!("Gospel/Lift the choir", 6 8 8 8 6 6 4 4 8, percussion "Off", vibrato "C2", click "40", drive "30", tone "10", speaker "Fast", room "35", output "-3"),
-    stops!("Rock/Overdriven riff", 8 8 8 6 0 0 0 0 0, percussion "Off", vibrato "Off", click "50", drive "78", tone "5", swell "85", speaker "Stop", depth "70", room "20", output "-4.5"),
-    stops!("Rock/Big stage", 8 8 8 8 0 0 0 0 0, percussion "Third", strike "Loud", fade "Fast", vibrato "C3", click "50", drive "60", speaker "Fast", room "35", output "-2"),
-    stops!("Rock/Growling low end", 8 8 4 0 0 0 0 0 0, percussion "Off", vibrato "Off", click "45", drive "100", tone "-30", swell "90", speaker "Slow", balance "-35", room "15", output "-5.5"),
-    stops!("Rock/Screaming lead", 8 8 8 8 6 6 5 5 8, percussion "Second", strike "Loud", fade "Slow", vibrato "C3", click "50", drive "85", tone "15", swell "90", speaker "Fast", room "30", output "-6"),
-    stops!("Soul/Tight groove", 8 8 8 8 0 0 0 0 0, percussion "Second", strike "Loud", fade "Fast", vibrato "C1", click "65", drive "48", tone "10", speaker "Stop", room "12", output "-2.5"),
-    stops!("Soul/Behind the singer", 0 0 8 6 4 4 2 0 0, percussion "Off", vibrato "C2", click "20", drive "12", tone "-10", swell "60", speaker "Slow", depth "50", room "35", output "6"),
-    stops!("Soul/Horn section", 0 6 8 8 8 8 4 0 0, percussion "Off", vibrato "Off", click "65", drive "55", tone "10", speaker "Stop", room "20", output "-4"),
-    stops!("Reggae/Bubble", 8 0 8 4 0 0 0 0 0, percussion "Off", vibrato "Off", click "75", drive "25", tone "-35", speaker "Fast", depth "65", room "12", output "2"),
-    stops!("Reggae/Offbeat", 0 0 8 8 0 8 0 0 4, percussion "Off", vibrato "Off", click "70", drive "25", tone "15", speaker "Slow", room "10", output "0.5"),
-    stops!("Reggae/Dub smoke", 8 8 0 0 0 0 0 0 8, percussion "Off", vibrato "V3", click "40", age "50", drive "50", tone "-15", speaker "Slow", weight "180", room "70", output "-1"),
-    stops!("Ballad/Slow burn", 8 4 8 4 0 0 0 0 0, percussion "Off", vibrato "C3", click "25", drive "25", swell "65", speaker "Slow", room "35", output "3.5"),
-    stops!("Ballad/Candlelight", 0 0 8 4 0 0 0 0 0, percussion "Off", vibrato "V2", click "15", drive "5", tone "-15", swell "60", speaker "Slow", room "40", output "9.5"),
-    stops!("Ballad/Grand procession", 6 8 8 6 0 0 0 0 0, percussion "Second", strike "Soft", fade "Slow", vibrato "C1", click "30", drive "20", speaker "Slow", room "45", output "-1.5"),
-    stops!("Theatre/Intermission", 8 4 8 8 0 8 4 4 6, percussion "Off", vibrato "V3", click "20", drive "15", speaker "Fast", weight "60", room "55", output "-1"),
-    stops!("Theatre/Carousel", 0 0 8 0 0 8 8 0 8, percussion "Off", vibrato "V3", click "30", age "45", drive "10", tone "5", speaker "Fast", room "35", output "-1.5"),
-    stops!("Theatre/Silent film", 8 0 8 0 8 0 4 0 4, percussion "Off", vibrato "V2", click "35", age "80", drive "30", tone "-25", speaker "Fast", depth "80", room "40", output "1.5"),
-    stops!("Church/Soft flutes", 0 0 8 0 2 0 0 0 0, percussion "Off", vibrato "Off", click "5", age "5", drive "0", speaker "Off", room "80", output "6"),
-    stops!("Church/Principal chorus", 0 2 7 6 5 4 3 3 2, percussion "Off", vibrato "Off", click "8", age "8", drive "5", speaker "Off", room "85", output "4.5"),
-    stops!("Church/Full organ", 8 6 8 8 7 8 7 8 8, percussion "Off", vibrato "Off", click "10", age "10", drive "12", tone "-10", speaker "Off", room "100", output "-3.5"),
-    stops!("Church/Evening hymn", 6 0 8 4 0 2 0 0 0, percussion "Off", vibrato "V1", click "8", age "10", drive "5", tone "-10", speaker "Slow", depth "30", room "75", output "2.5"),
-    stops!("Drone/Engine room", 8 8 4 0 0 0 0 0 0, percussion "Off", vibrato "Off", click "10", age "100", drive "75", tone "-40", speaker "Slow", weight "200", depth "90", room "60", output "-2.5"),
-    stops!("Drone/Glass", 0 0 0 0 0 6 5 7 8, percussion "Off", vibrato "V3", click "0", age "10", drive "0", speaker "Slow", depth "80", room "100", output "1"),
-    stops!("Drone/Old dynamo", 8 0 0 0 0 0 4 0 6, percussion "Off", vibrato "C3", click "10", age "100", drive "50", speaker "Slow", weight "150", depth "80", room "75", output "1"),
-    stops!("Bass/Foot pedals", 8 0 5 0 0 0 0 0 0, percussion "Off", vibrato "Off", click "15", drive "8", tone "-50", speaker "Off", room "0", output "5"),
-    stops!("Bass/Driven pedals", 8 4 8 6 0 0 0 0 0, percussion "Off", vibrato "Off", click "55", drive "82", tone "-20", swell "85", speaker "Stop", balance "-30", room "5", output "-5"),
-    stops!("Studio/Straight from the console", 8 8 8 0 0 0 0 0 0, percussion "Third", strike "Soft", fade "Fast", vibrato "C3", click "45", drive "10", speaker "Off", room "0", output "0.5"),
-    stops!("Studio/Every bar out", 8 8 8 8 8 8 8 8 8, percussion "Off", vibrato "Off", click "40", drive "10", speaker "Slow", room "10", output "-4.5"),
+    stops!("Jazz/Trio lead", 8 8 8 0 0 0 0 0 0, percussion "Third", strike "Soft", fade "Fast", vibrato "C3", click "42", drive "20", speaker "Slow", room "15"),
+    stops!("Jazz/Late set", 8 2 6 4 2 0 0 0 0, percussion "Third", strike "Soft", fade "Slow", vibrato "C2", click "18", drive "10", tone "-15", swell "65", speaker "Slow", depth "50", room "35", output "3.5"),
+    stops!("Jazz/Whistling chords", 8 0 0 0 0 0 8 8 8, percussion "Off", vibrato "C3", click "27", drive "10", speaker "Slow", room "20", output "-2"),
+    stops!("Jazz/Bright trio", 8 8 8 8 4 2 0 0 0, percussion "Third", strike "Soft", fade "Fast", vibrato "C3", click "53", drive "22", tone "15", speaker "Slow", room "15", output "-1.5"),
+    stops!("Jazz/Left hand comp", 0 0 8 5 3 0 0 0 0, percussion "Off", vibrato "C1", click "37", drive "10", speaker "Stop", room "15", output "2.5"),
+    stops!("Jazz/Walking bass", 8 4 8 0 0 0 0 0 0, percussion "Off", vibrato "Off", click "70", drive "42", tone "-15", speaker "Stop", balance "-25", room "10", output "1"),
+    stops!("Gospel/Shout", 8 8 8 8 8 8 8 8 8, percussion "Off", vibrato "C3", click "37", drive "35", speaker "Fast", room "25", output "-4.5"),
+    stops!("Gospel/Sunday morning", 8 8 8 8 0 0 0 0 8, percussion "Off", vibrato "C3", click "32", drive "25", speaker "Slow", room "30", output "-2.5"),
+    stops!("Gospel/Quiet prayer", 8 0 8 0 0 0 0 0 6, percussion "Off", vibrato "C3", click "18", drive "10", swell "55", speaker "Slow", room "45", output "6.5"),
+    stops!("Gospel/Lift the choir", 6 8 8 8 6 6 4 4 8, percussion "Off", vibrato "C2", click "32", drive "30", tone "10", speaker "Fast", room "35", output "-3"),
+    stops!("Rock/Overdriven riff", 8 8 8 6 0 0 0 0 0, percussion "Off", vibrato "Off", click "42", drive "78", tone "5", swell "85", speaker "Stop", depth "85", room "20", output "-4.5"),
+    stops!("Rock/Big stage", 8 8 8 8 0 0 0 0 0, percussion "Third", strike "Loud", fade "Fast", vibrato "C3", click "42", drive "60", speaker "Fast", room "35", output "-2"),
+    stops!("Rock/Growling low end", 8 8 4 0 0 0 0 0 0, percussion "Off", vibrato "Off", click "37", drive "100", tone "-30", swell "90", speaker "Slow", balance "-35", room "15", output "-5.5"),
+    stops!("Rock/Screaming lead", 8 8 8 8 6 6 5 5 8, percussion "Second", strike "Loud", fade "Slow", vibrato "C3", click "42", drive "85", tone "15", swell "90", speaker "Fast", room "30", output "-6"),
+    stops!("Soul/Tight groove", 8 8 8 8 0 0 0 0 0, percussion "Second", strike "Loud", fade "Fast", vibrato "C1", click "58", drive "48", tone "10", speaker "Stop", room "12", output "-2.5"),
+    stops!("Soul/Behind the singer", 0 0 8 6 4 4 2 0 0, percussion "Off", vibrato "C2", click "13", drive "12", tone "-10", swell "60", speaker "Slow", depth "65", room "35", output "6"),
+    stops!("Soul/Horn section", 0 6 8 8 8 8 4 0 0, percussion "Off", vibrato "Off", click "58", drive "55", tone "10", speaker "Stop", room "20", output "-4"),
+    stops!("Reggae/Bubble", 8 0 8 4 0 0 0 0 0, percussion "Off", vibrato "Off", click "70", drive "25", tone "-35", speaker "Fast", depth "80", room "12", output "2"),
+    stops!("Reggae/Offbeat", 0 0 8 8 0 8 0 0 4, percussion "Off", vibrato "Off", click "64", drive "25", tone "15", speaker "Slow", room "10", output "0.5"),
+    stops!("Reggae/Dub smoke", 8 8 0 0 0 0 0 0 8, percussion "Off", vibrato "V3", click "32", age "50", drive "50", tone "-15", speaker "Slow", weight "180", room "70", output "-1"),
+    stops!("Ballad/Slow burn", 8 4 8 4 0 0 0 0 0, percussion "Off", vibrato "C3", click "18", drive "25", swell "65", speaker "Slow", room "35", output "3.5"),
+    stops!("Ballad/Candlelight", 0 0 8 4 0 0 0 0 0, percussion "Off", vibrato "V2", click "9", drive "5", tone "-15", swell "60", speaker "Slow", room "40", output "9.5"),
+    stops!("Ballad/Grand procession", 6 8 8 6 0 0 0 0 0, percussion "Second", strike "Soft", fade "Slow", vibrato "C1", click "22", drive "20", speaker "Slow", room "45", output "-1.5"),
+    stops!("Theatre/Intermission", 8 4 8 8 0 8 4 4 6, percussion "Off", vibrato "V3", click "13", drive "15", speaker "Fast", weight "60", room "55", output "-1"),
+    stops!("Theatre/Carousel", 0 0 8 0 0 8 8 0 8, percussion "Off", vibrato "V3", click "22", age "45", drive "10", tone "5", speaker "Fast", room "35", output "-1.5"),
+    stops!("Theatre/Silent film", 8 0 8 0 8 0 4 0 4, percussion "Off", vibrato "V2", click "27", age "80", drive "30", tone "-25", speaker "Fast", depth "95", room "40", output "1.5"),
+    stops!("Church/Soft flutes", 0 0 8 0 2 0 0 0 0, percussion "Off", vibrato "Off", click "2", age "5", drive "0", speaker "Off", room "80", output "6"),
+    stops!("Church/Principal chorus", 0 2 7 6 5 4 3 3 2, percussion "Off", vibrato "Off", click "4", age "8", drive "5", speaker "Off", room "85", output "4.5"),
+    stops!("Church/Full organ", 8 6 8 8 7 8 7 8 8, percussion "Off", vibrato "Off", click "6", age "10", drive "12", tone "-10", speaker "Off", room "100", output "-3.5"),
+    stops!("Church/Evening hymn", 6 0 8 4 0 2 0 0 0, percussion "Off", vibrato "V1", click "4", age "10", drive "5", tone "-10", speaker "Slow", depth "40", room "75", output "2.5"),
+    stops!("Drone/Engine room", 8 8 4 0 0 0 0 0 0, percussion "Off", vibrato "Off", click "6", age "100", drive "75", tone "-40", speaker "Slow", weight "200", depth "100", room "60", output "-2.5"),
+    stops!("Drone/Glass", 0 0 0 0 0 6 5 7 8, percussion "Off", vibrato "V3", click "0", age "10", drive "0", speaker "Slow", depth "95", room "100", output "1"),
+    stops!("Drone/Old dynamo", 8 0 0 0 0 0 4 0 6, percussion "Off", vibrato "C3", click "6", age "100", drive "50", speaker "Slow", weight "150", depth "95", room "75", output "1"),
+    stops!("Bass/Foot pedals", 8 0 5 0 0 0 0 0 0, percussion "Off", vibrato "Off", click "9", drive "8", tone "-50", speaker "Off", room "0", output "5"),
+    stops!("Bass/Driven pedals", 8 4 8 6 0 0 0 0 0, percussion "Off", vibrato "Off", click "47", drive "82", tone "-20", swell "85", speaker "Stop", balance "-30", room "5", output "-5"),
+    stops!("Studio/Straight from the console", 8 8 8 0 0 0 0 0 0, percussion "Third", strike "Soft", fade "Fast", vibrato "C3", click "37", drive "10", speaker "Off", room "0", output "0.5"),
+    stops!("Studio/Every bar out", 8 8 8 8 8 8 8 8 8, percussion "Off", vibrato "Off", click "32", drive "10", speaker "Slow", room "10", output "-4.5"),
 ];
 
 #[test]
