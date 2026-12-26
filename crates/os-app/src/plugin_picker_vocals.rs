@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
 
-//! Vocal chains for the picker's Chains tab: 29 strips for a voice, ready to sing into, in many styles.
+//! Vocal chains for the picker's Chains tab: 29 strips for a voice, ready to sing into, in many styles. Those for drums,
+//! guitars, instruments, whole mixes and more voices are in `more`.
 //!
 //! A chain is written the way a musician says it ("8:1, attack 7, echo on 1/8 triplets") and turned here into the knobs
 //! of the effects that come with the program, so every chain works on a fresh installation. Its name says how it
@@ -79,6 +80,7 @@ const QUARTER: Time = Time::Beats(1.);
 const DOTTED: Time = Time::Beats(1.5);
 const EIGHTH: Time = Time::Beats(0.5);
 const TRIPLET: Time = Time::Beats(1. / 3.);
+const SIXTEENTH: Time = Time::Beats(0.25);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Echoes {
@@ -116,7 +118,13 @@ const fn lift(gain: f64) -> Step { Level { threshold: -36., ratio: 1.7, attack: 
 
 /// Every recipe of the picker, under the group it is shown in (`super::GROUPS`). Favorites are remembered by place: what is
 /// new goes to the end.
-pub const BOOKS: [(usize, &[Recipe]); 1] = [(1, &RECIPES)];
+pub const BOOKS: [(usize, &[Recipe]); 9] = [
+    (1, &RECIPES), (1, &more::VOICES), (2, &more::DRUMS), (3, &more::BASSES), (4, &more::GUITARS), (8, &more::INSTRUMENTS), (9, &more::EFFECTS),
+    (5, &more::MIXES), (6, &more::MASTERS),
+];
+
+#[path = "plugin_picker_more_chains.rs"]
+pub mod more;
 
 pub const RECIPES: [Recipe; 29] = [
     Recipe { name: "Trap – Triplet Hall", words: "travis scott", steps: &[

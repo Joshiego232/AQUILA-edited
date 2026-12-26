@@ -50,16 +50,15 @@ AQUILA does not update itself. **Help ▸ Updates** opens the releases page, whe
 
 ## New in this version
 
-- **VST3 instruments** play again. In the last version, releasing a key on one filled the memory and closed AQUILA.
+- **Six instruments** made by synthesis: ML Analog, ML Keys, ML Organ, ML Pluck, ML Mallet and ML Drum Synth.
+- **Six effects**: ML Gate, ML Bus Comp, ML Saturator, ML Low End, ML Width and ML Rotor.
+- **155 effect chains** in the effect picker, for voices, drums, basses, guitars, pianos, strings, synths, whole mixes and masters. They use only effects that come with AQUILA.
+- **Audio repair** from a clip's menu: rebuild clipped peaks, redraw clicks, turn down noise and room echo.
+- **Function search** (Ctrl+Shift+F, or Cmd+Shift+F on a Mac) finds and runs anything AQUILA can do.
+- **A cleaner mixer** is what you see first. The other looks are one choice away.
+- **VST3 instruments and strict CLAP plug-ins** play without closing AQUILA.
 - **Stem separation** works inside AQUILA, without Python: vocals, drums, bass and instruments, or six stems with guitar and piano.
-- **A new interface.** The library, the inspector, the arrangement and the editors share one window. Plug-in windows, menus and dialogs follow the same look, and a right click on a clip or a note opens its menu.
-- **29 vocal chains** in the effect picker, from Trap and R&B to Soul and Electronic. They use only effects that come with AQUILA.
 - **Immersive mix.** Place the mixer's buses around the listener, then export an ADM BWF master or a stereo file for headphones.
-- **Clip styles.** Nightcore, Sped up, Daycore, Slowed + reverb and 8D, from an audio clip's menu, with one Undo to go back.
-- **AAF sessions** from film and post-production programs open with their clips, times and handles.
-- **Room tone** fills the silences of a voice track, and a check lists the audio clips with something missing.
-- **ML Studio 1.2 is in**, with the Arranger and its five players, MIDI routing by name, a 12-bit sampler, a SoundFont player, a score editor and LMMS import.
-- **The Italian interface** is now almost complete.
 
 <p>
   <img src="docs/assets/aquila/vocal-chains.png" width="49%" alt="Vocal chains in the effect picker">
@@ -104,7 +103,7 @@ AQUILA does not update itself. **Help ▸ Updates** opens the releases page, whe
 
 - **Mixer** with buses, sends, sidechains, track routing and a quick sidechain helper.
 - **Channel strips** on every insert: low cut, gate, drive, EQ, compressor and de-esser.
-- **Effect chains**: 29 for voices, more for drums, bass, guitar and the master, and your own. A slot can hold a whole chain in a container with its own wet/dry.
+- **Effect chains**: 155 for voices, drums, basses, guitars, instruments, mixes and masters, and your own. A slot can hold a whole chain in a container with its own wet/dry.
 - **Immersive mix** with an ADM BWF master and a version for headphones.
 - **Mix Assistant** for gain staging and a first balance, and **Master Assistant** for guided mastering.
 - **Mix Lens** finds where two tracks, such as kick and bass, fight in the same low band at the same time, lets you hear that band, compares before and after at matched loudness, and applies a sidechained **Spectral Duck** in one Undo step.

@@ -1171,10 +1171,11 @@ fn primary_header_actions(ui: &mut Ui, s: &State, bar: Rect, attached: bool, cen
     let desk = if active { crate::analog_console::desk_name(&s.project) } else { "Console" };
     let console_label = format!("{desk} ▾");
     let refined = !centered && (traditional::refined(s) || ui.c.graphite);
+    let language = crate::prefs::language::Language::current();
     let mut buttons = [
-        (if attached { "Detach from Arranger" } else { "Attach to Arranger" },
-         if attached { "Detach" } else { "Attach" }, MHit::AttachPlaylist, attached, crate::attached_mixer::BUTTON_VISIBILITY),
-        ("Mix Assistant", "Mix", MHit::MixAssistant, false, crate::mix_assistant::VISIBILITY),
+        (language.text(if attached { "Detach from Arranger" } else { "Attach to Arranger" }),
+         language.text(if attached { "Detach" } else { "Attach" }), MHit::AttachPlaylist, attached, crate::attached_mixer::BUTTON_VISIBILITY),
+        (language.text("Mix Assistant"), "Mix", MHit::MixAssistant, false, crate::mix_assistant::VISIBILITY),
         (console_label.as_str(), "Console", MHit::AnalogConsole, active, crate::analog_console::VISIBILITY),
     ].into_iter().filter(|button| crate::workspace_visibility::shown(button.4)).collect::<Vec<_>>();
     let capacity = ((bar.w + gap) / (MIN_WIDTH + gap)).floor() as usize;
@@ -3744,7 +3745,7 @@ fn slot_panel(ui: &mut Ui, s: &State, r: Rect, title_right: f32) {
     let range = format!("{}–{} / {}", first + 1, (first + rows).min(count), count);
     let range_width = ui.c.text_width(font, &range);
     let text_y = add.cy() - ui.c.line_height(font) / 2.0;
-    ui.c.text_clip(font, add.x + 6.0, text_y, add.w - range_width - 18.0, t.text, "+ Add slot");
+    ui.c.text_clip(font, add.x + 6.0, text_y, add.w - range_width - 18.0, t.text, crate::prefs::language::Language::current().text("+ Add slot"));
     ui.c.text_clip(font, add.right() - range_width - 6.0, text_y, range_width + 1.0, t.text_dim, &range);
     let sep = r.y + 61.0 + 330.0 * kp;
     ui.c.fill_cell(Rect::new(r.x + 6.0, sep, r.w - 12.0, edge), t.splitter_dark);

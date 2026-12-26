@@ -4,10 +4,12 @@
   "sections": [
     {
       "date": "2026-12-26",
-      "title": "AQUILA · six new effects, audio repair and function search",
+      "title": "AQUILA · six instruments, six effects, 155 chains, audio repair and function search",
       "changes": [
         "Six new instruments, all made by synthesis. ML Analog is a warm polysynth. ML Keys holds three electric pianos, ML Organ a tone-wheel organ with its turning speaker, ML Pluck guitars, basses, harps and other plucked strings, ML Mallet marimbas, bells and everything that is struck. ML Drum Synth is a drum machine whose twelve sounds are made as you play.",
         "Six new effects. ML Gate silences what lies between the notes, and another track can open it. ML Bus Comp holds a drum or a mix bus together. ML Saturator goes from warmth to dirt, on one band or three. ML Low End adds the octave below a bass and harmonics that small speakers can play. ML Width spreads a mono sound without changing its sum. ML Rotor is the turning speaker of an organ.",
+        "119 more effect chains: drums, basses, guitars, pianos, organs, strings, brass, synths, whole mixes, masters and special effects, and 18 more for voices. Open Effect Chains in the effect picker, choose a group or type what you play.",
+        "The mixer opens in its clean modern look. Settings › Theme › Mixer has the others, with the Studio strips among them.",
         "Choose Repair from an audio clip's menu to rebuild clipped peaks, redraw clicks, and turn down noise and room echo. Compare the original, the repaired sound and the difference before you apply it.",
         "Press Ctrl+Shift+F, or Cmd+Shift+F on a Mac, to find any function by its name and run it with Enter. The plug-in picker also finds effects by what they do: try compressor, gate or tremolo.",
         "A new song can be saved before it has a track. Pitch curves, score marks and clip speeds stay on their own notes and clips after saving, and autosaves keep everything a save does.",

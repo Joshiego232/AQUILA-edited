@@ -4,6 +4,8 @@ The 17 PNG files in this folder were rendered offscreen from this repository's n
 
 gate.png, bus_comp.png, saturator.png, low_end.png, width.png and rotor.png were rendered the same way from AQUILA's own code on 25 December 2026, with a sound made by the test itself: the ignored test `pictures` of plugins/aquila-fx.
 
+analog.png, keys.png, organ.png, pluck.png, mallet.png and drum_synth.png were rendered from AQUILA's own code on 26 December 2026, with a chord made by the test itself: `holds_with` in plugins/aquila-synths, with OS_SHOT_DIR set.
+
 Render entry points: lemon-sampler/example shot; lemon-3x-osc/example osc3_shot; lemon-parametric-eq-2/example eq_shot; render_editor tests in lemon-small-fx, lemon-delay, lemon-reverb, citrus, tesla, press and pulp-filter; lemon-limiter/render_pages (synthetic signal).
 
 The picker uses the original aspect ratios and caches decoded images. Existing catalog previews retain their existing attribution. User-selected custom pictures remain in the local profile, outside source and public release packages.

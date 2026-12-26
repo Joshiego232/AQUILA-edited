@@ -1192,22 +1192,31 @@ mod tests {
     fn vocal_chains_answer_to_a_style_or_a_singer() {
         let chains = View::load();
         let factory = &chains.chains[..chains.factory_count];
-        assert_eq!(factory.len(), 7 + vocals::RECIPES.len());
+        assert_eq!(factory.len(), 7 + vocals::BOOKS.iter().map(|(_, recipes)| recipes.len()).sum::<usize>());
+        let names: std::collections::BTreeSet<_> = factory.iter().map(|c| c.name.to_lowercase()).collect();
+        assert_eq!(names.len(), factory.len(), "two chains of one name");
+        for (group, recipes) in vocals::BOOKS {
+            for recipe in recipes { assert!(factory.iter().any(|c| c.name == recipe.name && c.group == group && valid(c)), "{}", recipe.name); }
+        }
         assert_eq!(factory[6].name, "Mastering Chain – Balanced", "the chains that were there keep their places: favorites are saved by place");
         for recipe in &vocals::RECIPES {
             let found = chains.matches(recipe.words, 0);
             assert_eq!(found.iter().map(|&i| chains.chains[i].name.as_str()).collect::<Vec<_>>(), [recipe.name], "{}", recipe.words);
-            assert_eq!(chains.matches(recipe.name, 0), found);
+            assert_eq!(chains.matches(recipe.name, 0)[0], found[0], "a name typed out comes first");
             assert!(recipe.words.split(' ').all(|word| !recipe.name.to_lowercase().contains(word)), "a name says how it sounds: {}", recipe.name);
             let chain = &chains.chains[found[0]];
             assert!(valid(chain) && chain.group == 1, "{}", recipe.name);
         }
         assert!(chains.matches("trap", 0).len() >= 2 && chains.matches("r&b plate", 0).len() >= 2);
-        // "pop" is a style before it is part of a singer's name: the drill chain comes last, whatever the order.
+        // "pop" is a style before it is part of a singer's name: what only the hidden words found comes last.
         for sort in 0..3 {
             let pop: Vec<_> = chains.matches("pop", sort).into_iter().map(|i| chains.chains[i].name.as_str()).collect();
-            let (last, first) = pop.split_last().unwrap();
-            assert!(first.len() >= 5 && first.iter().all(|name| name.contains("Pop")) && *last == "Drill – Deep Tape", "{pop:?}");
+            let named = pop.iter().take_while(|name| name.contains("Pop")).count();
+            assert!(named >= 5 && pop[named..].contains(&"Drill – Deep Tape") && pop[named..].iter().all(|name| !name.contains("Pop")), "{pop:?}");
+        }
+        // Whoever does not know a chain's name finds it by its group, in the interface's language too.
+        for (words, group) in [("kick", 2), ("guitar", 4), ("piano", 8), ("mastering", 6)] {
+            assert!(chains.matches(words, 0).iter().any(|&i| chains.chains[i].group == group), "{words}");
         }
     }
 
@@ -1216,7 +1225,7 @@ mod tests {
         let mut app = vocal_app();
         let dry = voice();
         let loudness = |x: &[f32]| 10. * (x.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / x.len() as f64).log10();
-        for chain in View::load().chains.iter().filter(|c| !c.words.is_empty()) {
+        for chain in View::load().chains.iter().skip(7).take(vocals::RECIPES.len()) {
             insert(&mut app, std::slice::from_ref(chain), 2, Some(0)).unwrap_or_else(|e| panic!("{}: {e}", chain.name));
             let mut sound = [dry.clone(), dry.clone()];
             for (slot, stage) in (0..).zip(&chain.stages) {
@@ -1242,6 +1251,36 @@ mod tests {
             app.mixer_tick();
         }
     }
+
+    /// Every knob of the other chains is found and reads what the chain says, and something is heard at the end.
+    fn play_the_others(part: usize) {
+        use plugins::knob_text::{amount, same};
+        let (dry, mut app) = (voice(), vocal_app());
+        let chains: Vec<Chain> = View::load().chains.into_iter().skip(7 + vocals::RECIPES.len()).skip(part).step_by(4).collect();
+        assert!(chains.len() > 20);
+        for chain in &chains {
+            let mut sound = [dry.clone(), dry.clone()];
+            let said = bench::play(&mut app, chain, &mut sound).unwrap_or_else(|e| panic!("{}: {e}", chain.name));
+            for (stage, said) in chain.stages.iter().zip(&said) {
+                for (knob, text) in &stage.texts {
+                    // A knob that stays where it comes is not listed.
+                    let Some(shown) = said["knobs"][knob].as_str() else { continue };
+                    let near = amount(text).zip(amount(shown)).is_some_and(|(a, b)| (a - b).abs() <= (a.abs() * 0.05).max(1.));
+                    assert!(same(shown, text) || near, "{}: {} {knob} reads {shown}, not {text}", chain.name, stage.name);
+                }
+            }
+            let peak = sound.iter().flatten().fold(0f32, |a, x| a.max(x.abs()));
+            assert!((0.003..4.).contains(&peak), "{}: {peak}", chain.name);
+        }
+    }
+    #[test]
+    fn the_other_chains_play_one() { play_the_others(0); }
+    #[test]
+    fn the_other_chains_play_two() { play_the_others(1); }
+    #[test]
+    fn the_other_chains_play_three() { play_the_others(2); }
+    #[test]
+    fn the_other_chains_play_four() { play_the_others(3); }
 
     #[test]
     fn a_vocal_chain_takes_the_song_s_key() {

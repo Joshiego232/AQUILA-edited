@@ -1364,7 +1364,7 @@ The Save and Load dialogs start in **Mixer Presets > Mixer States** or **Mixer P
 Keywords: effect chains plugin picker save load favorites import export vocal chain presets autotune singer style
 Guide: effect-chain
 Open the effect picker and choose Effect Chains. Right-click a Mixer insert and choose **Effects > Save effect chain** to capture its ordered effects and settings. To build one in the picker, Ctrl-click the effects you want and choose Save as chain.
-The **Vocals** group holds ready-made chains in many styles, from Trap and R&B to Soul and Electronic. They use only effects that come with AQUILA. Search for a style, or for a singer whose sound you have in mind. When you add a chain, its tuner copies the key and scale you picked in **Options > Project > Project key and scale**, and corrects to the nearest note if you left C major there or picked a scale it does not have. If the song's key changes later, change it in **ML Vocal Tune** too. The compressors expect a voice that peaks around −6 dB. Treat the settings as a starting point: every voice needs its own compression and de-essing.
+AQUILA comes with 155 chains, in groups for **Vocals**, **Drums**, **Bass**, **Guitar**, **Instruments**, **Creative**, **Mix Bus** and **Mastering**. They use only effects that come with AQUILA. Search for a style, for what you play (kick, rhodes, violin), or for a singer whose sound you have in mind. When you add a chain, its tuner copies the key and scale you picked in **Options > Project > Project key and scale**, and corrects to the nearest note if you left C major there or picked a scale it does not have. If the song's key changes later, change it in **ML Vocal Tune** too. The compressors expect a voice that peaks around −6 dB. Treat the settings as a starting point: every voice needs its own compression and de-essing.
 Click a chain to select it, Ctrl/Cmd-click to toggle individual chains, or Shift-click to select a range. Click Choose to load them onto the selected Mixer insert, or drag a selected chain to the Mixer insert you want. Dragging a selected card carries the whole selection. Chains load in the order shown, with their effects in order, into consecutive free slots. One Undo removes the whole insertion.
 Use the available rename, duplicate, favorite, import and export controls to organize and share chains. Recipients need the plugins used by the chain.
 
@@ -1675,19 +1675,6 @@ Open Browser > Plugin Downloads. Show opens filters for Favorites, Native downlo
 Click the star beside a plugin to save it to your profile's download favorites. These are separate from favorites in the installed Plugin Picker. Plugin Downloads shows verified packages for your platform. Click the download arrow to get the official installer or archive directly. Use the Plugin suites category to browse bundles. Complete the installation or extract the plugin archive, then click Scan Plugins.
 
 Direct downloads are checked against the catalog checksum before opening. Cancel stops the current download. Downloads opens the package folder. Hide the discovery controls under Settings > Visibility > Browser > Plugin Downloads filters and favorites. Hiding them shows the unfiltered category browser and preserves your saved favorites and choices. Hiding the whole tab does not remove any installed plugins.
-
-### Play the plug-ins by others that come with AQUILA
-Keywords: included bundled free open source plug-ins synthesizers effects CLAP VST3 licence credits unpack
-
-AQUILA brings along free and open-source plug-ins that others have made: synthesizers, reverbs, delays, compressors, equalizers, guitar tools and more. They stand in the plug-in picker among AQUILA's own. Find them by their name, by their maker, or by what they do.
-
-The first time you add one, AQUILA unpacks it into your profile, which takes a moment. Nothing is installed anywhere else and nothing has to be downloaded. If you have installed a copy of your own, AQUILA uses that one.
-
-Each is its maker's own version, unchanged, under a licence of its own. **Help** in the plug-in's window opens its page. The credits that come with AQUILA name every maker, licence and source.
-
-A song that uses them opens on any computer with AQUILA. To see only AQUILA's own and those you installed, turn off **Settings > Plugins > Show the plug-ins by others that come with AQUILA**.
-
-Related: Find installed plugins | Discover free plugins | Host VST3, VST2, CLAP and built-in plugins
 
 ### Browse samples, favorites and the Starter Pack
 Keywords: browser samples favorites search tags folders preview volume loop normalize start pack download cc0

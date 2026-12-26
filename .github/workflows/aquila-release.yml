@@ -48,6 +48,7 @@ jobs:
     outputs:
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
+      others: ${{ steps.plan.outputs.others }}
     steps:
       - uses: actions/checkout@v4
       - id: plan
@@ -73,12 +74,14 @@ jobs:
           fi
           echo "version=$v" >>"$GITHUB_OUTPUT"
           echo "tag=aquila-v$v" >>"$GITHUB_OUTPUT"
+          echo "others=$(python3 -c 'import json; print(str(bool(json.load(open("packaging/plugins/plugins.json")))).lower())')" >>"$GITHUB_OUTPUT"
           echo "AQUILA $v"
 
-  # The plug-ins by others that every download holds.
+  # The plug-ins by others that every download holds, once there are some in the list.
   plugins:
     name: Included plug-ins
     needs: plan
+    if: needs.plan.outputs.others == 'true'
     uses: ./.github/workflows/plugins.yml
     with:
       mac_runner: ${{ inputs.mac_runner || 'macos-15-intel' }}
@@ -86,6 +89,7 @@ jobs:
   build:
     name: ${{ matrix.name }}
     needs: [plan, plugins]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.plugins.result == 'success' || needs.plan.outputs.others == 'false') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -115,6 +119,7 @@ jobs:
       LEMON_VERSION: ${{ needs.plan.outputs.version }}
       LEMON_STORAGE_CONFIG: ${{ github.workspace }}/packaging/aquila/ci-storage.json
       PLATFORM: ${{ matrix.platform }}
+      OTHERS: ${{ needs.plan.outputs.others }}
       TARGET: ${{ matrix.target }}
       VERSION: ${{ needs.plan.outputs.version }}
     defaults:
@@ -166,6 +171,7 @@ jobs:
           fi
 
       - uses: actions/download-artifact@v4
+        if: needs.plan.outputs.others == 'true'
         with:
           name: plugins-${{ matrix.platform }}
           path: packs
@@ -173,7 +179,7 @@ jobs:
       - name: Package
         run: |
           set -euo pipefail
-          [ -s packs/index.json ]
+          if [ "$OTHERS" = true ]; then [ -s packs/index.json ]; fi
           name="AQUILA-$VERSION-$PLATFORM"
           mkdir -p dist "stage/$name"
           cp LICENSE THIRD-PARTY-NOTICES.txt CREDITS.md README.md "stage/$name/"
@@ -181,18 +187,18 @@ jobs:
             Windows)
               cp target/release/lemonstudio.exe "stage/$name/AQUILA.exe"
               cp target/i686-pc-windows-msvc/release/lemonstudio-bridge32.exe "stage/$name/"
-              cp -R packs "stage/$name/Plugins"
+              if [ -d packs ]; then cp -R packs "stage/$name/Plugins"; fi
               (cd stage && 7z a -tzip -r "../dist/$name.zip" "$name" >/dev/null)
               ;;
             Linux)
               cp target/release/lemonstudio "stage/$name/aquila"
               chmod 755 "stage/$name/aquila"
-              cp -R packs "stage/$name/Plugins"
+              if [ -d packs ]; then cp -R packs "stage/$name/Plugins"; fi
               tar -C stage -czf "dist/$name.tar.gz" "$name"
               ;;
             macOS)
               # Into the app, which then has to be signed again.
-              cp -R packs target/bundled/AQUILA.app/Contents/Resources/Plugins
+              if [ -d packs ]; then cp -R packs target/bundled/AQUILA.app/Contents/Resources/Plugins; fi
               codesign --force --sign - target/bundled/AQUILA.app
               cp -R "target/bundled/AQUILA.app" "stage/$name/"
               ditto -c -k --keepParent "stage/$name" "dist/$name.zip"
