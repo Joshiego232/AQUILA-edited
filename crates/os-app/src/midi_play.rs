@@ -606,6 +606,10 @@ impl App {
 
     /// Every device note ends (the device list changed, remote control switched off).
     pub(crate) fn midi_release_all(&mut self) {
+        // A disconnected controller cannot send the matching key-up.
+        for (_, row) in std::mem::take(&mut self.midi_play.muted) {
+            crate::rack::toggle_mute(&mut self.state, row);
+        }
         self.midi_play.pedals.clear();
         for row in std::mem::take(&mut self.midi_play.raw_pedals){
             self.transport.midi(row,[0xb0,64,0],200.);
@@ -1260,6 +1264,21 @@ mod tests {
     }
 
     /// spec §5: remote control off ignores every message.
+    #[test]
+    fn disabling_remote_releases_momentary_mutes() {
+        let mut app = app();
+        prefs::set_number(&prefs::MUTING_CHANNEL, 4);
+        prefs::set_check(&prefs::TOGGLE_ON_RELEASE, true);
+        let before = app.state.project.channels[0].enabled;
+        app.midi_notes(vec![Msg::On { ch: 3, key: 48, vel: 90 }]);
+        assert_ne!(app.state.project.channels[0].enabled, before);
+        app.toggle_midi_switch(Switch::Remote);
+        assert_eq!(app.state.project.channels[0].enabled, before);
+        app.toggle_midi_switch(Switch::Remote);
+        app.midi_notes(vec![Msg::Off { ch: 3, key: 48, vel: 64 }]);
+        assert_eq!(app.state.project.channels[0].enabled, before);
+    }
+
     #[test]
     fn remote_control_off() {
         let mut app = app();
