@@ -712,6 +712,7 @@ impl App {
         let msg = crate::control::edit_app(self, STEP, crate::control::command::Region::Project, |app| {
             let s = &mut app.state;
             let to = if new { crate::patterns::next_empty(s, cur) } else { cur };
+            let old = s.project.pattern_length(to);
             let p = crate::patterns::pat_mut(s, to);
             if new {
                 p.notes.extend(notes.iter().filter(|n| !n.muted() && !n.slide()).copied());
@@ -720,6 +721,7 @@ impl App {
                 p.notes.extend(notes.iter().copied());
             }
             p.notes.sort_by_key(|n| n.position);
+            crate::playlist::refit_pattern_clips(s, to, old);
             // The channel's own generators are off now: the notes are not made twice.
             let m = &mut s.project.channels[row].misc;
             m.arp.direction = 0;
@@ -871,6 +873,24 @@ mod tests {
         crate::history::undo(&mut app.state);
         assert_eq!(keys(&notes_of(&app, cur, 0)), [(0, 96, 60)], "one undo step");
         assert_eq!(app.state.project.channels[0].misc.arp.direction, 1);
+    }
+
+    #[test]
+    fn burning_echoes_keeps_the_last_repeat_in_the_song() {
+        let mut app = app_with(&[note(372, 12, 60)]);
+        let cur = app.state.pattern;
+        let old = app.state.project.pattern_length(cur);
+        let echo = &mut app.state.project.channels[0].misc.echo;
+        (echo.feed, echo.echoes, echo.time) = (0.25, 2, 48.0 / 384.0);
+        crate::playlist::arr_mut(&mut app.state).clips = vec![
+            os_model::Clip::new(0, old, 0, os_model::ClipSource::Pattern(cur)),
+        ];
+        crate::rack::run(&mut app, crate::rack::RCmd::BurnMidi(0, false));
+        let end = notes_of(&app, cur, 0).iter().map(|n| n.position + n.length).max().unwrap();
+        assert!(end > old);
+        assert!(app.state.project.arrangement().unwrap().clips[0].length >= end);
+        crate::history::undo(&mut app.state);
+        assert_eq!(app.state.project.arrangement().unwrap().clips[0].length, old);
     }
 
     /// New pattern: the echoes go into the next empty pattern, which becomes the current one; the pattern burnt from
