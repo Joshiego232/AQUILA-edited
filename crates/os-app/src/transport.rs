@@ -3591,6 +3591,7 @@ impl Session {
             e.set_run_on(crate::record::run_on_flag());
             e.set_nudge(crate::tapper::nudge_flag());
             e.set_half_speed(crate::tempo_menu::half_flag());
+            e.set_practice(crate::practice::switch());
         }
         let done = Arc::new(AtomicBool::new(false));
         let ctl = Arc::new(Ctl { consumed: AtomicU64::new(0), paused: AtomicBool::new(at.paused), held: AtomicBool::new(false), report: AtomicBool::new(song) });

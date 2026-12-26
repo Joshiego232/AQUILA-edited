@@ -355,6 +355,10 @@ pub enum Action {
     NewTrack(crate::new_tracks::Kind),
     /// Another track with the selected one's instrument and settings.
     PlDuplicateTrack,
+    /// Practice speed step (-1 = -5%, +1 = +5%, 0 = reset to 1.00x), pitch preserved.
+    PracticeSpeed(i8),
+    /// Practice key shift step (-1 = -1 st, +1 = +1 st, 0 = reset to 0 st).
+    PracticeKey(i8),
     PlaylistArea,
     MixerArea,
     RackArea,
@@ -15366,6 +15370,14 @@ impl App {
             Action::PianoUndo | Action::Util(Util::Undo) => s.message = crate::history::ctrl_z(s),
             Action::Typing => self.toggle_typing(),
             Action::Metronome => self.toggle_metronome(),
+            Action::PracticeSpeed(delta) => {
+                let speed = crate::practice::step_speed(delta);
+                self.say(format!("Practice speed: {speed:.2}x"));
+            }
+            Action::PracticeKey(delta) => {
+                let semi = crate::practice::step_key(delta);
+                self.say(if semi > 0 { format!("Practice key: +{semi} st") } else { format!("Practice key: {semi} st") });
+            }
             Action::Record => self.toggle_record(),
             Action::RecOpt(o) => self.toggle_record_option(o),
             Action::OneClick => self.one_click_button(),

@@ -1852,6 +1852,8 @@ pub struct Engine {
     out: Vec<f32>,
     varispeed: crate::varispeed::Varispeed,
     speed_ratio: f64,
+    practice: crate::practice::Practice,
+    practice_switch: Option<std::sync::Arc<crate::practice::Switch>>,
     out_pos: usize,
     pending_mix: Option<MixerTick>,
     device_callback_mix: bool,
@@ -2733,6 +2735,8 @@ impl Engine {
             out: Vec::with_capacity(8192),
             speed_ratio: project.varispeed_ratio(),
             varispeed: crate::varispeed::Varispeed::new(project.varispeed_ratio()),
+            practice: crate::practice::Practice::new(rate),
+            practice_switch: None,
             out_pos: 0,
             pending_mix: None,
             device_callback_mix: false,
@@ -2837,6 +2841,11 @@ impl Engine {
     /// the next tick on; the tempo itself stays. An export never runs at half speed.
     pub fn set_half_speed(&mut self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         self.half = Some(flag);
+    }
+
+    /// Pitch-preserving practice speed and key shift for live playback (never affects plain exports).
+    pub fn set_practice(&mut self, switch: std::sync::Arc<crate::practice::Switch>) {
+        self.practice_switch = Some(switch);
     }
 
     /// Ticks of the count-in left to render (0: none, or over).
@@ -3856,6 +3865,10 @@ impl Engine {
         for(row,p)in &mut old.mpe{if !self.mpe.iter().any(|v|v.0==*row){for b in p.shutdown(){old.inst_midi.push((*row,b));for &child in &old.channels[*row].stack{old.inst_midi.push((child,b));}}}}
 
         self.varispeed = std::mem::take(&mut old.varispeed);
+        self.practice_switch = self.practice_switch.take().or_else(|| old.practice_switch.take());
+        if old.practice.rate() == self.rate {
+            std::mem::swap(&mut self.practice, &mut old.practice);
+        }
         for (link,env) in &mut self.peak_links{if let Some((_,previous))=old.peak_links.iter().find(|(l,_)|l.source==link.source&&l.target==link.target){*env=*previous;}}
 
         self.looping = old.looping;
