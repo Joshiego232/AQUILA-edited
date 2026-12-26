@@ -621,7 +621,12 @@ pub fn project_file(p: &Project, song: bool, n: u16, tempo: f64) -> Smf {
         }
         if let Some(end)=to {
             for ch in pat.controls.iter().filter(|c|c.param()==ControlPoint::SUSTAIN).map(|c|c.channel()).collect::<std::collections::BTreeSet<_>>() {
-                if pat.controls.iter().filter(|c|c.channel()==ch && c.param()==ControlPoint::SUSTAIN && c.position<end).max_by_key(|c|c.position).is_some_and(|c|c.value>=64){
+                let pedal = || pat.controls.iter().filter(|c| c.channel() == ch && c.param() == ControlPoint::SUSTAIN);
+                let held_before = |tick| pedal().filter(|c| c.position < tick).max_by_key(|c| c.position).is_some_and(|c| c.value >= 64);
+                if held_before(from) && !pedal().any(|c| c.position == from) {
+                    performance.entry(ch).or_default().push(ControlPoint::performance(at, ch, [0xb0, 64, 127]));
+                }
+                if held_before(end) {
                     performance.entry(ch).or_default().push(ControlPoint::performance(mapped(end), ch, [0xb0, 64, 0]));
                 }
             }
@@ -1719,6 +1724,27 @@ mod tests {
         assert_eq!(imported.tempo.unwrap_or(120.0), 120.0);
         assert_eq!(imported.tempos.iter().map(|c| (c.position, c.value)).collect::<Vec<_>>(),
             [(0, 120_000), (768, 140_000)]);
+    }
+
+    #[test]
+    fn song_export_starts_trimmed_pattern_with_the_held_pedal() {
+        let mut p = crate::app::test_project();
+        let pat = &mut p.patterns[0];
+        pat.notes = vec![Note { length: 24, ..Note::step(0, 100) }];
+        pat.controls = vec![
+            ControlPoint::performance(24, 0, [0xb0, 64, 127]),
+            ControlPoint::performance(168, 0, [0xb0, 64, 0]),
+        ];
+        let mut clip = os_model::Clip::new(192, 96, 0, os_model::ClipSource::Pattern(pat.number));
+        clip.window = Some((96., 192.));
+        p.arrangements = vec![os_model::Arrangement { clips: vec![clip], ..Default::default() }];
+        p.current_arrangement = Some(0);
+        let file = project_file(&p, true, 1, 120.);
+        let pedal: Vec<_> = file.tracks.iter().flat_map(|t| &t.events).filter_map(|e| match e.kind {
+            Ev::Controller { number: 64, value, .. } => Some((e.tick, value)),
+            _ => None,
+        }).collect();
+        assert_eq!(pedal, [(192, 127), (264, 0)]);
     }
 
     #[test]
