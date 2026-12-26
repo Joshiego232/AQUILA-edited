@@ -2336,11 +2336,30 @@ pub fn refit_pattern_clips(s: &mut State, n: u16, old: u32) {
 
 /// A clip's window in its source's unit (pattern ticks, audio ms, automation beats), filled in when unset.
 pub fn window(s: &State, c: &Clip) -> (f64, f64) {
-    c.window.unwrap_or_else(|| {
-        let end = clip_to_src(s, c, f64::from(c.length));
-        let end = if source_kind(s, c.source) == PickKind::Audio { end * crate::edit::playlist::clip_pitch_speed(&s.session, c) } else { end };
-        (0.0, end)
-    })
+    c.window.unwrap_or_else(|| (0.0, clip_to_src(s, c, f64::from(c.length))))
+}
+
+/// The sample's length in window units (ms) for an audio clip, when its waveform is loaded.
+pub(crate) fn clip_sample_ms(s: &State, c: &Clip) -> Option<f64> {
+    let ClipSource::Channel(ch) = c.source else { return None };
+    let ms = channel_of(s, ch).map_or(0.0, |x| sample_secs(s, x)) * 1000.0;
+    (ms > 0.0).then_some(ms)
+}
+
+/// `window`, but a reversed audio clip without trims ends at its sample's end (when loaded): that is where it starts
+/// playing, whatever its length.
+pub(crate) fn play_window_for(s: &State, c: &Clip) -> (f64, f64) {
+    match (c.window, clip_sample_ms(s, c)) {
+        (None, Some(end)) if c.reversed() && source_kind(s, c.source) == PickKind::Audio => (0.0, end),
+        _ => window(s, c),
+    }
+}
+
+/// The source position a clip plays at song tick `tick` (inside it): from the window's end for a reversed audio clip.
+pub(crate) fn clip_source_at(s: &State, c: &Clip, tick: f64) -> f64 {
+    let (w0, w1) = play_window_for(s, c);
+    let d = clip_to_src(s, c, tick - f64::from(c.position));
+    if c.reversed() && source_kind(s, c.source) == PickKind::Audio { w1 - d } else { w0 + d }
 }
 
 /// Ticks to the source's unit, for an audio clip at the song's own tempo.
@@ -2355,16 +2374,17 @@ pub fn to_src(s: &State, src: ClipSource, ticks: f64) -> f64 {
 /// The `ticks` from clip `c`'s start on in its source's unit (negative: those before it), an audio clip's by the tempo
 /// the song has there.
 pub(crate) fn clip_to_src(s: &State, c: &Clip, ticks: f64) -> f64 {
-    match clip_tempo(s, c.source) {
+    let d = match clip_tempo(s, c.source) {
         Some(map) => map.seconds_in(c.position, ticks) * 1000.0 * audio_speed(s, c.source),
         None => to_src(s, c.source, ticks) * if matches!(c.source, ClipSource::Pattern(_)) { c.pattern_rate() } else { 1.0 },
-    }
+    };
+    if source_kind(s, c.source) == PickKind::Audio { d * crate::edit::playlist::clip_pitch_speed(&s.session, c) } else { d }
 }
 
 /// The ticks from clip `c`'s start on that `amount` of its source takes (`clip_to_src`, the other way).
 pub(crate) fn clip_ticks(s: &State, c: &Clip, amount: f64) -> f64 {
     match clip_tempo(s, c.source) {
-        Some(map) => map.ticks_in(c.position, amount / 1000.0 / audio_speed(s, c.source)),
+        Some(map) => map.ticks_in(c.position, amount / 1000.0 / audio_speed(s, c.source) / crate::edit::playlist::clip_pitch_speed(&s.session, c)),
         None => amount / clip_to_src(s, c, 1.0),
     }
 }
@@ -3098,16 +3118,22 @@ fn split_at(s: &mut State, i: usize, tick: u32) -> usize {
 }
 
 fn split_placements(s: &State, c: &Clip, tick: u32) -> (Clip, Clip) {
-    let (w0, w1) = window(s, c);
+    let (w0, w1) = play_window_for(s, c);
     let left_len = tick - c.position;
     let cut = clip_to_src(s, c, f64::from(left_len));
     let mut left = c.clone();
     left.length = left_len;
-    left.window = Some((w0, w0 + cut));
     let mut right = c.clone();
     right.position = tick;
     right.length = c.end() - tick;
-    right.window = Some((w0 + cut, w1.max(w0 + cut)));
+    if c.reversed() && source_kind(s, c.source) == PickKind::Audio {
+        let m = w1 - cut;
+        left.window = Some((m.max(w0), w1));
+        right.window = Some((m.max(0.0).min(w0), m.max(0.0)));
+    } else {
+        left.window = Some((w0, w0 + cut));
+        right.window = Some((w0 + cut, w1.max(w0 + cut)));
+    }
     (left, right)
 }
 
@@ -3262,13 +3288,19 @@ pub fn slice(s: &mut State, tick: u32, t0: u16, t1: u16) -> usize {
 
 /// Move the content of a clip by `dt` ticks inside it (Slip tool).
 pub fn slip(s: &mut State, i: usize, orig: &Clip, dt: i64) {
-    let (w0, w1) = window(s, orig);
-    // Both ways by the clip's own ticks: the Tempo track may say otherwise of those before it.
-    let d = clip_to_src(s, orig, dt.unsigned_abs() as f64) * -dt.signum() as f64;
+    let (w0, w1) = play_window_for(s, orig);
+    let rev = orig.reversed() && source_kind(s, orig.source) == PickKind::Audio;
+    // Both ways by the clip's own ticks: the Tempo track may say otherwise of those before it; a reversed clip's
+    // content moves right when its window moves later in the sample.
+    let d = clip_to_src(s, orig, dt as f64) * if rev { 1.0 } else { -1.0 };
     let (mut a, mut b) = (w0 + d, w1 + d);
     if a < 0.0 {
         b -= a;
         a = 0.0;
+    }
+    if let Some(end) = clip_sample_ms(s, orig).filter(|&end| rev && b > end) {
+        a = (a - (b - end)).max(0.0);
+        b = end;
     }
     if let Some(c) = arr_mut(s).clips.get_mut(i) {
         c.window = Some((a, b));
@@ -3278,9 +3310,18 @@ pub fn slip(s: &mut State, i: usize, orig: &Clip, dt: i64) {
 
 /// Resize from the right: the window end follows the length.
 pub fn resize_right(s: &mut State, i: usize, orig: &Clip, len: u32) {
-    let (w0, _) = window(s, orig);
-    let end = crate::playlist_controls::zero_crossing(s, orig.source, w0 + clip_to_src(s, orig, f64::from(len)));
-    let len = clip_ticks(s, orig, end - w0).round().max(1.0) as u32;
+    let (w0, w1) = play_window_for(s, orig);
+    let rev = orig.reversed() && source_kind(s, orig.source) == PickKind::Audio;
+    let span = clip_to_src(s, orig, f64::from(len));
+    let (w, len) = if rev {
+        let start = crate::playlist_controls::zero_crossing(s, orig.source, (w1 - span).max(0.0)).min(w1).max(0.0);
+        let len = clip_ticks(s, orig, w1 - start).round().max(1.0) as u32;
+        ((start, w1), len)
+    } else {
+        let end = crate::playlist_controls::zero_crossing(s, orig.source, w0 + span);
+        let len = clip_ticks(s, orig, end - w0).round().max(1.0) as u32;
+        ((w0, end), len)
+    };
     // An audio clip without trims plays its whole sample (`fit_audio`), and an uncut pattern clip its whole pattern
     // whatever its length (spec: audio/song-structure.md): resized, either gets a window and plays only that. An
     // unset automation window already means "from the start for the clip's length".
@@ -3291,7 +3332,7 @@ pub fn resize_right(s: &mut State, i: usize, orig: &Clip, len: u32) {
     let shortens_automation = len < orig.length && source_kind(s, orig.source) == PickKind::Automation;
     if let Some(c) = arr_mut(s).clips.get_mut(i) {
         c.length = len.max(1);
-        c.window = if orig.window.is_some() || cuts || shortens_automation { Some((w0, end)) } else { None };
+        c.window = if orig.window.is_some() || cuts || shortens_automation { Some(w) } else { None };
     }
     s.piano.dirty = true;
 }
@@ -3344,19 +3385,25 @@ pub fn stretch_clip(s: &mut State, i: usize, orig: &Clip, pos: u32, len: u32) ->
 
 /// Resize from the left (trim start): the content stays in place (§2a).
 pub fn resize_left(s: &mut State, i: usize, orig: &Clip, dt: i64) {
-    let (w0, w1) = window(s, orig);
-    // The window start may not go below the source start.
-    let min_dt = clip_ticks(s, orig, -w0).ceil() as i64;
+    let (w0, w1) = play_window_for(s, orig);
+    let rev = orig.reversed() && source_kind(s, orig.source) == PickKind::Audio;
+    let rate = clip_to_src(s, orig, 1.0);
+    // The window start may not go below the source start; a reversed clip's left edge is its window's end, which
+    // may not go past the sample's end (when its length is known).
+    let room = if rev { clip_sample_ms(s, orig).map_or(f64::INFINITY, |end| (end - w1).max(0.0)) } else { w0 };
+    let min_dt = if room.is_finite() && rate > 0.0 { -(room / rate).floor() as i64 } else if room.is_finite() { 0 } else { i64::MIN };
     let dt = dt.max(min_dt).max(-i64::from(orig.position)).min(i64::from(orig.length) - 1);
-    let start = crate::playlist_controls::zero_crossing(s, orig.source, w0 + clip_to_src(s, orig, dt as f64));
-    let dt = clip_ticks(s, orig, start - w0).round() as i64;
+    let raw = if rev { (w1 - clip_to_src(s, orig, dt as f64)).max(0.0) } else { (w0 + clip_to_src(s, orig, dt as f64)).max(0.0) };
+    let snapped = crate::playlist_controls::zero_crossing(s, orig.source, raw);
+    let dt = (if rev { clip_ticks(s, orig, w1 - snapped) } else { clip_ticks(s, orig, snapped - w0) }).round() as i64;
     let dt = dt.max(min_dt).max(-i64::from(orig.position)).min(i64::from(orig.length) - 1);
     let d = clip_to_src(s, orig, dt as f64);
+    let w = if rev { (w0, (w1 - d).max(w0)) } else { ((w0 + d).max(0.0), w1) };
     let is_automation = source_kind(s, orig.source) == PickKind::Automation;
     if let Some(c) = arr_mut(s).clips.get_mut(i) {
         c.position = (i64::from(orig.position) + dt) as u32;
         c.length = (i64::from(orig.length) - dt) as u32;
-        c.window = if dt == 0 && orig.window.is_none() && is_automation { None } else { Some(((w0 + d).max(0.0), w1)) };
+        c.window = if dt == 0 && orig.window.is_none() && is_automation { None } else { Some(w) };
     }
     s.piano.dirty = true;
 }
@@ -3379,9 +3426,13 @@ pub fn with_edges(s: &State, g: &PGeom, c: &Clip, left: f32, right: f32) -> Clip
     drawn.position = pos as u32;
     drawn.length = (end - pos) as u32;
     if c.window.is_some() || dl != 0 {
-        let (w0, w1) = window(s, c);
+        let (w0, w1) = play_window_for(s, c);
         let at = |tick: i64| clip_to_src(s, c, (tick - i64::from(c.position)) as f64);
-        drawn.window = Some(((w0 + at(pos)).max(0.0), w1 + at(end) - at(i64::from(c.end()))));
+        drawn.window = Some(if c.reversed() {
+            ((w1 - at(end)).max(0.0), (w1 - at(pos)).max(0.0))
+        } else {
+            ((w0 + at(pos)).max(0.0), w1 + at(end) - at(i64::from(c.end())))
+        });
     }
     drawn
 }

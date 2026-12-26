@@ -441,8 +441,9 @@ pub(crate) fn pieces(
     let ticks = |blocks: usize| map.as_ref().map_or_else(|| blocks as f64 * ticks_per_block,
         |map| map.ticks_in(original.position, blocks as f64 * BLOCK_MS / 1000.));
     // Source milliseconds in one of the song's.
-    let speed = pl::to_src(s, original.source, 1.) / (60000. / tempo / f64::from(ppq));
-    let (w0, _) = pl::window(s, original);
+    let speed = pl::to_src(s, original.source, 1.) / (60000. / tempo / f64::from(ppq))
+        * crate::edit::playlist::clip_pitch_speed(&s.session, original);
+    let (w0, w1) = pl::play_window_for(s, original);
     let mut pieces = Vec::new();
     for (start, end) in ranges(peaks, settings) {
         let start = ticks(start).floor().max(0.) as u32;
@@ -460,7 +461,11 @@ pub(crate) fn pieces(
         clip.position += start;
         clip.length = end - start;
         let ms = |ticks| pl::clip_to_src(s, original, f64::from(ticks));
-        clip.window = Some((w0 + ms(start), w0 + ms(end)));
+        clip.window = Some(if original.reversed() && pl::source_kind(s, original.source) == pl::PickKind::Audio {
+            ((w1 - ms(end)).max(0.0), (w1 - ms(start)).max(0.0))
+        } else {
+            (w0 + ms(start), w0 + ms(end))
+        });
         if !pieces.is_empty() {
             clip.set_id(0);
         }

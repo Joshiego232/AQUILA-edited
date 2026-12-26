@@ -74,8 +74,8 @@ pub fn enable(s: &mut State,row:u16)->String {
 }
 fn crop(s:&State,c:Clip,a:u32,b:u32)->Clip {
     let mut out=c.clone();
-    let w=pl::window(s,&c).0;
-    out.window=Some((w+pl::clip_to_src(s,&c,(a-c.position) as f64),w+pl::clip_to_src(s,&c,(b-c.position) as f64)));
+    let (wa,wb)=(pl::clip_source_at(s,&c,f64::from(a)),pl::clip_source_at(s,&c,f64::from(b)));
+    out.window=Some((wa.min(wb),wa.max(wb)));
     out.position=a;out.length=b-a;out.set_id(0);out
 }
 fn replace(s:&mut State,p:u16,c:Clip,a:u32,b:u32) {
@@ -104,11 +104,17 @@ fn replace(s:&mut State,p:u16,c:Clip,a:u32,b:u32) {
         if result[l].end()!=result[r].position {continue;}
         let ticks=((0.003*s.tempo/60.0*s.project.ppq as f64).round() as u32).max(1).min(result[l].length/2).min(result[r].length/2);
         if ticks==0 {continue;}
-        let delta=-pl::clip_to_src(s,&result[r],-(ticks as f64));
+        let delta=pl::clip_to_src(s,&result[r],ticks as f64);
         let ms=-pl::song_ms(s,result[r].position,-(ticks as f64)) as f32;
-        let (w0,w1)=pl::window(s,&result[r]);
-        if w0>=delta && result[r].position>=ticks {
-            result[r].position-=ticks;result[r].length+=ticks;result[r].window=Some((w0-delta,w1));
+        let (w0,w1)=pl::play_window_for(s,&result[r]);
+        let rev=result[r].reversed() && pl::source_kind(s,result[r].source)==pl::PickKind::Audio;
+        if result[r].position>=ticks && if rev {
+            pl::clip_sample_ms(s,&result[r]).is_none_or(|end| w1+delta<=end+1e-9)
+        } else {
+            w0>=delta
+        } {
+            result[r].position-=ticks;result[r].length+=ticks;
+            result[r].window=Some(if rev {(w0,w1+delta)} else {(w0-delta,w1)});
         }
         result[l].set_fade_out(Some((ms,0.0)));result[r].set_fade_in(Some((ms,0.0)));
     }
@@ -135,8 +141,8 @@ pub fn used(s:&State,c:&Clip)->Vec<(u32,u32)> {
     sections(s,p).into_iter().filter_map(|piece| {
         let (a,b)=(c.position.max(piece.position),c.end().min(piece.end()));
         if a>=b || piece.source!=c.source {return None;}
-        let source=pl::window(s,c).0+pl::clip_to_src(s,c,(a-c.position) as f64);
-        let chosen=pl::window(s,&piece).0+pl::clip_to_src(s,&piece,(a-piece.position) as f64);
+        let source=pl::clip_source_at(s,c,f64::from(a));
+        let chosen=pl::clip_source_at(s,&piece,f64::from(a));
         ((source-chosen).abs()<0.05).then_some((a,b))
     }).collect()
 }
@@ -155,8 +161,8 @@ pub fn choose_range(s:&mut State,i:usize,(a,b):(u32,u32))->String {
     let missing:Vec<_>=sections(s,p).into_iter().filter(|piece|piece.end()>a&&piece.position<b).filter(|piece| {
         !pl::clips(s).iter().filter(|l|l.track!=p&&pl::source_kind(s,l.source)==PickKind::Audio&&l.source==piece.source&&l.position<piece.end()&&l.end()>piece.position).any(|l| {
             let start=l.position.max(piece.position);
-            let ls=pl::window(s,l).0+pl::clip_to_src(s,l,(start-l.position) as f64);
-            let ps=pl::window(s,piece).0+pl::clip_to_src(s,piece,(start-piece.position) as f64);
+            let ls=pl::clip_source_at(s,l,f64::from(start));
+            let ps=pl::clip_source_at(s,piece,f64::from(start));
             (ls-ps).abs()<0.05
         })
     }).collect();

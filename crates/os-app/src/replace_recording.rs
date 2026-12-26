@@ -198,14 +198,18 @@ fn edge(s: &State, c: &Clip) -> (f32, f32) {
 /// Only the cut edge gets a short fade. Outer fades, gain and other clip properties survive.
 fn trim(s: &State, c: &Clip, a: u32, b: u32) -> Clip {
     let mut part = c.clone();
-    let (left, right) = pl::window(s, c);
-    let at = |tick| left + pl::clip_to_src(s, c, f64::from(tick - c.position));
+    let (left, right) = pl::play_window_for(s, c);
+    let at = |tick| pl::clip_source_at(s, c, f64::from(tick));
     part.position = a;
     part.length = b - a;
-    part.window = Some((
-        if a == c.position { left } else { at(a) },
-        if b == c.end() { right } else { at(b) },
-    ));
+    part.window = Some(if c.reversed() && pl::source_kind(s, c.source) == pl::PickKind::Audio {
+        (at(b), at(a))
+    } else {
+        (
+            if a == c.position { left } else { at(a) },
+            if b == c.end() { right } else { at(b) },
+        )
+    });
     if a != c.position {
         part.set_fade_in(Some(edge(s, &part)));
     }

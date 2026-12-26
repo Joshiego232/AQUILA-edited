@@ -432,6 +432,59 @@ mod tests {
         assert_eq!((on(0), on(1)), (3, 1));
     }
 
+    /// The Playlist's own Slice, trims and Slip keep a reversed or pitched clip's content in place, as the engine
+    /// plays it: sliced pieces play what the whole clip played, and trims and Slip move the window by the clip's
+    /// direction and speed.
+    #[test]
+    fn playlist_slice_trims_and_slip_keep_reversed_and_pitched_content_in_place() {
+        let wav = ramp_wav("playlist-rev");
+        // 130 BPM at 96 PPQ: 13 ticks are 3000 frames.
+        let frames = |ticks: u32| (f64::from(ticks) * 48000.0 * 60.0 / 130.0 / 96.0).round() as usize;
+        for (rev, semis, trimmed) in CASES {
+            let what = format!("reversed {rev}, {semis:+} semitones, trimmed {trimmed}");
+            // Trims by the Playlist's own functions.
+            let mut app = ramp_app(&wav, rev, semis, trimmed);
+            assert_eq!(app.state.session.tempo(), 130.0);
+            let orig = clips(&app.state.session)[0].clone();
+            let whole = render(&app);
+            crate::playlist::resize_left(&mut app.state, 0, &orig, 13);
+            let left = clips(&app.state.session)[0].clone();
+            crate::playlist::resize_right(&mut app.state, 0, &left, left.length - 26);
+            let cut = render(&app);
+            let (a, b) = (frames(orig.position + 13), frames(orig.end() - 26));
+            let off = differ(&whole, &cut, a + 2..b - 2);
+            assert!(off.len() <= 2, "{what}, trimmed by the Playlist: {} frames differ, from {:?}", off.len(), off.first());
+            // Slip by the Playlist's own function.
+            let mut app = ramp_app(&wav, rev, semis, trimmed);
+            crate::playlist::slip(&mut app.state, 0, &orig, 13);
+            if !trimmed {
+                let w = clips(&app.state.session)[0].window.unwrap();
+                assert!(if rev { (w.1 - 1000.0).abs() < 1e-6 } else { w.0 == 0.0 }, "{what}, slipped by the Playlist: {w:?}");
+            } else {
+                let slipped = render(&app);
+                let d = frames(13);
+                let off = differ(&whole[..whole.len() - 2 * d], &slipped[2 * d..], frames(orig.position) + 2..frames(orig.end()) - d - 2);
+                assert!(off.len() <= 2, "{what}, slipped by the Playlist: {} frames differ, from {:?}", off.len(), off.first());
+            }
+            // Sliced by the Playlist's own Slice: each piece plays what the whole clip played there.
+            let mut app = ramp_app(&wav, rev, semis, trimmed);
+            crate::playlist::fit_audio(&mut app.state);
+            let whole = render(&app);
+            let (start, end) = (clips(&app.state.session)[0].position, clips(&app.state.session)[0].end());
+            let mut index = 0;
+            for tick in [start + (end - start) / 3, start + 2 * (end - start) / 3] {
+                index = crate::playlist::split(&mut app.state, index, tick)
+                    .unwrap_or_else(|| panic!("{what}, slice at {tick} of {start}..{end}"));
+            }
+            crate::playlist::fit_audio(&mut app.state);
+            let pieces = render(&app);
+            let n = clips(&app.state.session).len();
+            let off = differ(&whole, &pieces, 0..whole.len().max(pieces.len()) / 2);
+            assert!(off.len() <= 2 * n, "{what}, sliced by the Playlist: {} frames differ, from {:?}", off.len(), off.first());
+        }
+        let _ = std::fs::remove_file(&wav);
+    }
+
     /// Ctrl+Alt+Ins: the clip crossing the selection's start is sliced there and its right part moves right by the
     /// selection's length; the Edit menu lists it.
     #[test]

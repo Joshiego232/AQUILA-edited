@@ -449,20 +449,23 @@ fn rotate(s: &mut State, a: u32, b: u32, at: u32) -> Result<(), &'static str> {
             }
             let audio = source_kind(s, c.source) == PickKind::Audio;
             let (start, end) = (c.position, c.end());
-            let speed = if audio { audio_speed(s, c.source) } else { 1. };
-            let offset = c.window.map_or(0., |w| w.0);
-            let last = c.window.map(|w| w.1);
+            let rev = audio && c.reversed();
+            let (w0, w1) = play_window_for(s, c);
+            let span = clip_to_src(s, c, f64::from(cut - start));
             let j = split_at(s, i, cut);
             if audio {
                 let left = (seconds(cut) - seconds(start)) * 1000.;
                 let right = (seconds(end) - seconds(cut)) * 1000.;
-                let boundary = offset + left * speed;
                 let list = &mut arr_mut(s).clips;
-                list[i].window = Some((offset, boundary));
-                list[j].window = Some((
-                    boundary,
-                    last.unwrap_or(boundary + right * speed).max(boundary),
-                ));
+                if rev {
+                    let boundary = (w1 - span).max(w0).min(w1);
+                    list[i].window = Some((boundary, w1));
+                    list[j].window = Some((w0, boundary.max(w0)));
+                } else {
+                    let boundary = (w0 + span).min(w1).max(w0);
+                    list[i].window = Some((w0, boundary));
+                    list[j].window = Some((boundary, w1.max(boundary)));
+                }
                 list[i].set_fade_out(fade.then_some(((left * 0.5).min(5.) as f32, 0.)));
                 list[j].set_fade_in(fade.then_some(((right * 0.5).min(5.) as f32, 0.)));
             }

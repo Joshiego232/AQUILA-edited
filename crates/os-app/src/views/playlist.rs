@@ -2406,7 +2406,7 @@ fn waveform(ui: &mut Ui, s: &State, g: &PGeom, c: &Clip, ch: u16, body: Body, co
     let rev = c.reversed();
     let ppt = f64::from(g.ppt);
     let pitch_speed = crate::edit::playlist::clip_pitch_speed(&s.session, c);
-    let ms_per_tick = pl::clip_to_src(s, c, 1.0) * pitch_speed;
+    let ms_per_tick = pl::clip_to_src(s, c, 1.0);
     // By the Tempo track the ticks do not all go through as much of the sample.
     let tempo = pl::clip_tempo(s, c.source).map(|map| (map, 1000.0 * pl::audio_speed(s, c.source) * pitch_speed));
     // The sample's millisecond `d` px into the body, or `None` past the window.
