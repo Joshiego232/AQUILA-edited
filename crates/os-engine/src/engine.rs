@@ -1973,6 +1973,8 @@ pub struct Engine {
     capture_master_input: bool,
     /// The inserts whose sends to a track are kept apart from that track's own input: (the track, the inserts).
     capture_placed: Option<(usize, Vec<usize>)>,
+    /// True while diverted sends from placed inserts stay below `QUIET` during this tick.
+    placed_quiet: bool,
     capture_insert_output: bool,
     /// Plugin delay compensation: the pads not kept with the tracks, the head of the stream skipped, the values
     /// waiting for late audio (spec: audio/delay-compensation.md).
@@ -2797,6 +2799,7 @@ impl Engine {
             record: None,
             capture_master_input: false,
             capture_placed: None,
+            placed_quiet: true,
             capture_insert_output: false,
             pdc,
             main_unity: main_volume == os_model::Project::MAIN_VOLUME_DEFAULT,
@@ -5013,6 +5016,7 @@ impl Engine {
         }
         self.params.slot_window = Some((part.offset, end));
         let song = if part.held { part.song } else { part.song.advanced(part.offset as u64, self.rate) };
+        self.placed_quiet = true;
         self.mix(len, &song);
         self.out.clear();
         self.out.extend_from_slice(&self.bus[0][..len * 2]);
@@ -5043,7 +5047,7 @@ impl Engine {
             };
             let limit = (TAIL_LIMIT_SECONDS * f64::from(self.rate) / self.clock.samples_per_tick()) as u64;
             let hardware_quiet = self.exporting || !self.device_outputs.sounding(&self.bus);
-            part.quiet &= quiet && hardware_quiet;
+            part.quiet &= quiet && self.placed_quiet && hardware_quiet;
             if end == part.len && ((part.quiet && !self.sampler_pending()) || part.tick >= self.end_tick + limit) {
                 self.tail_done = true;
             }
@@ -6492,6 +6496,7 @@ impl Engine {
             };
             send_mix_audio(&mut self.tracks[t], &buf, silent, frames, self.rate, &mut self.pad_buf, &mut add);
             if apart.is_some() {
+                self.placed_quiet &= placed.iter().all(|s| s.abs() < QUIET);
                 placed.resize(frames * 2, 0.0);
                 self.capture_mix_track(t, frames, &placed);
             }
@@ -13045,6 +13050,46 @@ mod tests {
         let (silent_front, silent, _) = render(Some(0.), true);
         assert!(silent < 1e-6 && (silent_front - front).abs() < 1e-6, "a send at nothing is a sidechain only");
         assert!(render(Some(0.4), true).1 < 0.8 * own);
+    }
+
+    /// A placed insert's send no longer reaches the Master, so its effect tail still keeps rendering after the song ends.
+    #[test]
+    fn a_placed_inserts_effect_tail_keeps_rendering() {
+        use std::collections::VecDeque;
+        struct Echo(VecDeque<f32>);
+        impl crate::instrument::HostedEffect for Echo {
+            fn process_fx(&mut self, _: u32, left: &mut [f32], right: &mut [f32]) {
+                for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+                    let input = *l;
+                    self.0.push_back(input);
+                    let delayed = self.0.pop_front().unwrap_or(0.0);
+                    *l += delayed * 0.5;
+                    *r += delayed * 0.5;
+                }
+            }
+        }
+        let render = |placed: bool| {
+            let mut p = insert_project();
+            p.patterns[0].notes[0].length = 96;
+            let mut lib = SampleLibrary::default();
+            let mut e = Engine::new(&p, &mut lib, 48000, PlayMode::Pattern(1));
+            let delay = (e.frame_at_tick(e.end_tick()) as usize).max(24000);
+            e.set_effect(1, 0, std::sync::Arc::new(std::sync::Mutex::new(Echo(VecDeque::from(vec![0.0; delay])))));
+            if placed { e.capture_placed(0, vec![1]); }
+            e.set_track_capture(true);
+            let mut out = Vec::new();
+            while !e.render_ticks(64, &mut out) {}
+            let tracks = e.take_track_audio();
+            let end_frame = e.frame_at_tick(e.end_tick()) as usize;
+            let track = if placed { &tracks[1] } else { &tracks[0] };
+            let tail_peak = track.get(end_frame * 2..).unwrap_or(&[]).iter().fold(0f32, |m, v| m.max(v.abs()));
+            (track.len(), tail_peak, end_frame * 2)
+        };
+        let (plain_len, plain_tail, end_sample) = render(false);
+        let (placed_len, placed_tail, _) = render(true);
+        assert!(plain_len > end_sample && plain_tail > 0.01, "{plain_len} {end_sample} {plain_tail}");
+        assert_eq!(placed_len, plain_len);
+        assert!(placed_tail > 0.01, "tail was cut: {placed_tail}");
     }
 
     #[test]
