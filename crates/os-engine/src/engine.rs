@@ -3668,6 +3668,7 @@ impl Engine {
         // Delay compensation starts afresh: empty pads, the head of the stream skipped again (spec:
         // audio/delay-compensation.md "AQUILA").
         self.pdc.restart();
+        self.practice.reset();
         self.device_outputs.restart();
         for t in &mut self.tracks {
             t.pad.clear();

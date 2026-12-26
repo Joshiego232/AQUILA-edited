@@ -3,7 +3,8 @@
 // This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
 
 //! Pitch-preserving practice speed (0.50x to 1.50x) and whole-semitone key shift (-6 to +6) applied after the mix.
-//! Neutral `(1.0, 0)` costs nothing and passes every sample through bit-for-bit.
+//! All buffers and the stretcher are allocated in [`Practice::new`] so playback neither allocates nor drops memory.
+//! Neutral `(1.0, 0)` costs nothing and passes every sample through bit-for-bit once faded out.
 
 use std::sync::atomic::{AtomicI8, AtomicU16, Ordering};
 
@@ -47,32 +48,62 @@ impl Switch {
     }
 }
 
-/// Streaming time/pitch processor wrapping Signalsmith Stretch.
+/// Streaming time/pitch processor wrapping Signalsmith Stretch with pre-allocated buffers and 10 ms neutral crossfades.
 pub(crate) struct Practice {
     rate: u32,
-    stream: Option<os_dsp::stretch::Stream>,
-    active: bool,
-    phase: f64,
-    last_semi: i8,
+    stream: os_dsp::stretch::Stream,
+    lead: Vec<f32>,
+    dry: Vec<f32>,
     left: Vec<f32>,
     right: Vec<f32>,
+    fade_len: usize,
+    active: bool,
+    mix: f32,
+    mix_target: f32,
+    phase: f64,
+    last_semi: i8,
 }
 
 impl Practice {
     pub fn new(rate: u32) -> Self {
+        let rate = rate.max(1);
+        let mut stream = os_dsp::stretch::Stream::new(rate);
+        // Reserve one full second of stereo output (covers 0.5 s blocks even at 0.5x speed).
+        let max_out = (rate as usize).max(16384);
+        stream.reserve(max_out);
+        let lead = vec![0.0f32; stream.lead() * 2];
+        let fade_len = ((f64::from(rate) * 0.010).round() as usize).max(1);
         Self {
-            rate: rate.max(1),
-            stream: None,
+            rate,
+            stream,
+            lead,
+            dry: vec![0.0f32; max_out * 2],
+            left: vec![0.0f32; max_out],
+            right: vec![0.0f32; max_out],
+            fade_len,
             active: false,
+            mix: 0.0,
+            mix_target: 0.0,
             phase: 0.0,
             last_semi: 0,
-            left: Vec::new(),
-            right: Vec::new(),
         }
     }
 
     pub fn rate(&self) -> u32 {
         self.rate
+    }
+
+    /// Clears all buffered audio and stretcher state without releasing any allocation.
+    pub fn reset(&mut self) {
+        self.stream.reset();
+        self.dry.fill(0.0);
+        self.left.fill(0.0);
+        self.right.fill(0.0);
+        self.active = false;
+        self.mix = 0.0;
+        self.mix_target = 0.0;
+        self.phase = 0.0;
+        self.last_semi = 0;
     }
 
     pub fn process(&mut self, audio: &mut Vec<f32>, speed: f64, semitones: i8) {
@@ -81,42 +112,88 @@ impl Practice {
         }
         let speed = speed.clamp(0.5, 1.5);
         let semitones = semitones.clamp(-6, 6);
-        // Processing that does nothing must cost nothing and leave samples untouched.
-        if (speed - 1.0).abs() < 1e-6 && semitones == 0 {
-            if self.active {
-                self.stream = None;
-                self.active = false;
-                self.phase = 0.0;
-                self.last_semi = 0;
-            }
+        let neutral = (speed - 1.0).abs() < 1e-6 && semitones == 0;
+
+        // Idle neutral playback costs nothing and leaves samples untouched.
+        if neutral && !self.active {
             return;
         }
-        let stream = self.stream.get_or_insert_with(|| {
-            let mut st = os_dsp::stretch::Stream::new(self.rate);
-            let lead = vec![0.0f32; st.lead() * 2];
-            st.start(&lead, speed);
-            st
-        });
-        if !self.active || semitones != self.last_semi {
-            stream.set_transpose(2.0f64.powf(f64::from(semitones) / 12.0));
+
+        if !self.active {
+            // Entering practice mode from neutral: prime from pre-zeroed lead and fade in over 10 ms.
+            self.active = true;
+            self.mix = 0.0;
+            self.mix_target = 1.0;
+            self.phase = 0.0;
             self.last_semi = semitones;
+            self.stream.start(&self.lead, speed);
+            self.stream.set_transpose(2.0f64.powf(f64::from(semitones) / 12.0));
+        } else if neutral {
+            self.mix_target = 0.0;
+        } else {
+            self.mix_target = 1.0;
+            if semitones != self.last_semi {
+                self.stream.set_transpose(2.0f64.powf(f64::from(semitones) / 12.0));
+                self.last_semi = semitones;
+            }
         }
-        self.active = true;
+
         let in_frames = audio.len() / 2;
         self.phase += in_frames as f64 / speed;
-        let out_frames = self.phase.floor() as usize;
+        let out_frames = (self.phase.floor() as usize).min(self.left.len());
         self.phase -= out_frames as f64;
-        if self.left.len() < out_frames {
-            self.left.resize(out_frames, 0.0);
-            self.right.resize(out_frames, 0.0);
+        if out_frames == 0 {
+            audio.clear();
+            return;
         }
-        stream.process(audio, &mut self.left[..out_frames], &mut self.right[..out_frames]);
-        audio.clear();
-        audio.reserve(out_frames * 2);
-        for i in 0..out_frames {
-            audio.push(self.left[i]);
-            audio.push(self.right[i]);
+
+        let need_dry = self.mix < 1.0 || self.mix_target < 1.0;
+        if need_dry {
+            if in_frames == out_frames {
+                self.dry[..out_frames * 2].copy_from_slice(&audio[..out_frames * 2]);
+            } else {
+                let last = in_frames.saturating_sub(1);
+                let denom = out_frames.saturating_sub(1).max(1) as f64;
+                for i in 0..out_frames {
+                    let pos = i as f64 * last as f64 / denom;
+                    let idx = (pos.floor() as usize).min(last);
+                    let next = (idx + 1).min(last);
+                    let frac = (pos - idx as f64) as f32;
+                    self.dry[2 * i] = audio[2 * idx] + (audio[2 * next] - audio[2 * idx]) * frac;
+                    self.dry[2 * i + 1] = audio[2 * idx + 1] + (audio[2 * next + 1] - audio[2 * idx + 1]) * frac;
+                }
+            }
         }
+
+        self.stream.process(audio, &mut self.left[..out_frames], &mut self.right[..out_frames]);
+        audio.resize(out_frames * 2, 0.0);
+        if need_dry {
+            let step = 1.0 / self.fade_len as f32;
+            for i in 0..out_frames {
+                let m = self.mix;
+                audio[2 * i] = self.dry[2 * i] * (1.0 - m) + self.left[i] * m;
+                audio[2 * i + 1] = self.dry[2 * i + 1] * (1.0 - m) + self.right[i] * m;
+                if self.mix < self.mix_target {
+                    self.mix = (self.mix + step).min(self.mix_target);
+                } else if self.mix > self.mix_target {
+                    self.mix = (self.mix - step).max(self.mix_target);
+                }
+            }
+        } else {
+            for i in 0..out_frames {
+                audio[2 * i] = self.left[i];
+                audio[2 * i + 1] = self.right[i];
+            }
+        }
+
+        if neutral && self.mix <= 0.0 {
+            self.reset();
+        }
+    }
+
+    #[cfg(test)]
+    fn capacities(&self) -> (usize, usize, usize, usize) {
+        (self.lead.capacity(), self.dry.capacity(), self.left.capacity(), self.right.capacity())
     }
 }
 
@@ -149,6 +226,10 @@ mod tests {
         let mono: Vec<f32> = samples.chunks_exact(2).map(|f| f[0]).collect();
         let crossings: Vec<usize> = mono.windows(2).enumerate().filter(|(_, w)| w[0] <= 0.0 && w[1] > 0.0).map(|(i, _)| i).collect();
         (crossings.len() - 1) as f64 * f64::from(rate) / (crossings[crossings.len() - 1] - crossings[0]) as f64
+    }
+
+    fn max_step(samples: &[f32]) -> f32 {
+        samples.chunks_exact(2).map(|f| f[0]).collect::<Vec<_>>().windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max)
     }
 
     #[test]
@@ -187,5 +268,70 @@ mod tests {
         let target = 440.0 * 2.0f64.powf(5.0 / 12.0);
         let key_hz = freq(&shifted[shifted.len() / 2..shifted.len() * 3 / 4], rate);
         assert!((key_hz - target).abs() < 6.0, "key_hz={key_hz} target={target}");
+    }
+
+    #[test]
+    fn no_buffer_growth_over_200_blocks_with_speed_and_key_changes() {
+        let rate = 48000u32;
+        let mut p = Practice::new(rate);
+        let caps_before = p.capacities();
+        let mut buf = Vec::with_capacity(4096);
+        let buf_cap = buf.capacity();
+        let modes = [(1.0, 0), (0.5, 0), (0.75, 3), (1.0, -6), (0.85, 6), (1.0, 0)];
+        for i in 0..200 {
+            let (speed, semi) = modes[(i / 10) % modes.len()];
+            buf.clear();
+            for j in 0..512 {
+                let v = ((i * 512 + j) as f32 * std::f32::consts::TAU * 220.0 / rate as f32).sin() * 0.4;
+                buf.push(v);
+                buf.push(v);
+            }
+            p.process(&mut buf, speed, semi);
+            assert_eq!(p.capacities(), caps_before, "block {i} grew internal capacity");
+            assert_eq!(buf.capacity(), buf_cap, "block {i} grew audio buffer capacity");
+        }
+    }
+
+    #[test]
+    fn switching_between_neutral_and_active_fades_smoothly_without_clicks() {
+        let rate = 48000u32;
+        let mut p = Practice::new(rate);
+        let total = 4800usize;
+        let source: Vec<f32> = (0..total)
+            .flat_map(|i| {
+                let v = (i as f32 * std::f32::consts::TAU * 440.0 / rate as f32).sin() * 0.5;
+                [v, v]
+            })
+            .collect();
+        let plain_step = max_step(&source);
+        let mut out = Vec::new();
+        for (i, chunk) in source.chunks(512).enumerate() {
+            let mut b = Vec::with_capacity(2048);
+            b.extend_from_slice(chunk);
+            let (speed, semi) = if (2..6).contains(&i) { (0.5, 5) } else { (1.0, 0) };
+            p.process(&mut b, speed, semi);
+            out.extend(b);
+        }
+        let step = max_step(&out);
+        assert!(step <= plain_step * 2.5, "click detected: step={step} plain_step={plain_step}");
+        assert!(!p.active, "returned cleanly to neutral after fade-out");
+    }
+
+    #[test]
+    fn reset_clears_stream_so_silence_follows_stop() {
+        let rate = 48000u32;
+        let mut p = Practice::new(rate);
+        for _ in 0..8 {
+            let mut loud: Vec<f32> = (0..512).flat_map(|i| {
+                let v = (i as f32 * std::f32::consts::TAU * 440.0 / rate as f32).sin() * 0.7;
+                [v, v]
+            }).collect();
+            p.process(&mut loud, 0.5, 5);
+        }
+        p.reset();
+        let mut quiet = vec![0.0f32; 2048];
+        p.process(&mut quiet, 0.5, 5);
+        let peak = quiet.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        assert!(peak < 1e-6, "stale audio leaked after reset: peak={peak}");
     }
 }
