@@ -112,7 +112,7 @@ Tips pay for the tools AQUILA is developed with. They go to AQUILA's development
 
 - **Mixer** with buses, sends, sidechains, track routing and a quick sidechain helper.
 - **Channel strips** on every insert: low cut, gate, drive, EQ, compressor and de-esser.
-- **Effect chains**: 155 for voices, drums, basses, guitars, instruments, mixes and masters, and your own. A slot can hold a whole chain in a container with its own wet/dry.
+- **Effect chains**: 157 for voices, drums, basses, guitars, instruments, mixes and masters, and your own. A slot can hold a whole chain in a container with its own wet/dry.
 - **Immersive mix** with an ADM BWF master and a version for headphones.
 - **Mix Assistant** for gain staging and a first balance, and **Master Assistant** for guided mastering.
 - **Mix Lens** finds where two tracks, such as kick and bass, fight in the same low band at the same time, lets you hear that band, compares before and after at matched loudness, and applies a sidechained **Spectral Duck** in one Undo step.

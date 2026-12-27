@@ -112,7 +112,7 @@ Le mance pagano gli strumenti con cui AQUILA viene sviluppata. Vanno allo svilup
 
 - **Mixer** con bus, mandate, sidechain, routing delle tracce e un rapido aiuto per il sidechain.
 - **Channel strip** su ogni insert: low cut, gate, drive, EQ, compressore e de-esser.
-- **Catene di effetti**: 155 per voci, batteria, bassi, chitarre, strumenti, mix e master, più le tue. Uno slot può contenere un'intera catena in un contenitore con il proprio wet/dry.
+- **Catene di effetti**: 157 per voci, batteria, bassi, chitarre, strumenti, mix e master, più le tue. Uno slot può contenere un'intera catena in un contenitore con il proprio wet/dry.
 - **Mix immersivo** con un master ADM BWF e una versione per le cuffie.
 - **Mix Assistant** per il gain staging e un primo bilanciamento, e **Master Assistant** per il mastering guidato.
 - **Mix Lens** trova dove due tracce, come cassa e basso, si scontrano nella stessa banda bassa nello stesso momento, ti fa sentire quella banda, confronta prima e dopo alla stessa loudness e applica uno **Spectral Duck** in sidechain con un solo Annulla.
