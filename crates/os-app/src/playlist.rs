@@ -3134,6 +3134,10 @@ fn split_placements(s: &State, c: &Clip, tick: u32) -> (Clip, Clip) {
         left.window = Some((w0, w0 + cut));
         right.window = Some((w0 + cut, w1.max(w0 + cut)));
     }
+    if source_kind(s, c.source) == PickKind::Audio {
+        left.set_fade_out(None);
+        right.set_fade_in(None);
+    }
     (left, right)
 }
 

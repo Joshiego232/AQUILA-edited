@@ -432,6 +432,34 @@ mod tests {
         assert_eq!((on(0), on(1)), (3, 1));
     }
 
+    /// Cutting a faded audio clip leaves the fade-in on its first piece and the fade-out on its last, without
+    /// repeating either at the cut: the pieces play what the whole clip played.
+    #[test]
+    fn playlist_split_keeps_fades_only_on_the_outer_edges() {
+        let wav = ramp_wav("split-fades");
+        let mut app = ramp_app(&wav, false, 0, false);
+        crate::playlist::fit_audio(&mut app.state);
+        {
+            let c = &mut arr_mut(&mut app.state.session).clips[0];
+            c.set_fade_in(Some((200.0, 0.0)));
+            c.set_fade_out(Some((200.0, 0.0)));
+        }
+        let orig = clips(&app.state.session)[0].clone();
+        let whole = render(&app);
+        let cut = orig.position + orig.length / 2;
+        let right_index = crate::playlist::split(&mut app.state, 0, cut).expect("split in the middle");
+        let left = clips(&app.state.session)[0].clone();
+        let right = clips(&app.state.session)[right_index].clone();
+        assert_eq!(left.fade_in(), orig.fade_in(), "the first piece keeps the fade-in");
+        assert_eq!(left.fade_out(), None, "the first piece has no fade-out at the cut");
+        assert_eq!(right.fade_in(), None, "the second piece has no fade-in at the cut");
+        assert_eq!(right.fade_out(), orig.fade_out(), "the last piece keeps the fade-out");
+        let pieces = render(&app);
+        let off = differ(&whole, &pieces, 0..whole.len().max(pieces.len()) / 2);
+        assert!(off.len() <= 4, "{} frames differ, from {:?}", off.len(), off.first());
+        let _ = std::fs::remove_file(&wav);
+    }
+
     /// The Playlist's own Slice, trims and Slip keep a reversed or pitched clip's content in place, as the engine
     /// plays it: sliced pieces play what the whole clip played, and trims and Slip move the window by the clip's
     /// direction and speed.
