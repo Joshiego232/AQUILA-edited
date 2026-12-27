@@ -3391,9 +3391,12 @@ dependencies = [
 name = "ml-reference"
 version = "0.0.1"
 dependencies = [
+ "ebur128",
  "ml-mix-core",
  "nih_plug",
  "os-plugkit",
+ "realfft",
+ "serde_json",
 ]
 
 [[package]]

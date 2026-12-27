@@ -5,6 +5,7 @@
 #![allow(semicolon_in_expressions_from_non_local_macros)]
 #[cfg(not(feature = "linked"))]
 use nih_plug::prelude::*;
+pub mod matching;
 pub type Effect = ml_mix_core::reference::Reference;
 pub use ml_mix_core::reference::set_exporting;
 #[cfg(not(feature = "linked"))]
