@@ -6,16 +6,19 @@
 use crate::{app::{App,State},knobs::KnobId,history::{self,Snap}};
 pub const ROUTING_VISIBILITY: &str = "visible_rack-routing-menu";
 
-/// All selected instruments take the displayed destination. Validate the whole edit before recording it.
+/// All selected instruments take the displayed destination, or one each from it on (`spread`), with the mixer tracks
+/// that are missing added. Validate the whole edit before recording it.
 pub fn route(s: &mut State, rows: &[usize], destination: u16, spread: bool) -> Option<String> {
     let rows: Vec<_> = rows.iter().copied().filter(|&r| s.project.channels.get(r)
         .is_some_and(|c| c.kind != os_model::ChannelKind::Automation)).collect();
     if rows.is_empty() { return Some("Select an instrument or audio channel first.".into()); }
-    let max = crate::mixer::max_insert(&s.project);
+    let max = usize::from(crate::mixer::max_insert(&s.project));
+    let last = usize::from(destination) + if spread { rows.len() - 1 } else { 0 };
+    let missing = if last <= crate::send_to_mixer::MOST.into() && usize::from(destination) <= max { last.saturating_sub(max) } else { 0 };
     let mut edits = Vec::new();
     for (i, &r) in rows.iter().enumerate() {
         let dst = usize::from(destination) + if spread { i } else { 0 };
-        if dst > usize::from(max) || !s.project.mixer.iter().any(|m| usize::from(m.index) == dst && !m.clip_fx) {
+        if dst > max + missing || dst <= max && !s.project.mixer.iter().any(|m| usize::from(m.index) == dst && !m.clip_fx) {
             return Some("Not enough mixer tracks for this routing. Choose an earlier track or add inserts.".into());
         }
         let src = s.project.channels[r].mixer_track;
@@ -25,8 +28,17 @@ pub fn route(s: &mut State, rows: &[usize], destination: u16, spread: bool) -> O
         if src != dst as u16 { edits.push((r, src, dst as u16)); }
     }
     if edits.is_empty() { return None; }
-    history::record(s, "Route selected channels", Snap::Several(edits.iter().map(|&(r, src, _)| Snap::ChannelRoute(r, src)).collect()));
-    for (r, _, dst) in edits { s.project.channels[r].mixer_track = dst; }
+    const NAME: &str = "Route selected channels";
+    let set = |s: &mut State| for &(r, _, dst) in &edits { s.project.channels[r].mixer_track = dst; };
+    if missing > 0 {
+        crate::control::edit(s, NAME, crate::control::command::Region::Project, |s| {
+            crate::mixer::insert_tracks(s, None, missing as u16);
+            set(s);
+        });
+    } else {
+        history::record(s, NAME, Snap::Several(edits.iter().map(|&(r, src, _)| Snap::ChannelRoute(r, src)).collect()));
+        set(s);
+    }
     crate::attached_mixer::clear(s);
     s.piano.dirty = true;
     Some(format!("Routed {} channel(s) {} {}", rows.len(), if spread { "starting at" } else { "to" }, crate::mixer::name(s, destination)))
@@ -283,7 +295,11 @@ mod tests {
         assert_eq!(app.state.project,locked);assert_eq!(app.state.history.done(),count);
         crate::mixer::track_mut(&mut app.state,13).unwrap().edit_locked=false;
         let max=crate::mixer::max_insert(&app.state.project);
-        assert!(route(&mut app.state,&[0,1],max,true).unwrap().contains("Not enough"));assert_eq!(app.state.project,before);
+        route(&mut app.state,&[0,1],max,true);
+        assert_eq!(app.state.project.channels[..2].iter().map(|c|c.mixer_track).collect::<Vec<_>>(),[max,max+1],"the missing one is added");
+        assert_eq!(crate::mixer::inserts(&app.state),max+1);
+        history::undo(&mut app.state);assert_eq!(app.state.project,before);
+        assert!(route(&mut app.state,&[0,1],max+1,true).unwrap().contains("Not enough"));assert_eq!(app.state.project,before);
         // A control on an unselected channel edits only that channel.
         let third=rows(&app.state,2);assert_eq!(third,vec![2]);route(&mut app.state,&third,3,false);
         assert_eq!(app.state.project.channels[0].mixer_track,12);

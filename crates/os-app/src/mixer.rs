@@ -2421,32 +2421,32 @@ fn name_after(s: &mut State, t: u16, r: usize) {
 }
 
 /// The rack's selected channels (the piano roll's channel when none is selected), in rack order.
-fn selected_channels(s: &State) -> Vec<usize> {
+pub(crate) fn selected_channels(s: &State) -> Vec<usize> {
     let n = s.project.channels.len();
     let rows: Vec<usize> = s.rack.sel.iter().copied().filter(|&r| r < n).collect();
     if rows.is_empty() && s.selected_channel < n { vec![s.selected_channel] } else { rows }
 }
 
 /// Channel routing ▸ (spec: ui/mixer-track-commands.md §2): the selected channels go to `dst` (named after the first),
-/// or one per track from `dst` on (`spread`; channels past the last insert stay). `dst` becomes the current track.
+/// or one per track from `dst` on (`spread`, `send_to_mixer::send`). `dst` becomes the current track.
 pub fn route_channels(s: &mut State, dst: u16, spread: bool) -> Option<String> {
-    let rows = selected_channels(s);
+    use crate::send_to_mixer::{rows, send, Of};
+    if spread {
+        s.selected_mixer = dst;
+        return send(s, Of::Latest, true);
+    }
+    let rows = rows(s, Of::Latest);
     let first = *rows.first()?;
-    let max = inserts(s);
     let mut moved = 0;
-    for (k, &r) in rows.iter().enumerate() {
-        let t = if spread { dst + k as u16 } else { dst };
-        if t > max {
-            break;
-        }
-        if locked(s, t) || locked(s, s.project.channels[r].mixer_track) { continue; }
-        s.project.channels[r].mixer_track = t;
-        if spread || k == 0 {
-            name_after(s, t, r);
+    for &r in &rows {
+        if locked(s, dst) || locked(s, s.project.channels[r].mixer_track) { continue; }
+        s.project.channels[r].mixer_track = dst;
+        if moved == 0 {
+            name_after(s, dst, r);
         }
         moved += 1;
     }
-    if moved == 0 && (locked(s, dst) || rows.iter().any(|&r| locked(s, s.project.channels[r].mixer_track))) {
+    if moved == 0 {
         return Some(LOCK_MESSAGE.into());
     }
     s.mixer.sel.clear();
@@ -2456,38 +2456,6 @@ pub fn route_channels(s: &mut State, dst: u16, spread: bool) -> Option<String> {
         format!("Routed {} to {}", crate::rack::channel_name(s, first), name(s, dst))
     } else {
         format!("Routed {moved} channels")
-    })
-}
-
-/// Route to free mixer track (spec: ui/mixer-track-commands.md §1): a channel alone on its insert keeps it, the others
-/// move to the lowest insert no channel uses (a new track when none is free); the track is named after the channel
-/// and becomes the current one.
-pub fn route_free(s: &mut State, rows: &[usize]) -> Option<String> {
-    let mut last = None;
-    for &r in rows {
-        let Some(cur) = s.project.channels.get(r).map(|c| c.mixer_track) else { continue };
-        if locked(s, cur) { continue; }
-        let alone = cur != 0 && cur <= inserts(s) && !s.project.channels.iter().enumerate().any(|(i, c)| i != r && c.mixer_track == cur);
-        let t = if alone {
-            cur
-        } else {
-            match (1..=inserts(s)).find(|t| !locked(s, *t) && !s.project.channels.iter().any(|c| c.mixer_track == *t)) {
-                Some(t) => t,
-                None => add_track(s, None),
-            }
-        };
-        s.project.channels[r].mixer_track = t;
-        name_after(s, t, r);
-        last = Some((r, t));
-    }
-    let (r, t) = last?;
-    s.mixer.sel.clear();
-    s.selected_mixer = t;
-    changed(s);
-    Some(if rows.len() == 1 {
-        format!("Routed {} to {}", crate::rack::channel_name(s, r), name(s, t))
-    } else {
-        format!("Routed {} channels to free tracks", rows.len())
     })
 }
 
@@ -6315,7 +6283,7 @@ mod tests {
         a.state.rack.sel = [1, 3, 4].into_iter().collect();
         run(&mut a, MCmd::RouteChannels { dst: 15, spread: true });
         let tracks: Vec<u16> = a.state.project.channels.iter().map(|c| c.mixer_track).collect();
-        assert_eq!(tracks, vec![14, 15, 14, 16, 5], "past the last insert the channel stays");
+        assert_eq!(tracks, vec![14, 15, 14, 16, 17], "past the last insert one is added");
         assert_eq!((name(&a.state, 15), name(&a.state, 16)), ("Clap".to_string(), "Snare".to_string()));
         // Nothing selected in the rack: the piano roll's channel.
         a.state.rack.sel.clear();

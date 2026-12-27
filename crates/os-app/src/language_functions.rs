@@ -404,6 +404,8 @@ pub(super) fn text(language: usize, source: &str) -> &str {
         "Track number" => ["Numéro de piste", "Número de pista", "Spurnummer", "Número da faixa", "Numero di traccia"],
         "Type" => ["Type", "Tipo", "Typ", "Tipo", "Tipo"],
         "Mixer routing" => ["Routage vers le mixeur", "Enrutamiento al mezclador", "Mixer-Routing", "Roteamento do mixer", "Instradamento nel mixer"],
+        "Assign to free mixer track(s)" => ["Affecter à des pistes libres du mixeur", "Asignar a pistas libres del mezclador", "Freien Mixerspuren zuweisen", "Atribuir a faixas livres do mixer", "Assegna a tracce libere del mixer"],
+        "Assign from the selected mixer track on" => ["Affecter à partir de la piste du mixeur sélectionnée", "Asignar desde la pista del mezclador seleccionada", "Ab der gewählten Mixerspur zuweisen", "Atribuir a partir da faixa do mixer selecionada", "Assegna dalla traccia del mixer selezionata in poi"],
         "Assign selected to free mixer track(s)" => ["Affecter la sélection à des pistes libres du mixeur", "Asignar la selección a pistas libres del mezclador", "Auswahl freien Mixerspuren zuweisen", "Atribuir a seleção a faixas livres do mixer", "Assegna i selezionati a tracce libere del mixer"],
         "Select mixer tracks for the selected channels" => ["Sélectionner les pistes du mixeur des canaux choisis", "Seleccionar las pistas del mezclador de los canales elegidos", "Mixerspuren der gewählten Kanäle auswählen", "Selecionar as faixas do mixer dos canais escolhidos", "Seleziona le tracce mixer dei canali scelti"],
         "Selected channels" => ["Canaux sélectionnés", "Canales seleccionados", "Ausgewählte Kanäle", "Canais selecionados", "Canali selezionati"],

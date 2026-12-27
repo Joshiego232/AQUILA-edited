@@ -1205,6 +1205,10 @@ impl ApplicationHandler<ShellEvent> for Shell {
         }else if let Some((track,tick))=anchor.filter(|_|files.len()>1 &&
             files.iter().all(|p|crate::views::browser::file_icon(&p.to_string_lossy())==crate::icons::Icon::FileAudio)) {
             self.app.import_stems(files,track,tick);
+        } else if files.len()>1 && files.iter().all(|p|crate::views::browser::file_icon(&p.to_string_lossy())==crate::icons::Icon::FileAudio)
+            && self.app.drops_on_rack() {
+            let row=crate::views::rack::row_at(&self.app.state,self.app.mouse.1);
+            self.app.samples_to_rack(files.into_iter().map(|p|p.to_string_lossy().into_owned()).collect(),row);
         } else { for file in files {self.app.drop_file(file);} }
         self.step(el, false);
     }

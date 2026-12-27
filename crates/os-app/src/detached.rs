@@ -13,7 +13,7 @@ use crate::{app::{App,Win,Action},layout::{self,MainWin}};
 use os_ui::Canvas;
 use crate::{app::Scroll, help, views::settings::SAct};
 #[derive(Default)]
-pub struct Windows { header_samples:Option<(u16,Vec<String>)>, stems:Option<(u16,u32,Vec<std::path::PathBuf>)>, panes:Vec<Pane>, screens:Vec<[i32;4]>, main:Option<crate::app::ViewContext>, changed:bool, mixer_changed:bool, layout_generation:u64, last_palette:Option<std::sync::Arc<os_theme::Palette>> }
+pub struct Windows { header_samples:Option<(u16,Vec<String>)>, rack_samples:Option<(Option<usize>,Vec<String>)>, stems:Option<(u16,u32,Vec<std::path::PathBuf>)>, panes:Vec<Pane>, screens:Vec<[i32;4]>, main:Option<crate::app::ViewContext>, changed:bool, mixer_changed:bool, layout_generation:u64, last_palette:Option<std::sync::Arc<os_theme::Palette>> }
 struct Pane {
     kind:Win, window:Rc<Window>, surface:softbuffer::Surface<Rc<Window>,Rc<Window>>, canvas:Canvas,
     cursor: Option<crate::CursorStyle>,
@@ -305,6 +305,7 @@ impl Windows {
     pub fn flush_stems(&mut self,app:&mut App){
         if let Some((row,paths))=self.header_samples.take(){crate::playlist_tracks::drops::samples(app,paths,row);self.changed=true;}
         if let Some((track,tick,files))=self.stems.take(){app.import_stems(files,track,tick);self.changed=true;}
+        if let Some((row,paths))=self.rack_samples.take(){app.samples_to_rack(paths,row);self.changed=true;}
     }
     pub fn pane_window(&self, id: WindowId) -> Option<&Window> { self.panes.iter().find(|p| p.window.id() == id).map(|p| p.window.as_ref()) }
     pub fn browser_window(&self) -> Option<&Window> { self.panes.iter().find(|p| p.kind == Win::Browser).map(|p| p.window.as_ref()) }
@@ -690,6 +691,9 @@ impl Windows {
                 }else if p.kind==Win::Playlist && !app.modal_open() && crate::views::browser::file_icon(&path.to_string_lossy())==crate::icons::Icon::FileAudio
                     && let Some((track,tick))=app.playlist_drop_position(){
                     self.stems.get_or_insert_with(||(track,tick,Vec::new())).2.push(path);
+                }else if p.kind==Win::ChannelRack && app.drops_on_rack() && crate::views::browser::file_icon(&path.to_string_lossy())==crate::icons::Icon::FileAudio{
+                    let row=crate::views::rack::row_at(&app.state,app.mouse.1);
+                    self.rack_samples.get_or_insert_with(||(row,Vec::new())).1.push(path.to_string_lossy().into_owned());
                 }else{app.drop_file_at_plugin(path,None);}
             }
             _=>{}

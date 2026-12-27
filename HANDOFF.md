@@ -1779,3 +1779,21 @@ Da `5bff4410` in poi lavora una sola sessione. Tutto è nel ramo `prova/ricerca-
 - **Causa:** `sampler_param` mandava i cent (−100…100), ma il plug-in conta i valori a passi dal più basso: Fine tuning è 0…200. Zero cent finivano in fondo.
 - **Regola:** `set_param_named` vuole il valore nella scala di `ParamInfo`, che per i nostri parametri interi parte sempre da 0, anche quando il minimo del plug-in è negativo.
 - **Prova:** `a_samplers_fine_tuning_is_the_channels`, dal piano di controllo e nella finestra.
+
+## 48. Clip, tracce e canali al mixer in un colpo (Ctrl+L) — 27 dicembre 2026
+
+- **Da dove viene:** un utente con multitraccia da circa 50 file. Nell'arrangiamento Ctrl+L non c'era; col mixer davanti prendeva il canale scelto nel rack, che in una canzone nuova è ML Sampler. Più file lasciati insieme su ML Sampler finivano tutti lì dentro, uno sopra l'altro, e restava solo l'ultimo.
+- **Una regola sola** (`send_to_mixer.rs`) per i tasti e i menu di arrangiamento, rack e mixer; `mixer::route_free` non c'è più. `Of` dice che cosa si manda. `Of::Latest`, per i tasti del mixer, prende la scelta fatta per ultima fra arrangiamento e rack.
+- **Ctrl+L:** ognuno su una traccia del mixer sua, con nome e colore, da quella scelta nel mixer in poi (dalla prima, se è scelto il Master). Prende solo tracce mai toccate (`sample_route::unused`); chi è già solo sulla sua ci resta. **Maiusc+Ctrl+L:** tutti in fila, anche su tracce con effetti già pronti, mai dove c'è un altro suono. Le tracce che mancano si aggiungono, fino a 4093. Un solo annulla.
+- **Nel mixer** Ctrl+L manda invece tutta la scelta sulla traccia scelta, come in FL.
+- **Diverso dalla richiesta:** anche una cosa sola va sulla traccia scelta nel mixer solo se è libera, se no sulla prima libera dopo. La traccia appena usata resta quella scelta: mandandole una alla volta sarebbero finite tutte insieme.
+- **Arrangiamento:** una traccia intera dà il suo nome e il suo colore e, nell'aspetto Studio, resta legata alla traccia del mixer. Le riprese di una traccia vanno insieme (`comp` segue); una cartella vale le tracce che contiene. Restano dove sono le clip con effetti propri o ARA e le tracce bloccate o congelate.
+- **File lasciati insieme:** sull'arrangiamento un solo annulla; restano scelti e l'arrangiamento viene davanti, così il Ctrl+L dopo li prende. Sul rack un canale per file, e il primo riempie il campionatore sotto il puntatore se è vuoto. Non si apre nessuna finestra.
+- **"Route selected channels to consecutive mixer tracks..."** aggiunge le tracce che mancano, non rifiuta più.
+- **Prove:** in `send_to_mixer.rs`, con 60 tracce, annulla e ripeti, Legato nel piano roll, aspetto Studio, riprese, cartelle e file lasciati.
+
+## 49. Perché la 27.1 è ripartita — 27 dicembre 2026
+
+- **Intestazione:** `tools/ci/test.py`, nuovo di oggi, non cominciava con le tre righe del repository. Lo controlla `every_source_file_has_the_header` (pacchetto `watermark`). Le righe sono sempre quelle di Lemon Studio, con "AQUILA contributors" come titolare.
+- **Linux, chiusura:** un plug-in CLAP o VST3 lasciato andare mentre finisce il suo thread toglieva i suoi timer da una lista già distrutta (`os_host::runloop::remove`), e il programma si fermava con un errore. Ora `remove` lo sopporta. Prova: `a_timer_can_be_removed_as_its_thread_ends`, che senza la correzione si ferma allo stesso modo anche sul Mac.
+- **Regola:** prima di un giro su GitHub si provano qui anche gli altri pacchetti, con `catene-vocali/tutto-progetto.sh`. Fin qui si provavano solo `os-app` e `os-session`.

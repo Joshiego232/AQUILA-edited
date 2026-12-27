@@ -2277,6 +2277,8 @@ pub enum RCmd {
     /// Color selected ▸ All...: the palette for every selected channel.
     ColorAll,
     AssignFreeSel,
+    /// In a row from the selected mixer track on.
+    AssignFromSel,
     SelectMixerTracks,
     /// Change declicking for selected channels to ▸: declick mode 0..5 (spec: audio/declick.md).
     DeclickSel(u8),
@@ -2376,6 +2378,7 @@ pub(crate) fn default_options_menu(s: &State, x: f32, y: f32) -> Popup {
         ]),
         PItem::sub("Mixer routing",vec![
             off(it("Assign selected to free mixer track(s)",RCmd::AssignFreeSel).key("Ctrl+L"),none),
+            off(it(crate::send_to_mixer::FROM,RCmd::AssignFromSel).key("Shift+Ctrl+L"),none),
             off(it("Select mixer tracks for the selected channels",RCmd::SelectMixerTracks),none),
         ]),
         PItem::sub("Audio tools",vec![
@@ -2935,7 +2938,7 @@ pub fn mixer_menu(s: &State, r: usize, auto: Option<(u32, String, f64)>, x: f32,
     items.extend(crate::rack_controls::routing_items(s, r));
     items.extend(value_groups(s, None, Some(crate::typein::Target::RackTrack(r)), auto));
     items.push(PItem::sep());
-    items.push(it("Assign to free mixer track", RCmd::AssignFree(r)));
+    items.extend(crate::send_to_mixer::items(crate::send_to_mixer::Of::Channel(r)));
     Popup { x, y, items, sub: None, scroll: [0; 2], cascade: Vec::new() }
 }
 
@@ -3082,7 +3085,7 @@ pub fn run(app: &mut App, c: RCmd) -> Option<String> {
     // and Rotate record their own.
     let step = match c {
         RCmd::RandomColor(_) | RCmd::ColorRandom => Some("Channel color"),
-        RCmd::MixerReset(_) | RCmd::AssignFree(_) | RCmd::AssignFreeSel => Some("Channel mixer track"),
+        RCmd::MixerReset(_) | RCmd::AssignFree(_) | RCmd::AssignFreeSel | RCmd::AssignFromSel => Some("Channel mixer track"),
         RCmd::DeclickSel(_) | RCmd::TruncSel(_) | RCmd::CutItself(_) => Some("Channel settings"),
         RCmd::AddGroup | RCmd::DeleteGroup => Some("Channel group"),
         RCmd::Burn(_) => Some("Burn loops"),
@@ -3346,8 +3349,9 @@ fn run_now(app: &mut App, c: RCmd) -> Option<String> {
             s.piano.dirty = true;
             None
         }
-        RCmd::AssignFree(r) => crate::mixer::route_free(s, &[r]),
-        RCmd::AssignFreeSel => crate::mixer::route_free(s, &sel),
+        RCmd::AssignFree(r) => crate::send_to_mixer::send(s, crate::send_to_mixer::Of::Row(r), false),
+        RCmd::AssignFreeSel => crate::send_to_mixer::send(s, crate::send_to_mixer::Of::Channels, false),
+        RCmd::AssignFromSel => crate::send_to_mixer::send(s, crate::send_to_mixer::Of::Channels, true),
         RCmd::SelectMixerTracks => {
             if let Some(t) = sel.first().and_then(|&r| s.project.channels.get(r)).map(|c| c.mixer_track) {
                 s.selected_mixer = t;
@@ -3785,7 +3789,7 @@ pub fn key(app: &mut App, key: &winit::keyboard::Key, ctrl: bool, alt: bool) -> 
         Key::Character(c) if alt && !ctrl && letter(c, "z") => RCmd::ZipSel,
         Key::Character(c) if alt && !ctrl && letter(c, "u") => RCmd::UnzipAll,
         Key::Character(c) if alt && !ctrl && letter(c, "m") => RCmd::ShowMixer,
-        Key::Character(c) if ctrl && !alt && letter(c, "l") => RCmd::AssignFreeSel,
+        Key::Character(c) if ctrl && !alt && letter(c, "l") => if shift { RCmd::AssignFromSel } else { RCmd::AssignFreeSel },
         Key::Character(c) if ctrl && alt && !shift && letter(c, "r") => RCmd::Restretch,
         Key::Character(c) if ctrl && !alt && !shift && letter(c, "x") => RCmd::CutSel,
         Key::Character(c) if ctrl && !alt && !shift && letter(c, "c") => RCmd::CopySel,
@@ -4793,7 +4797,7 @@ mod tests {
         let clip=crate::playlist::clip_menu(&app.state,0,0.,0.);
         // Headers and separators are presentation, not menu commands.
         let actions = clip.items.iter().filter(|item| !item.head && !item.sep && !item.col);
-        assert!(actions.count() <= 24, "keep the top-level command list compact");
+        assert!(actions.count() <= 25, "keep the top-level command list compact");
         for cmd in [Cmd::ClipEffects(0),Cmd::ClipRoute(0),Cmd::SeparateStems(0),Cmd::AraMenu(0),Cmd::Warp(0),Cmd::ClipDelete(0)] {
             assert!(contains(&clip.items,&cmd));
         }

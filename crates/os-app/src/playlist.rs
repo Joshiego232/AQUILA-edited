@@ -478,6 +478,8 @@ pub enum Cmd {
     ClipColor(usize),
     ClipPreview(usize),
     ClipRoute(usize),
+    /// To mixer tracks of their own; `true`: in a row from the selected one on.
+    SendToMixer(crate::send_to_mixer::Of, bool),
     FitLoop(usize, crate::loop_fit::Fit),
     SeparateStems(usize),
     ExtractMidi(usize),
@@ -5559,6 +5561,7 @@ pub(crate) fn clip_menu_items(
             ]));
         }
         items.splice(4..4, clip_position_lock_item(i, false));
+        items.insert(2, PItem::sub("Mixer routing", crate::send_to_mixer::items(crate::send_to_mixer::Of::Clip(i))));
         items.extend([PItem::sep(), PItem::new("Delete", Cmd::ClipDelete(i))]);
         return items;
     }
@@ -5805,6 +5808,7 @@ pub(crate) fn default_track_menu(s: &State, t: u16, x: f32, y: f32) -> Popup {
         PItem::new("Rename...", Cmd::TrackRename(t)),
         PItem::new("Insert track above", Cmd::TrackInsert(t)),
         PItem::sub("Track mode", crate::track_links::mode_items(s, t, |m| Cmd::TrackMode(t, m))),
+        PItem::sub("Mixer routing", crate::send_to_mixer::items(crate::send_to_mixer::Of::Track(t))),
         PItem::sep(),
         PItem::new("Mute", Cmd::TrackMute(t)).mark(Mark::Check(!on)),
         PItem::new(if multiple { "Solo selected tracks" } else { "Solo" }, Cmd::TrackSolo(t))
@@ -9071,6 +9075,13 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             }
             return None;
         }
+        Cmd::SendToMixer(of, from) => {
+            if let Some(why) = crate::send_to_mixer::refused(&app.state, of) {
+                return Some(why.into());
+            }
+            return crate::control::edit_app(app, crate::send_to_mixer::NAME, crate::control::command::Region::Project,
+                |app| crate::send_to_mixer::send(&mut app.state, of, from));
+        }
         Cmd::ClipUnique(_) => {if let Err(e)=crate::ara::store(app){return Some(e);}},
         Cmd::CleanupAudio(i)=>{crate::clip_cleanup::request(app,i);return None;},
         Cmd::TeslaTool(i,tool)=>{crate::clip_cleanup::request_tool(app,i,tool);return None;},
@@ -10428,6 +10439,7 @@ pub fn key(app: &mut App, key: &winit::keyboard::Key, ctrl: bool, alt: bool) -> 
         // Performance mode, also with Shift (spec: ui/playlist.md, ui/performance-mode.md §1).
         Key::Character(c) if ctrl && !alt && c.eq_ignore_ascii_case("p") => Cmd::PerfToggle,
         Key::Character(c) if ctrl && shift && !alt && c.eq_ignore_ascii_case("b") => Cmd::CloneTracks,
+        Key::Character(c) if ctrl && !alt && c.eq_ignore_ascii_case("l") => Cmd::SendToMixer(crate::send_to_mixer::Of::Playlist, shift),
         Key::Character(c) if ctrl && alt && !shift && c.eq_ignore_ascii_case("g") => Cmd::MergeAutomation,
         Key::Character(c) if ctrl && !alt && c.eq_ignore_ascii_case("g") => Cmd::MergeClips(shift),
         Key::Character(c) if alt && !ctrl && shift && c.eq_ignore_ascii_case("t") => Cmd::AddSignature,

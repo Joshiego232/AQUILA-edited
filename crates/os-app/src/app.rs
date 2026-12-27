@@ -7346,16 +7346,20 @@ impl App {
     pub(crate) fn import_stems(&mut self,files:Vec<PathBuf>,track:u16,tick:u32){
         let placement_edge = self.playlist_placement_edge(self.mouse.0);
         let mut failures=Vec::new();let mut from=track;let mut selected=Vec::new();
+        let previous=self.state.history.begin_sequence();
         for path in &files {
             match crate::playlist::drop_audio_clip(&mut self.state,&path.to_string_lossy(),from,tick){
                 Ok(i)=>{from=crate::playlist::clips(&self.state)[i].track.saturating_add(1);selected.push(i);},
                 Err(reason)=>failures.push(format!("{}: {reason}",path.display())),
             }
         }
+        crate::history::end_sequence(&mut self.state,previous,"Import stems");
         if let Some(&i) = selected.first() {
             self.state.playlist.remember_edge_placement(placement_edge, i);
         }
         self.state.playlist.sel=selected;
+        // The next key is for what was dropped, whichever window was in front.
+        self.state.raise(Win::Playlist);
         self.state.message=Some(format!("Imported {} of {} stems{}",
             files.len()-failures.len(),files.len(),if failures.is_empty(){String::new()}else{format!(" — {}",failures.join(", "))}));
         self.invalidate();
@@ -7475,6 +7479,8 @@ impl App {
         s.message = Some(match crate::playlist::drop_audio_clip(s, &name, track, tick) {
             Ok(i) => {
                 s.playlist.remember_edge_placement(placement_edge, i);
+                s.playlist.sel = vec![i];
+                s.raise(Win::Playlist);
                 format!("Added audio clip {}", path.display())
             }
             Err(reason) => format!("{reason}: {}", path.display()),
@@ -7488,16 +7494,45 @@ impl App {
     /// file. Either channel reads the file's root note and beats (`rack::read_tags`). One history step, "Load channel
     /// sample(s)" (`history::load_sample`).
     pub(crate) fn sample_to_rack(&mut self, path: String, y: f32) {
-        let s = &self.state;
-        let hit = views::rack::row_at(s, y);
-        if let Some(row) = hit.filter(|&r| !s.session.project.channels[r].kind.is_sampler()) {
-            if let Some(accepted) = self.state.session.plugins.channel_file_drop(row, &crate::plugins::resolve_sample(&path)) {
+        self.samples_to_rack(vec![path], views::rack::row_at(&self.state, y));
+    }
+
+    /// Audio files dropped on rack row `hit`. Several get a channel each, all selected, in one history step: the first
+    /// fills a sampler that is still empty. They all went into the sampler under the pointer, ML Sampler in a new song,
+    /// and only the last one stayed.
+    pub(crate) fn samples_to_rack(&mut self, paths: Vec<String>, hit: Option<usize>) {
+        let several = paths.len() > 1;
+        let channels = &self.state.session.project.channels;
+        let plugin = hit.filter(|&r| !channels[r].kind.is_sampler());
+        let mut sampler = hit.filter(|&r| channels[r].kind.is_sampler() && !(several && channels[r].sample_path.is_some()));
+        let previous = several.then(|| self.state.history.begin_sequence());
+        let mut added = std::collections::BTreeSet::new();
+        for path in paths {
+            if let Some(row) = plugin
+                && let Some(accepted) = self.state.session.plugins.channel_file_drop(row, &crate::plugins::resolve_sample(&path)) {
                 self.sample_taken(row, &path, false, accepted);
-                return;
+                continue;
+            }
+            self.sample_to_channel(path, sampler.take());
+            added.insert(self.state.selected_channel);
+        }
+        if let Some(previous) = previous {
+            crate::history::end_sequence(&mut self.state, previous, crate::history::LOAD_SAMPLE);
+            if !added.is_empty() {
+                self.state.message = Some(format!("Added {} samples", added.len()));
+                self.state.rack.sel = added;
             }
         }
-        let row = hit.filter(|&r| self.state.session.project.channels[r].kind.is_sampler());
-        self.sample_to_channel(path, row);
+        self.state.raise(Win::ChannelRack);
+    }
+
+    /// Whether files dropped now land on the channel rack, not on a plug-in's window over it.
+    pub(crate) fn drops_on_rack(&self) -> bool {
+        #[cfg(any(windows, target_os = "macos"))]
+        if self.plugin_window_under_cursor().is_some() {
+            return false;
+        }
+        !self.modal_open() && self.top_hit(self.mouse.0, self.mouse.1).and_then(|h| h.win) == Some(Win::ChannelRack)
     }
 
     /// Sample `path` into sampler row `row`, or into a new Lemon Sampler channel at the bottom of the rack (`None`), named
@@ -29812,7 +29847,12 @@ app.state.cables.borrow_mut().animate(false);
         pl::run(&mut app, action);
         assert!(pl::clips(&app.state)[0].muted, "moved entry retains its live command");
         pl::run(&mut app, pl::Cmd::ClipMute(0));
+        // The new submenu is the list's last row.
+        app.state.settings.scroll = views::settings::content_h(&app.state);
+        frame(&mut app, &mut canvas, None);
         press(&mut app, &mut canvas, M::Dissolve(group));
+        app.state.settings.scroll = 0.;
+        frame(&mut app, &mut canvas, None);
         assert!(items(&app).iter().any(|it| it.cmd == pl::Cmd::ClipMute(0)));
         press(&mut app, &mut canvas, M::Undo);
         assert!(items(&app).iter().any(|it| it.label == "My tools"));

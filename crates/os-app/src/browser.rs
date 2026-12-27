@@ -877,7 +877,7 @@ impl App {
             }
             Item::Samples(paths)=>{
                 if let Some((track,tick))=spot{self.import_stems(paths.into_iter().map(Into::into).collect(),track,tick);}
-                else if win==Some(Win::ChannelRack){for path in paths{self.sample_to_channel(path,None);}}
+                else if win==Some(Win::ChannelRack){let row=crate::views::rack::row_at(s,y);self.samples_to_rack(paths,row);}
             }
             Item::Sample(path) => {
                 // The other selected samples go along: each on the next track down, or as the next channel (spec §12).
@@ -887,15 +887,15 @@ impl App {
                     s.message = Some(match pl::drop_audio_clip(s, &path, track, tick) {
                         Ok(i) => {
                             s.playlist.remember_edge_placement(placement_edge, i);
+                            s.playlist.sel = vec![i];
+                            s.raise(Win::Playlist);
                             format!("Added audio clip {name}")
                         }
                         Err(reason) => format!("{reason}: {name}"),
                     });
                 } else if win == Some(Win::ChannelRack) {
-                    self.sample_to_rack(path, y);
-                    for p in more {
-                        self.sample_to_rack(p, y);
-                    }
+                    let row = crate::views::rack::row_at(s, y);
+                    self.samples_to_rack(std::iter::once(path).chain(more).collect(), row);
                 }
             }
             Item::Generator(i) => {

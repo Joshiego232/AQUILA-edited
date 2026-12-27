@@ -301,6 +301,7 @@ mod misc;
 mod misc_page;
 mod typing_layout;
 mod sample_route;
+mod send_to_mixer;
 mod clip_normalize;
 mod clip_styles;
 mod immersive;

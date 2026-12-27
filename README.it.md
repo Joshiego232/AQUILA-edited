@@ -261,6 +261,7 @@ Su macOS, usa ⌘ al posto di Ctrl.
 | Ctrl+R / Ctrl+Shift+R / Ctrl+Shift+M | Esporta WAV / MP3 / MIDI |
 | Ctrl+B | Duplica la selezione |
 | Ctrl+Q / Ctrl+L / Ctrl+U | Quantizza / legato / chop (Piano roll) |
+| Ctrl+L / Ctrl+Shift+L | Clip, tracce o canali selezionati su tracce libere del mixer / in fila da quella selezionata |
 | Ctrl+T | Suona con la tastiera del computer |
 
 Ogni scorciatoia si può cambiare in Opzioni ▸ Controlli.
