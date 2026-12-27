@@ -204,6 +204,8 @@ pub enum RBox {
 pub struct RackUi {
     /// Selected channels (§8); the focused channel is `State::selected_channel`.
     pub sel: BTreeSet<usize>,
+    /// Somebody chose it: a new song has its first channel selected by itself.
+    pub picked: bool,
     pub filter: Filter,
     pub groups: Vec<Group>,
     pub zipped: BTreeSet<usize>,
@@ -296,6 +298,7 @@ impl Default for RackUi {
     fn default() -> Self {
         RackUi {
             sel: BTreeSet::from([0]),
+            picked: false,
             filter: Filter::Unsorted,
             groups: Vec::new(),
             zipped: BTreeSet::new(),
@@ -344,6 +347,7 @@ impl RackUi {
     pub fn select_only(&mut self, r: usize) {
         self.sel.clear();
         self.sel.insert(r);
+        self.picked = true;
     }
 
     /// Back to the defaults for a new or opened project (view options stay).

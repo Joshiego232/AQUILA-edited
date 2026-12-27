@@ -412,6 +412,72 @@ pub const CHORD_ENTRIES: i32 = 88;
 mod tests {
     use super::*;
 
+    /// The sampler reads what its channel holds, after every edit a client makes, its undo and its redo.
+    #[test]
+    fn a_sampler_follows_its_channel_through_undo_and_redo() {
+        use crate::control::{rpc, server::serve_tick, Level};
+        use serde_json::{json, Value};
+        let ask = |s: &mut crate::session::Session, method: &str, params: Value| {
+            let mut client = rpc::Client { name: "Test".into(), level: Level::Edit, saves: true, token: None };
+            let line = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string();
+            let answer: Value = serde_json::from_str(&rpc::rpc_line_in(s, &mut client, &line, 0, &mut rpc::Asks::default()).unwrap()).unwrap();
+            assert!(answer.get("error").is_none(), "{method}: {answer}");
+            for _ in 0..3 {
+                serve_tick(s);
+            }
+            answer["result"].clone()
+        };
+        // What the sampler of row `row` plays, as a channel's settings.
+        let plays = |s: &crate::session::Session, row: usize| {
+            let mut m = ChannelMisc::default();
+            for p in s.plugins.param_infos(row) {
+                crate::plugins::misc_param(&p.name, s.plugins.param_value(row, p.id).unwrap(), &mut m);
+            }
+            (m.root, m.fine, m.main_pitch, m.add_key)
+        };
+        let holds = |s: &crate::session::Session, row: usize| {
+            let m = s.project.channels[row].misc;
+            (m.root, m.fine, m.main_pitch, m.add_key)
+        };
+        let settings = crate::settings_file::SettingsStore::memory();
+        let mut s = crate::session::Session::new(crate::projects::test_project(), crate::transport::Transport::new(None), settings);
+        s.plugins = crate::plugins::Plugins::builtins();
+        let made = ask(&mut s, "apply", json!({"command": {"op": "add_channel", "name": "Tone"}}));
+        let channel = made["results"][0]["channel"].clone();
+        let row = s.project.channels.len() - 1;
+        for _ in 0..2000 {
+            serve_tick(&mut s);
+            if s.plugins.hosted.contains_key(&row) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!((plays(&s, row), holds(&s, row)), ((60, 0, true, false), (60, 0, true, false)), "a new channel");
+        let edits = [
+            json!({"op": "set_channel", "channel": channel, "cut": 1}),
+            json!({"op": "set_channel", "channel": channel, "swing": 0.5}),
+            json!({"op": "set_misc", "channel": channel, "values": {"fine": 30.0, "root": 48.0, "main_pitch": 0.0, "add_key": 1.0}}),
+            json!({"op": "set_channel", "channel": channel, "cut_by": 1}),
+            json!({"op": "set_misc", "channel": channel, "values": {"fine": -40.0}}),
+            json!({"op": "set_channel", "channel": channel, "truncate_swing": true}),
+        ];
+        let mut seen = vec![holds(&s, row)];
+        for e in &edits {
+            ask(&mut s, "apply", json!({"command": e}));
+            assert_eq!(plays(&s, row), holds(&s, row), "after {e}");
+            seen.push(holds(&s, row));
+        }
+        assert_eq!(seen.last().unwrap(), &(48, -40, false, true));
+        for (e, before) in edits.iter().zip(&seen).rev() {
+            ask(&mut s, "undo", Value::Null);
+            assert_eq!((plays(&s, row), holds(&s, row)), (*before, *before), "undone {e}");
+        }
+        for (e, after) in edits.iter().zip(&seen[1..]) {
+            ask(&mut s, "redo", Value::Null);
+            assert_eq!((plays(&s, row), holds(&s, row)), (*after, *after), "redone {e}");
+        }
+    }
+
     #[test]
     fn every_value_round_trips_through_the_model() {
         let mut misc = ChannelMisc::default();

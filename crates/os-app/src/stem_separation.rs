@@ -1363,14 +1363,10 @@ pub(crate) fn verify_packaged() {
 mod tests {
     use super::*;
     fn fixture() -> (App, PathBuf, usize) {
-        let dir = std::env::temp_dir().join(format!(
-            "lemon-stem-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        // The clock gives two tests that begin together the same number.
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!("lemon-stem-test-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let wav = dir.join("input.wav");
         let audio: Vec<f32> = (0..44100)

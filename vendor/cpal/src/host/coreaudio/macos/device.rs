@@ -28,6 +28,8 @@ use objc2_core_audio::{
     kAudioDevicePropertyDeviceUID, kAudioDevicePropertyLatency,
     kAudioDevicePropertyNominalSampleRate, kAudioDevicePropertySafetyOffset,
     kAudioDevicePropertyStreamConfiguration, kAudioDevicePropertyStreamFormat,
+    kAudioDevicePropertyTransportType, kAudioDeviceTransportTypeBluetooth,
+    kAudioDeviceTransportTypeBluetoothLE,
     kAudioObjectPropertyClass, kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal,
     kAudioObjectPropertyScopeInput, kAudioObjectPropertyScopeOutput, AudioClassID, AudioDeviceID,
     AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectID,
@@ -403,6 +405,34 @@ impl Device {
         status == 0 && class_id == kAudioAggregateDeviceClassID
     }
 
+    /// Whether the device is reached over Bluetooth, classic or low energy.
+    fn is_bluetooth(&self) -> bool {
+        let property_address = AudioObjectPropertyAddress {
+            mSelector: kAudioDevicePropertyTransportType,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain,
+        };
+        let mut transport: u32 = 0;
+        let mut data_size = size_of::<u32>() as u32;
+        // SAFETY: AudioObjectGetPropertyData is documented to write a UInt32 for the transport type.
+        let status = unsafe {
+            AudioObjectGetPropertyData(
+                self.audio_device_id,
+                NonNull::from(&property_address),
+                0,
+                null(),
+                NonNull::from(&mut data_size),
+                NonNull::from(&mut transport).cast(),
+            )
+        };
+        status == 0
+            && [
+                kAudioDeviceTransportTypeBluetooth,
+                kAudioDeviceTransportTypeBluetoothLE,
+            ]
+            .contains(&transport)
+    }
+
     fn description(&self) -> Result<crate::DeviceDescription, Error> {
         let name = get_device_name(self.audio_device_id).context("Failed to get device name")?;
 
@@ -423,6 +453,8 @@ impl Device {
         // Check if this is an aggregate device
         if self.is_aggregate_device() {
             builder = builder.interface_type(InterfaceType::Aggregate);
+        } else if self.is_bluetooth() {
+            builder = builder.interface_type(InterfaceType::Bluetooth);
         }
 
         Ok(builder.build())

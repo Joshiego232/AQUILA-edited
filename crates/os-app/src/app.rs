@@ -357,6 +357,7 @@ pub enum Action {
     /// What kind of track to add (`crate::new_tracks`).
     NewTracks,
     NewTrack(crate::new_tracks::Kind),
+    NewTrackNone,
     /// Karaoke (`crate::stage`).
     Stage(crate::stage::Act),
     /// Another track with the selected one's instrument and settings.
@@ -1461,6 +1462,8 @@ pub struct State {
     pub(crate) dock: crate::dock::Dock,
     /// The sheet that asks what a new track is (`crate::new_tracks`).
     pub(crate) new_tracks: bool,
+    /// This empty song was told to stay free: it asks no more how to start.
+    pub(crate) start_free: bool,
     /// Karaoke, while somebody is on its stage (`crate::stage`).
     pub(crate) stage: Option<Box<crate::stage::Stage>>,
     pub(crate) neon_3036: bool,
@@ -2337,6 +2340,7 @@ impl App {
                 lit_head: None,
                 dock: Default::default(),
                 new_tracks: false,
+                start_free: false,
                 stage: None,
                 playlist_brightness_preview: None,
                 plugdb: Default::default(),
@@ -3901,6 +3905,7 @@ impl App {
         s.events_back = None;
         s.piano.reset();
         s.playlist.reset();
+        s.start_free = false;
         s.dock.forget_cycle();
         s.session.history.reset();
         s.session.control.reset();
@@ -7334,13 +7339,14 @@ impl App {
         self.transport.preview_song(p);
     }
 
-    /// A file dropped on the window: audio onto the playlist becomes an audio clip; a project opens.
+    /// Where a sound let go now lands in the arrangement: the track, `TRACKS` under the last one while the mixer is
+    /// attached, and the time.
     pub(crate) fn playlist_drop_position(&self)->Option<(u16,u32)> {
         let (x,y)=self.mouse;
         let grid=self.pl_grid.filter(|g|g.contains(x,y))?;
         let geom=crate::playlist::PGeom::new(&self.state,grid);
-        if crate::attached_mixer::mirror_structure(&self.state) && y >= geom.y_of(crate::playlist::TRACKS) { return None; }
-        Some((geom.track_at(y),crate::playlist::snap_place(&self.state,&geom,geom.tick_at(x),self.alt)))
+        let track = if crate::attached_mixer::mirror_structure(&self.state) && y >= geom.y_of(crate::playlist::TRACKS) { crate::playlist::TRACKS } else { geom.track_at(y) };
+        Some((track,crate::playlist::snap_place(&self.state,&geom,geom.tick_at(x),self.alt)))
     }
 
     pub(crate) fn import_stems(&mut self,files:Vec<PathBuf>,track:u16,tick:u32){
@@ -7352,6 +7358,18 @@ impl App {
                 Ok(i)=>{from=crate::playlist::clips(&self.state)[i].track.saturating_add(1);selected.push(i);},
                 Err(reason)=>failures.push(format!("{}: {reason}",path.display())),
             }
+        }
+        // Stems come with a mixer track each. On its own a sound that lands on the Master stays there, as ever.
+        let s = &self.state;
+        let loose: Vec<usize> = selected.iter().copied().filter(|&i| {
+            matches!(crate::playlist::clips(s)[i].source, os_model::ClipSource::Channel(id) if s.project.channel(id).is_some_and(|ch| ch.mixer_track == 0))
+        }).collect();
+        if selected.len() > 1 && let Some(&first) = loose.first() && crate::prefs::check(&crate::prefs::ROUTE_RACK_SAMPLES) {
+            self.state.playlist.sel = loose;
+            crate::control::edit_app(self, "Import stems", crate::control::command::Region::Project, |app| {
+                app.state.selected_mixer = 0;
+                crate::send_to_mixer::send(&mut app.state, crate::send_to_mixer::Of::Clip(first), false)
+            });
         }
         crate::history::end_sequence(&mut self.state,previous,"Import stems");
         if let Some(&i) = selected.first() {
@@ -7414,7 +7432,7 @@ impl App {
                 self.state.selected_channel = row;
                 self.state.rack.select_only(row);
             }
-            let placement=if win==Some(Win::Playlist) && plugin.is_none(){self.playlist_drop_position()}else{None};
+            let placement=if win==Some(Win::Playlist) && plugin.is_none(){self.playlist_drop_position().filter(|(track,_)|*track<crate::playlist::TRACKS)}else{None};
             return self.midi_drop(path, row.is_some() || matches!(win,Some(Win::PianoRoll | Win::ChannelRack)),placement);
         }
         // A channel state adds its channel (spec: ui/plugin-window.md "Channel states").
@@ -7462,19 +7480,13 @@ impl App {
         if let Some(row)=crate::playlist_tracks::drops::header_at(self) {
             crate::playlist_tracks::drops::sample(self,path.to_string_lossy().into_owned(),row);return;
         }
-        let Some(grid) = self.pl_grid.filter(|g| g.contains(x, y)) else {
+        if self.pl_grid.is_none_or(|g| !g.contains(x, y)) {
             self.state.message = Some("Drop audio files on the arranger to add audio clips".into());
             return self.invalidate();
-        };
-        let placement_edge = self.playlist_placement_edge(x);
-        let s = &mut self.state;
-        let g = crate::playlist::PGeom::new(s, grid);
-        if crate::attached_mixer::mirror_structure(s) && y >= g.y_of(crate::playlist::TRACKS) {
-            s.message = Some("Add a linked track or drop the sample on an existing track".into());
-            return self.invalidate();
         }
-        let track = g.track_at(y);
-        let tick = crate::playlist::snap_place(s, &g, g.tick_at(x), self.alt);
+        let placement_edge = self.playlist_placement_edge(x);
+        let Some((track, tick)) = self.playlist_drop_position() else { return };
+        let s = &mut self.state;
         let name = path.to_string_lossy().into_owned();
         s.message = Some(match crate::playlist::drop_audio_clip(s, &name, track, tick) {
             Ok(i) => {
@@ -16064,6 +16076,7 @@ impl App {
             Action::PianoStudio(hit) => views::piano::studio::press(self, hit),
             Action::NewTracks => crate::new_tracks::open(self),
             Action::NewTrack(kind) => crate::new_tracks::choose(self, kind),
+            Action::NewTrackNone => crate::new_tracks::none(self),
             Action::Stage(act) => crate::stage::act(self, act),
             Action::PlDuplicateTrack => crate::new_tracks::duplicate(self),
             Action::BrowserMore => {

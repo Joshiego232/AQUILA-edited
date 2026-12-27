@@ -531,6 +531,13 @@ pub(crate) fn insert_pairs(s: &mut State, n: u16, count: u16, before: Option<u16
     Ok(insert)
 }
 
+/// Another linked track under the last one, with its mixer track: for a sound that is let go where there is none yet.
+pub(crate) fn row_below(s: &mut State) -> Option<u16> {
+    if !mirror_structure(s) { return None; }
+    insert_pairs(s, mixer::inserts(s) + 1, 1, None).ok()?;
+    Some(s.playlist.track)
+}
+
 pub fn insert_lane(s: &mut State, before: u16) -> Option<String> {
     if mirror_structure(s) {
         let row = (before < pl::TRACKS).then(|| lane_family(s, before).start);
@@ -762,6 +769,10 @@ pub fn piano(app:&mut App,row:u16,right_click:bool)->Option<String>{
     if !active(&app.state){return crate::playlist_tracks::piano(app,row,right_click);}
     let n=owner(&app.state,row)?;
     if right_click {
+        crate::playlist_tracks::open_instrument_menu(app, crate::plugin_menu::Target::LaneInstrument(n, row));
+        return None;
+    }
+    if crate::playlist_tracks::only_audio(&app.state, row) && instrument(&app.state, n).is_none() {
         crate::playlist_tracks::open_instrument_menu(app, crate::plugin_menu::Target::LaneInstrument(n, row));
         return None;
     }

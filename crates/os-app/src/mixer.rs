@@ -2430,13 +2430,13 @@ pub(crate) fn selected_channels(s: &State) -> Vec<usize> {
 /// Channel routing ▸ (spec: ui/mixer-track-commands.md §2): the selected channels go to `dst` (named after the first),
 /// or one per track from `dst` on (`spread`, `send_to_mixer::send`). `dst` becomes the current track.
 pub fn route_channels(s: &mut State, dst: u16, spread: bool) -> Option<String> {
-    use crate::send_to_mixer::{rows, send, Of};
+    use crate::send_to_mixer::{rows, send, Of, NOTHING};
     if spread {
         s.selected_mixer = dst;
         return send(s, Of::Latest, true);
     }
     let rows = rows(s, Of::Latest);
-    let first = *rows.first()?;
+    let Some(&first) = rows.first() else { return Some(NOTHING.into()) };
     let mut moved = 0;
     for &r in &rows {
         if locked(s, dst) || locked(s, s.project.channels[r].mixer_track) { continue; }

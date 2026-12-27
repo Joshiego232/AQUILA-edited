@@ -69,6 +69,8 @@ pub(crate) struct Stage {
     microphone: Option<crate::capture::Input>,
     /// The microphone's own stream, until a track records from it.
     stream: Option<crate::capture::InputStream>,
+    /// The microphone or the headphones are reached over the air: how late they are nobody tells.
+    air: bool,
     tune: u8,
     echo: u8,
     singer: u8,
@@ -112,6 +114,9 @@ const SINGERS: [f64; 3] = [0.0, 0.42, 0.8];
 /// Buffers while somebody sings: as short as a computer of today plays without a break.
 const BLOCK: u32 = 128;
 
+/// The microphone that was picked on the stage, by name.
+const PICKED: &str = "karaoke_microphone";
+
 /// `OPEN`'s name everywhere: the card of a new song, the function search.
 pub(crate) const NAME: &str = "Karaoke with Autotune";
 
@@ -139,7 +144,12 @@ pub(crate) fn act(app: &mut App, act: Act) {
         Act::Singer(v) => { if let Some(stage) = stage(app) { stage.singer = v.min(2); } singer(app); }
         Act::Key(delta) => { crate::practice::step_key(delta); sound(app); }
         Act::Microphone => microphones(app),
-        Act::Input(k) => { if let Some((_, input)) = inputs().into_iter().nth(k.into()) { listen_to(app, input); } }
+        Act::Input(k) => {
+            if let Some((name, input)) = inputs().into_iter().nth(k.into()) {
+                crate::prefs::set_text(PICKED, &name);
+                listen_to(app, input);
+            }
+        }
         Act::Words => words_menu(app),
         Act::Paste => {
             let text = crate::dialog::text::clipboard_text().unwrap_or_default();
@@ -169,7 +179,7 @@ fn enter(app: &mut App) {
     app.state.playlist.popup = None;
     if app.transport.state() != Moves::Stopped { app.act(Action::Stop); }
     let output = output(app);
-    app.state.stage = Some(Box::new(Stage { tune: 2, echo: 1, ears: ears(&output.0), output, low: 48.0, high: 72.0, ..Stage::default() }));
+    app.state.stage = Some(Box::new(Stage { tune: 2, echo: 1, ears: ears(&output.0, &over_air()), output, low: 48.0, high: 72.0, ..Stage::default() }));
     app.state.song_mode = true;
     if !crate::new_tracks::empty(&app.state) { arrive(app); }
 }
@@ -178,8 +188,13 @@ fn output(app: &App) -> (String, u32) {
     (app.transport.opened().map(|device| device.name).unwrap_or_default(), crate::transport::Transport::device_rate().unwrap_or(48_000))
 }
 
-/// A loudspeaker is heard by the microphone too: whoever has one hears the song and not himself, until he wants to.
-fn ears(output: &str) -> u8 {
+/// The sound devices over the air, by name.
+fn over_air() -> Vec<String> { crate::audio_cfg::wireless(&crate::audio_cfg::AudioCfg::current()) }
+
+/// A loudspeaker is heard by the microphone too, and over the air one's own voice comes too late to sing to: whoever has
+/// one of these hears the song and not himself, until he wants to.
+fn ears(output: &str, air: &[String]) -> u8 {
+    if air.iter().any(|name| name == output) { return 2; }
     let output = output.to_lowercase();
     let names = ["speaker", "altoparlant", "lautsprecher", "haut-parleur", "altavoc", "alto-falante", "スピーカー", "扬声器", "스피커"];
     if names.iter().any(|name| output.contains(name)) { 2 } else { 0 }
@@ -339,17 +354,28 @@ fn inputs() -> Vec<(String, crate::capture::Input)> {
     all
 }
 
-/// Opens the microphone: the one of the track that is there from before, the one that recorded last, or the first.
+/// The microphone to begin with: the one picked on the stage, else that of the track (`before`) or the one that recorded
+/// last, else the first. A wireless one only if it was picked or there is no other: as soon as it opens, its headset
+/// plays the song as a telephone would.
+fn microphone(all: &[(String, crate::capture::Input)], picked: Option<&str>, before: Option<crate::capture::Input>, air: &[String]) -> Option<crate::capture::Input> {
+    let wired = |input: &crate::capture::Input| !air.contains(&input.device);
+    let there = |input: &crate::capture::Input| all.iter().any(|(_, there)| there == input);
+    all.iter().find(|(name, _)| Some(name.as_str()) == picked).map(|(_, input)| input.clone())
+        .or_else(|| before.clone().filter(there).filter(wired))
+        .or_else(|| all.iter().map(|(_, input)| input).find(|input| wired(input)).cloned())
+        .or_else(|| before.filter(there))
+        .or_else(|| all.first().map(|(_, input)| input.clone()))
+}
+
+/// Opens the microphone (`microphone`).
 fn open_voice(app: &mut App) {
     if app.state.stage.is_none() || app.audio_rec.is_some() { return; }
     let name = Language::current().text("Karaoke voice");
     let insert = (1..=crate::mixer::inserts(&app.state)).find(|n| crate::mixer::name(&app.state, *n) == name);
     if let Some(stage) = stage(app) { stage.insert = insert; }
-    let all = inputs();
-    let input = insert.and_then(|insert| app.state.mixer.recording.inputs.get(&insert).cloned()).or_else(crate::capture::last_input)
-        .filter(|input| all.iter().any(|(_, there)| there == input))
-        .or_else(|| all.into_iter().next().map(|(_, input)| input));
-    let Some(input) = input else { return say(app, "Connect a microphone to sing") };
+    let before = insert.and_then(|insert| app.state.mixer.recording.inputs.get(&insert).cloned()).or_else(crate::capture::last_input);
+    let picked = crate::prefs::text(PICKED);
+    let Some(input) = microphone(&inputs(), picked.as_deref(), before, &over_air()) else { return say(app, "Connect a microphone to sing") };
     listen_to(app, input);
 }
 
@@ -358,7 +384,11 @@ fn listen_to(app: &mut App, input: crate::capture::Input) {
     crate::capture::set_last_input(&input);
     app.on_stage = true;
     if crate::audio_cfg::short(Some(BLOCK)) { app.transport.reopen(); }
-    if let Some(stage) = stage(app) { (stage.microphone, stage.stream) = (Some(input.clone()), None); }
+    let air = over_air();
+    if let Some(stage) = stage(app) {
+        (stage.microphone, stage.stream) = (Some(input.clone()), None);
+        stage.air = air.contains(&input.device) || air.contains(&stage.output.0);
+    }
     if let Some(insert) = app.state.stage.as_ref().and_then(|stage| stage.insert) {
         arm(app, insert, &input);
     } else if !input.asio && !crate::transport::is_headless() {
@@ -624,7 +654,11 @@ pub(crate) fn tick(app: &mut App) {
     if app.on_stage && !now.0.is_empty() && app.audio_rec.is_none() && app.state.stage.as_ref().is_some_and(|stage| stage.output != now) {
         let input = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone());
         if let Some(stage) = stage(app) {
-            if stage.output.0 != now.0 { stage.ears = ears(&now.0); }
+            if stage.output.0 != now.0 {
+                let air = over_air();
+                stage.ears = ears(&now.0, &air);
+                stage.air = air.contains(&now.0) || input.as_ref().is_some_and(|input| air.contains(&input.device));
+            }
             stage.output = now.clone();
         }
         if let Some(input) = input { live_voice::voice().start(&input, now.1, sound_of(&app.state)); }
@@ -743,35 +777,38 @@ pub(crate) fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) {
 
 fn head(ui: &mut Ui, s: &State, stage: &Stage, w: f32) {
     let language = Language::current();
-    let close = Rect::new(20.0, 18.0, 34.0, 34.0);
+    // Under the system's own window buttons, where the window has them.
+    let y = if cfg!(target_os = "macos") && s.studio { 30.0 } else { 18.0 };
+    let close = Rect::new(20.0, y, 34.0, 34.0);
     let hot = ui.hit(close, Action::Stage(Act::Open), language.text("Close"));
     ui.c.fill_circle(close.cx(), close.cy(), 17.0, LIGHT.with_alpha(if hot { 46 } else { 22 }));
     glyphs::draw(ui, &glyphs::CLOSE, close, 14.0, LIGHT);
     if crate::new_tracks::empty(s) { return; }
-    button(ui, Rect::new(66.0, 18.0, 96.0, 34.0), Act::Words, language.text("Words"), false);
+    button(ui, Rect::new(66.0, y, 96.0, 34.0), Act::Words, language.text("Words"), false);
     let name = title(s);
     ui.c.push_clip(Rect::new(w * 0.25, 0.0, w * 0.5, 70.0));
-    ui.c.text_center(Font::new(18).bold(), Rect::new(w * 0.25, 18.0, w * 0.5, 34.0), LIGHT.with_alpha(210), &name);
+    ui.c.text_center(Font::new(18).bold(), Rect::new(w * 0.25, y, w * 0.5, 34.0), LIGHT.with_alpha(210), &name);
     ui.c.pop_clip();
     let Some(input) = &stage.microphone else { return };
-    // How late it comes back, measured: whoever sees a large number has a Bluetooth headset on.
+    // How late it comes back, measured. What the air adds is not in it: there no number is right.
     let late = stage.now.delay * 1000.0;
+    let slow = stage.air || late > 35.0 && stage.ears != 2;
     let mut text = input.device.clone();
-    if late > 0.0 && stage.ears != 2 { text = format!("{text}  ·  {late:.0} ms"); }
+    if late > 0.0 && stage.ears != 2 && !stage.air { text = format!("{text}  ·  {late:.0} ms"); }
     let font = Font::new(14);
     let text = ui.c.shorten(font, &text, 300.0).into_owned();
     let wide = ui.c.text_width(font, &text) + 58.0;
-    let r = Rect::new(w - 20.0 - wide, 18.0, wide, 34.0);
+    let r = Rect::new(w - 20.0 - wide, y, wide, 34.0);
     let hot = ui.hit(r, Action::Stage(Act::Microphone), language.text("Microphone"));
     ui.c.fill_rrect(r, 17.0, LIGHT.with_alpha(if hot { 46 } else { 22 }));
     let level = (stage.now.level.max(1e-4).log10() * 20.0 + 50.0) / 50.0;
     ui.c.fill_circle(r.x + 20.0, r.cy(), 5.0 + 6.0 * level.clamp(0.0, 1.0), if stage.now.level > 0.98 { PINK } else { MINT }.with_alpha(220));
-    ui.c.text_mid(font, r.x + 38.0, r.cy(), if late > 35.0 && stage.ears != 2 { WARM } else { LIGHT }, &text);
-    if late > 35.0 && stage.ears != 2 {
+    ui.c.text_mid(font, r.x + 38.0, r.cy(), if slow { WARM } else { LIGHT }, &text);
+    if slow {
         let font = Font::new(13);
         let text = language.text("Wireless headphones are late: use a cable");
         let wide = ui.c.text_width(font, text);
-        ui.c.text_mid(font, w - 24.0 - wide, 66.0, WARM, text);
+        ui.c.text_mid(font, w - 24.0 - wide, y + 46.0, WARM, text);
     }
 }
 

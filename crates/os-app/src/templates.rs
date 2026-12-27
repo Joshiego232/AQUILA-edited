@@ -25,12 +25,14 @@ pub const EMPTY: &str = "Empty";
 pub const NO_TRACKS: &str = "Empty (no tracks)";
 /// The settings file's keys: the picked template and the project file last opened or saved.
 const TEMPLATE_KEY: &str = "default_template";
-/// Set once the user has picked a template, as the first start picks the factory one by itself.
+/// Set once the user has picked a template: what stands under `TEMPLATE_KEY` without it may be a program's own pick.
 const CHOSEN_KEY: &str = "default_template_chosen";
 const LAST_KEY: &str = "last_project";
 const FACTORY_CATEGORY: &str = "AQUILA";
 const LEGACY_FACTORY_CATEGORY: &str = "Lemon Studio";
 const FACTORY_NAME: &str = "Lemon Starter";
+/// ML Studio keeps its settings in the same folder, and picks its own template at its first start.
+const ML_STUDIO: (&str, &str) = ("ML Studio", "ML Mix Template");
 const FACTORY_BYTES: &[u8] = include_bytes!("../assets/templates/Lemon Starter.flp");
 
 fn legacy_starter(cat: &str, name: &str) -> bool {
@@ -62,8 +64,8 @@ fn legacy_factory_contents(path: &Path) -> bool {
     FACTORY_HASHES.iter().any(|(_, expected)| *expected == hash)
 }
 
-/// Install this custom build's factory template into the native user library once.
-/// Existing templates and explicit user choices, including Empty, are preserved.
+/// Install this custom build's factory template into the native user library once. It is there to be picked: a new song
+/// is empty. Existing templates and explicit user choices, including Empty, are preserved.
 pub(crate) fn install_factory_template() -> std::io::Result<()> {
     let Some(root) = root() else { return Ok(()) };
     let path = file_in(&root, FACTORY_CATEGORY, FACTORY_NAME);
@@ -86,11 +88,6 @@ pub(crate) fn install_factory_template() -> std::io::Result<()> {
                 }
             }
         }
-    } else {
-        crate::settings_file::write_all(&[
-            (TEMPLATE_KEY.into(), factory_pick),
-            ("startup_show_mixer".into(), "1".into()),
-        ]);
     }
     Ok(())
 }
@@ -159,9 +156,18 @@ pub fn scan(root: &Path) -> Vec<Category> {
         .collect()
 }
 
-/// The pick as kept: "Empty" or "<category>/<template>".
+/// The pick as kept: "Empty" or "<category>/<template>". Empty until the user picks: a template that a program put there
+/// by itself does not count.
 fn picked() -> String {
-    prefs::text(TEMPLATE_KEY).unwrap_or_else(|| EMPTY.into())
+    prefs::text(TEMPLATE_KEY).filter(|pick| !by_itself(pick)).unwrap_or_else(|| EMPTY.into())
+}
+
+/// Whether `pick` is a factory template that nobody asked for: an older version's first start took this program's, ML
+/// Studio's takes its own.
+fn by_itself(pick: &str) -> bool {
+    prefs::text(CHOSEN_KEY).is_none() && pick.split_once('/').is_some_and(|(cat, name)| {
+        legacy_starter(cat, name) || [(FACTORY_CATEGORY, FACTORY_NAME), ML_STUDIO].contains(&(cat, name))
+    })
 }
 
 fn find_template(pick: &str) -> Option<PathBuf> {
@@ -262,9 +268,9 @@ impl App {
     }
 
     /// A new song has no tracks yet: so chosen, or in the Studio skin, which asks how to go on, until the user picks a
-    /// template (the first start picks the factory one by itself).
+    /// template.
     fn starts_bare(&self) -> bool {
-        picked() == NO_TRACKS || (self.studio_skin() && prefs::text(CHOSEN_KEY).is_none() && picked() == format!("{FACTORY_CATEGORY}/{FACTORY_NAME}"))
+        picked() == NO_TRACKS || (self.studio_skin() && prefs::text(CHOSEN_KEY).is_none() && picked() == EMPTY)
     }
 
     /// FILE ▸ New with a template picked: the template opened as an untitled project (Save asks where), started now.
@@ -468,7 +474,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         TEST_DIR.with(|d| *d.borrow_mut() = Some(dir.clone()));
         install_factory_template().unwrap();
+        assert_eq!((prefs::text(TEMPLATE_KEY), name()), (None, EMPTY.to_string()), "it is there to be picked");
         let mut app = App::new(None);
+        app.set_template(&format!("{FACTORY_CATEGORY}/{FACTORY_NAME}"));
+        crate::settings_file::write("startup_show_mixer", "1");
         app.startup_project();
         assert_eq!(app.title(), "[Lemon Starter]");
         assert_eq!(app.state.tempo, 120.0);
@@ -586,6 +595,37 @@ mod tests {
             });
             assert_eq!(shown.as_deref(), Some("Basic with limiter"));
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A new song came from ML Studio's template, or from this program's: each wrote its own into the settings they
+    /// share. Nobody had asked for either.
+    #[test]
+    fn a_new_song_is_empty_until_a_template_is_picked() {
+        let dir = templates("untouched");
+        for (cat, own) in [(FACTORY_CATEGORY, FACTORY_NAME), ML_STUDIO, (LEGACY_FACTORY_CATEGORY, "Learning Starter")] {
+            let at = file_in(&dir, cat, own);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(&at, FACTORY_BYTES).unwrap();
+            let pick = format!("{cat}/{own}");
+            prefs::set_text(CHOSEN_KEY, "");
+            prefs::set_text(TEMPLATE_KEY, &pick);
+            assert_eq!((name(), file(), file_new_label()), (EMPTY.to_string(), None, "New (Empty)".to_string()), "{pick}");
+            let mut app = App::new(None);
+            app.set_design(os_theme::design::Design::Lemon, false);
+            for again in [false, true] {
+                if again { app.menu_item(0, crate::views::menus::FILE_NEW); } else { app.startup_project(); }
+                assert!(crate::new_tracks::empty(&app.state) && app.state.project.channels.is_empty() && !app.loading(), "{pick}");
+            }
+            assert_eq!(prefs::text(TEMPLATE_KEY).as_deref(), Some(pick.as_str()), "ML Studio's settings stay as they are");
+            // Picked by hand it counts.
+            app.set_template(&pick);
+            assert_eq!((name(), file()), (own.to_string(), Some(at)), "{pick}");
+        }
+        // What the user picked in ML Studio is a choice as well.
+        prefs::set_text(CHOSEN_KEY, "");
+        prefs::set_text(TEMPLATE_KEY, "Utility/Scoring");
+        assert_eq!(name(), "Scoring");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

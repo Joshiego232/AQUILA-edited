@@ -16,9 +16,41 @@ pub enum Command {
     Samples { paths: Vec<String>, row: u16, tick: u32, mode: u8 },
 }
 
+/// Audio stays audio, on a track with a mixer track of its own, until somebody wants it played by an instrument: not
+/// every recording is a sample for ML Sampler, which was what a track's head made of each.
 fn preference(attached: bool) -> u8 {
     crate::prefs::text(KEY).and_then(|v|v.parse().ok()).filter(|v|*v<4).unwrap_or_else(||
-        if attached && !crate::prefs::check(&crate::prefs::ATTACHED_DROPS) { 0 } else { 2 })
+        if attached && !crate::prefs::check(&crate::prefs::ATTACHED_DROPS) { 0 } else { 1 })
+}
+
+/// The next track under `from` without a clip or an instrument.
+fn below(s: &mut crate::app::State, from: u16) -> Option<u16> {
+    let taken: Vec<u16> = (0..pl::TRACKS).filter(|&row| {
+        crate::playlist_links::mode(s,row)==PlaylistTrackMode::Instrument
+            || super::owner(s,row).is_some_and(|n|mixer::locked(s,n))
+            || pl::track_info(s,row).is_some_and(|t|t.folder || t.comp.is_some())
+    }).collect();
+    pl::audio_drop_track(s,from,0,u32::MAX,&taken).or_else(||attached::row_below(s))
+}
+
+/// Several sounds let go on one track's head: the first is its own, the others go one under another, each on a track
+/// and, as audio tracks, on a mixer track of its own.
+fn stems(app: &mut App, paths: Vec<String>, row: u16, tick: u32, mode: u8) -> Option<String> {
+    let previous=app.state.history.begin_sequence();
+    let (total, mut from, mut made)=(paths.len(), row, Vec::new());
+    for path in paths {
+        let Some(target)=(if made.is_empty(){Some(row)}else{below(&mut app.state,from)}) else {break};
+        let before=pl::clips(&app.state).len();
+        run(app,Command::Sample{path,row:target,tick,mode});
+        if pl::clips(&app.state).len()==before {break;}
+        made.push(before);
+        from=target.saturating_add(1);
+    }
+    crate::history::end_sequence(&mut app.state,previous,"Drop samples on track header");
+    let count=made.len();
+    app.state.playlist.sel=made;
+    app.state.raise(Win::Playlist);
+    Some(format!("Imported {count} of {total} stems"))
 }
 
 pub fn menu(s: &crate::app::State) -> pl::PItem {
@@ -52,8 +84,10 @@ pub fn samples(app: &mut App, paths: Vec<String>, row: u16) {
     if paths.is_empty(){return;}
     let mode=preference(attached::active(&app.state));
     let tick=app.state.playlist.pos;
+    // An instrument's track keeps its instrument: audio goes on the next free one, as on the grid.
+    let row=if mode==1 && crate::playlist_links::mode(&app.state,row)==PlaylistTrackMode::Instrument {below(&mut app.state,row).unwrap_or(row)} else {row};
     if let Some(message)=blocked(app,row) { app.state.message=Some(message);return; }
-    if paths.iter().any(|path|app.state.playlist.wave(path).is_none()) { app.state.message=Some("Could not read one of the files as audio".into());return; }
+    if paths.iter().any(|path|app.state.playlist.wave_now(path).is_none()) { app.state.message=Some("Could not read one of the files as audio".into());return; }
     if mode==3 {
         let mut items=vec![pl::PItem::head("Drop sample on Playlist track")];
         items.extend(LABELS[..3].iter().enumerate().map(|(i,label)|pl::PItem::new(*label,
@@ -70,7 +104,7 @@ pub fn run(app: &mut App, command: Command) -> Option<String> {
         Command::Samples{paths,row,tick,mode} => {
             if paths.is_empty()||mode>2{return None;}
             if let Some(message)=blocked(app,row){return Some(message);}
-            if paths.iter().any(|p|app.state.playlist.wave(p).is_none()){return Some("Could not read one of the files as audio".into());}
+            if paths.iter().any(|p|app.state.playlist.wave_now(p).is_none()){return Some("Could not read one of the files as audio".into());}
             if mode==2&&app.state.project.patterns.iter().map(|p|p.number).max().unwrap_or(0) as usize+paths.len()>u16::MAX as usize{
                 return Some("No pattern number is available".into());
             }
@@ -80,6 +114,7 @@ pub fn run(app: &mut App, command: Command) -> Option<String> {
             if mode==1&&crate::playlist_links::mode(&app.state,row)==PlaylistTrackMode::Instrument{
                 return Some("Choose an empty or audio track for a linked audio drop".into());
             }
+            if mode<2&&paths.len()>1{return stems(app,paths,row,tick,mode);}
             let creates_output=mode>0&&super::owner(&app.state,row).is_none();
             if creates_output&&mixer::inserts(&app.state)>=4093{return Some("The mixer has reached its track limit".into());}
             let before=pl::capture(&app.state);let selected=app.state.selected_mixer;
@@ -98,7 +133,7 @@ pub fn run(app: &mut App, command: Command) -> Option<String> {
         Command::Preference(mode) => { crate::prefs::set_text(KEY,&mode.min(3).to_string());app.invalidate();None }
         Command::Sample{path,row,tick,mode} => {
             if let Some(message)=blocked(app,row) { return Some(message); }
-            if app.state.playlist.wave(&path).is_none() { return Some("Could not read the file as audio".into()); }
+            if app.state.playlist.wave_now(&path).is_none() { return Some("Could not read the file as audio".into()); }
             if mode==2 {
                 let Some(index)=app.plugins.available.iter().position(|p|p.desc.name==crate::plugins::LEMON_SAMPLER && crate::project_plugins::is_builtin(&p.desc)) else {return Some("ML Sampler is not available".into());};
                 return instrument(app,index,row,tick,Some(path));
@@ -321,11 +356,10 @@ mod tests {
         }
     }
     #[test]
-    fn default_header_sample_is_playable_and_records_midi_on_its_lane() {
+    fn a_header_sample_as_an_instrument_is_playable_and_records_midi_on_its_lane() {
         use crate::{record::Extra,step_edit::Src};
         let _mode=MODE.lock().unwrap_or_else(|e|e.into_inner());
-        crate::prefs::set_text(KEY,"");
-        assert_eq!(preference(false),2);
+        crate::prefs::set_text(KEY,"2");
         let path=wav();
         for attached_view in [false,true] {
             let mut a=app();
@@ -336,7 +370,7 @@ mod tests {
             a.mouse=(header.cx(),header.cy());
             if attached_view {a.drop_file_at_plugin(path.clone(),None);}
             else {a.browser_drop(crate::views::browser::Item::Sample(path.to_string_lossy().into_owned()),true);}
-            assert!(a.state.playlist.popup.is_none(),"default drop needs no chooser");
+            assert!(a.state.playlist.popup.is_none(),"it needs no chooser");
             let ch=a.state.selected_channel;
             assert_eq!(super::super::header_instrument(&a.state,row),Some(ch));
             assert_eq!(a.state.project.channels[ch].kind,os_model::ChannelKind::Sampler);
@@ -415,6 +449,55 @@ mod tests {
                 }
             }
         }
+    }
+    /// Each recording dropped on a track's head became an ML Sampler with a pattern. It stays audio, and several are
+    /// stems: a track and a mixer track each, in one step.
+    #[test]
+    fn audio_on_a_header_stays_audio_with_a_mixer_track_each() {
+        use std::collections::BTreeSet;
+        let _mode=MODE.lock().unwrap_or_else(|e|e.into_inner());
+        crate::prefs::set_text(KEY,"");
+        let paths:Vec<String>=(0..4).map(|_|wav().to_string_lossy().into_owned()).collect();
+        for attached_view in [false,true] {
+            assert_eq!(preference(attached_view),1);
+            let mut a=app();
+            if attached_view {attached::toggle(&mut a);}
+            let mut canvas=os_ui::Canvas::new(1600,1000,1.).unwrap();a.paint(&mut canvas,None);
+            let header=a.hits.iter().find(|h|h.action==Action::PlHeader(2)).unwrap().rect;
+            a.mouse=(header.cx(),header.cy());
+            let before=a.state.project.clone();
+            a.browser_drop(crate::views::browser::Item::Samples(paths.clone()),true);
+            assert!(a.state.playlist.popup.is_none()&&a.state.session.pending_open.is_none());
+            assert_eq!(a.state.message.as_deref(),Some("Imported 4 of 4 stems"));
+            let s=&a.state;
+            assert_eq!((pl::clips(s).len(),pl::clips(s)[0].track,s.playlist.sel.len()),(4,2,4));
+            let (mut tracks,mut inserts)=(BTreeSet::new(),BTreeSet::new());
+            for clip in pl::clips(s) {
+                let ClipSource::Channel(id)=clip.source else {panic!("{:?}",clip.source)};
+                let channel=s.project.channel(id).unwrap();
+                assert_eq!(channel.kind,os_model::ChannelKind::AudioClip);
+                assert_eq!(super::super::owner(s,clip.track),Some(channel.mixer_track));
+                assert!(channel.mixer_track>0&&inserts.insert(channel.mixer_track)&&tracks.insert(clip.track));
+            }
+            assert_eq!(s.project.channels.iter().filter(|c|c.kind.is_sampler()&&c.kind!=os_model::ChannelKind::AudioClip).count(),1,"the new song's own");
+            let after=a.state.project.clone();
+            crate::history::undo(&mut a.state).unwrap();assert_eq!(a.state.project,before,"attached {attached_view}");
+            crate::history::redo(&mut a.state).unwrap();assert_eq!(a.state.project,after,"attached {attached_view}");
+        }
+        // An instrument's track keeps its instrument: the audio goes under it.
+        let mut a=app();
+        run(&mut a,Command::Sample{path:paths[0].clone(),row:2,tick:0,mode:2});
+        a.state.pending_open=None;
+        let instrument=super::super::header_instrument(&a.state,2);
+        sample(&mut a,paths[1].clone(),2);
+        assert_eq!(super::super::header_instrument(&a.state,2),instrument);
+        assert!(instrument.is_some()&&a.state.session.pending_open.is_none());
+        let clip=pl::clips(&a.state).last().unwrap();
+        assert_eq!((clip.track,pl::source_kind(&a.state,clip.source)),(3,pl::PickKind::Audio));
+        // Its piano roll button asks for an instrument there, and puts none by itself.
+        let channels=a.state.project.channels.len();
+        super::super::piano(&mut a,3,false);
+        assert_eq!(a.state.project.channels.len(),channels);
     }
     #[test]
     fn workflow_header_drop_cancel_locks_and_destinations() {

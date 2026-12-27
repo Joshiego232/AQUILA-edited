@@ -840,8 +840,10 @@ impl App {
         // Snapped playlist position under the mouse.
         let spot = grid.and_then(|grid| {
             let g = pl::PGeom::new(s, grid);
-            if crate::attached_mixer::mirror_structure(s) && y >= g.y_of(pl::TRACKS) { return None; }
-            Some((g.track_at(y), pl::snap_place(s, &g, g.tick_at(x), alt)))
+            // Under the last track of the attached mixer: a sound brings one with it, all else needs one that is there.
+            let below = crate::attached_mixer::mirror_structure(s) && y >= g.y_of(pl::TRACKS);
+            if below && !matches!(item, Item::Sample(_) | Item::Samples(_)) { return None; }
+            Some((if below { pl::TRACKS } else { g.track_at(y) }, pl::snap_place(s, &g, g.tick_at(x), alt)))
         });
         match item {
             Item::Pattern(n) => {

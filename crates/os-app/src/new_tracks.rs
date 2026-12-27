@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
 
-//! What a new track is. A song without tracks offers the kinds in the middle of the arrangement, and the + over the
-//! tracks' heads offers them on a sheet. Each kind leaves the track ready: an instrument with a pattern that already
+//! What a new track is. A song without tracks offers the kinds in the middle of the arrangement, until one of them or
+//! none is chosen or something is dropped there, and the + over the tracks' heads offers them on a sheet. Each kind leaves the track ready: an instrument with a pattern that already
 //! stands in the song and is open in the piano roll, drums the same in the step sequencer, a voice or an instrument to
 //! record with its channel and input, a file as a clip.
 
@@ -37,6 +37,17 @@ pub(crate) fn empty(s: &State) -> bool {
 pub(crate) fn open(app: &mut App) {
     app.state.new_tracks = !app.state.new_tracks;
     app.invalidate();
+}
+
+/// None of the kinds: the empty arrangement stays free until another song.
+pub(crate) fn none(app: &mut App) {
+    app.state.start_free = true;
+    app.invalidate();
+}
+
+/// Whether an empty song asks how to go on: not over what is just being dragged to it.
+fn asks(s: &State) -> bool {
+    empty(s) && !(s.new_tracks || s.start_free || s.sample_drop.active() || s.browser_drag.is_some())
 }
 
 /// The colour a new track comes with in the Studio skin, unlike its neighbours'.
@@ -338,16 +349,24 @@ fn cards(ui: &mut Ui, x: f32, y: f32, across: usize) {
     }
 }
 
-/// In the middle of an arrangement without tracks.
+/// In the middle of an arrangement without tracks, with the way past them under the cards.
 pub(crate) fn welcome(ui: &mut Ui, s: &State, area: Rect) {
-    let (across, wide, tall) = grid(area.w);
-    if s.new_tracks || area.w < wide + 24.0 || area.h < tall + 24.0 { return; }
+    const NONE: f32 = 34.0;
+    let (across, wide, cards_h) = grid(area.w);
+    let tall = cards_h + 18.0 + NONE;
+    if !asks(s) || area.w < wide + 24.0 || area.h < tall + 24.0 { return; }
     let (x, y) = ((area.cx() - wide / 2.0).round(), (area.cy() - tall / 2.0).round());
     if area.h > tall + 110.0 {
         let title = Language::current().text("How do you want to start?");
         ui.c.text_center(Font::new(22).bold(), Rect::new(area.x, y - 56.0, area.w, 30.0), ui.t.text, title);
     }
     cards(ui, x, y, across);
+    let (t, text, font) = (ui.t, Language::current().text("None of these"), Font::new(14).bold());
+    let w = (ui.c.text_width(font, text) + 44.0).round();
+    let r = Rect::new((area.cx() - w / 2.0).round(), y + tall - NONE, w, NONE);
+    let hot = ui.hit(r, Action::NewTrackNone, text);
+    ui.c.fill_rrect(r, NONE / 2.0, if hot { t.button_hi } else { t.button });
+    ui.c.text_center(font, r, if hot { t.glyph } else { t.text }, text);
 }
 
 /// The sheet under the + of the tracks' heads.
@@ -400,6 +419,131 @@ mod tests {
         app.paint(&mut c, None);
         assert!(app.state.new_tracks);
         for (kind, ..) in KINDS { place(&app, kind); }
+    }
+
+    fn asked(app: &App) -> bool {
+        app.hits.iter().any(|h| matches!(h.action, Action::NewTrack(_) | Action::NewTrackNone))
+    }
+
+    fn click(app: &mut App, x: f32, y: f32) {
+        app.mouse_move(x, y);
+        app.mouse_down();
+        app.mouse_up();
+    }
+
+    #[test]
+    fn none_of_these_leaves_the_arrangement_free_until_another_song() {
+        let (mut app, _) = studio();
+        // In a window of any size: the way past the cards is there wherever they are.
+        for (w, h) in [(1600, 1000), (1280, 760), (1024, 640), (900, 560)] {
+            let mut c = Canvas::new(w, h, 1.0).unwrap();
+            app.paint(&mut c, None);
+            if !asked(&app) { continue; }
+            let grid = app.pl_grid().unwrap();
+            let none = app.hits.iter().rev().find(|h| h.action == Action::NewTrackNone).expect("a way past them").rect;
+            assert!(none.bottom() <= grid.bottom() && none.x >= grid.x, "{w} x {h}");
+            for (kind, ..) in KINDS {
+                let card = place(&app, kind);
+                assert!(card.y >= grid.y && card.bottom() < none.y, "{w} x {h}");
+            }
+        }
+        let mut c = Canvas::new(1600, 1000, 1.0).unwrap();
+        app.paint(&mut c, None);
+        if let Ok(out) = std::env::var("AQUILA_P2_SHOT") {
+            let _ = std::fs::create_dir_all(&out);
+            c.pixmap.save_png(std::path::Path::new(&out).join("start.png")).unwrap();
+        }
+        let none = app.hits.iter().rev().find(|h| h.action == Action::NewTrackNone).unwrap().rect;
+        click(&mut app, none.cx(), none.cy());
+        app.paint(&mut c, None);
+        assert!(!asked(&app) && empty(&app.state));
+        // The + has them still.
+        app.act(Action::NewTracks);
+        app.paint(&mut c, None);
+        for (kind, ..) in KINDS { place(&app, kind); }
+        app.act(Action::NewTracks);
+        app.paint(&mut c, None);
+        assert!(!asked(&app));
+        // Another song asks again.
+        app.start_no_tracks();
+        app.paint(&mut c, None);
+        assert!(asked(&app));
+    }
+
+    /// A sound let go on an empty song was refused with the mixer attached, and in any song that was still loading its
+    /// plug-ins, "could not read the file": the cards stayed as if nothing had been dropped.
+    #[test]
+    fn a_sound_dropped_on_an_empty_song_is_its_first_track() {
+        use crate::views::browser::Item;
+        let dir = tempfile::tempdir().unwrap();
+        let paths: Vec<String> = (1..=3).map(|k| {
+            let path = dir.path().join(format!("Loop {k}.wav"));
+            os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&path).unwrap(), 48_000, &[0.2; 48_000 * 2]).unwrap();
+            path.to_string_lossy().into_owned()
+        }).collect();
+        for how in 0..12 {
+            let (attached, loading, way) = (how % 2 == 1, how / 2 % 2 == 1, how / 4);
+            let (mut app, mut c) = studio();
+            if attached { crate::attached_mixer::toggle(&mut app); }
+            app.paint(&mut c, None);
+            app.state.playlist.wave_wait = loading;
+            let (card, grid) = (place(&app, Kind::Drums), app.pl_grid().unwrap());
+            // On a card, or beside them.
+            app.mouse = if loading { (card.cx(), card.cy()) } else { (grid.x + 40.0, grid.bottom() - 30.0) };
+            let before = app.state.project.clone();
+            // Its disk was away when it was looked for first.
+            if way == 1 { app.state.playlist.waves.borrow_mut().insert(paths[0].clone(), None); }
+            match way {
+                0 => app.browser_drop(Item::Sample(paths[0].clone()), true),
+                1 => app.drop_file(paths[0].clone().into()),
+                _ => app.browser_drop(Item::Samples(paths.clone()), true),
+            }
+            app.paint(&mut c, None);
+            let said = format!("way {way}, attached {attached}, loading {loading}: {:?}", app.state.message);
+            let s = &app.state;
+            let count = if way == 2 { 3 } else { 1 };
+            assert_eq!(pl::clips(s).iter().map(|c| c.track).collect::<Vec<_>>(), (0..count).collect::<Vec<u16>>(), "{said}");
+            assert!(pl::clips(s).iter().all(|c| c.length > s.project.beat_ticks()), "{said}");
+            assert_eq!(pl::track_count(s), count, "{said}");
+            assert!(!asked(&app), "{said}");
+            // Each came with a mixer track that bears its name.
+            for (k, channel) in s.project.channels.iter().enumerate() {
+                assert_eq!((channel.mixer_track, crate::mixer::name(s, k as u16 + 1)), (k as u16 + 1, format!("Loop {}", k + 1)), "{said}");
+            }
+            let after = s.project.clone();
+            crate::history::undo(&mut app.state).unwrap();
+            assert_eq!(app.state.project, before, "{said}");
+            crate::history::redo(&mut app.state).unwrap();
+            assert_eq!(app.state.project, after, "{said}");
+        }
+    }
+
+    #[test]
+    fn the_cards_make_room_for_what_is_dragged_over_them() {
+        use crate::views::browser::Item;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Loop.wav");
+        os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&path).unwrap(), 48_000, &[0.2; 48_000 * 2]).unwrap();
+        let (mut app, mut c) = studio();
+        let card = place(&app, Kind::Record);
+        app.drag = Some(crate::app::Drag::Browser {
+            item: Item::Sample(path.to_string_lossy().into_owned()), label: "Loop".into(), m0: (60.0, 300.0), started: false,
+        });
+        app.mouse_move(100.0, 320.0);
+        app.mouse_move(card.cx(), card.cy());
+        app.paint(&mut c, None);
+        assert!(!asked(&app));
+        app.mouse_up();
+        app.paint(&mut c, None);
+        assert_eq!(pl::clips(&app.state).len(), 1, "{:?}", app.state.message);
+        // Let go outside, it changes nothing: they are back.
+        let (mut app, mut c) = studio();
+        app.state.browser_drag = Some(("Loop".into(), 200.0, 200.0));
+        app.paint(&mut c, None);
+        assert!(!asked(&app));
+        app.state.browser_drag = None;
+        app.paint(&mut c, None);
+        assert!(asked(&app));
     }
 
     #[test]

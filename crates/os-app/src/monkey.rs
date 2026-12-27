@@ -72,6 +72,8 @@ impl Walk {
         self.app.tick();
         self.app.plugin_tick();
         self.app.paint(&mut self.canvas, None);
+        // A box that waits for an answer takes the clicks: it has to be seen.
+        assert!(!self.app.modal_open() || self.app.hits.iter().any(|h| matches!(h.action, crate::app::Action::Dlg(_))), "a box waits unseen");
     }
 
     fn note(&mut self, what: String) {

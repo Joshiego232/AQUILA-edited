@@ -1284,6 +1284,16 @@ impl PlaylistState {
         if self.wave_wait {
             return None;
         }
+        self.wave_now(path)
+    }
+
+    /// `wave` for a sound that is being brought in: the others wait until the song is loaded, this one does not. It was
+    /// refused as unreadable, for as long as a template took to load its plug-ins. What could not be read before is tried
+    /// again: its disk may be back.
+    pub fn wave_now(&self, path: &str) -> Option<Rc<Wave>> {
+        if let Some(Some(w)) = self.waves.borrow().get(path) {
+            return Some(w.clone());
+        }
         // The decode is shared with the sampler playing the file (decoded once, while the project loaded).
         let file = crate::plugins::resolve_sample(path);
         let w = os_engine::sample::load_shared(std::path::Path::new(&file)).ok()
@@ -4515,8 +4525,14 @@ pub fn import_audio_clip(s: &mut State, path: &str, from: u16, tick: u32) -> Res
 }
 
 /// Drop on the Playlist timeline, moving down to an available visible lane when clips overlap.
+/// `TRACKS`: under the last track.
 pub fn drop_audio_clip(s: &mut State, path: &str, from: u16, tick: u32) -> Result<usize, &'static str> {
-    place_imported_audio(s, path, from, tick, true)
+    if !crate::attached_mixer::mirror_structure(s) { return place_imported_audio(s, path, from, tick, true); }
+    // It may bring a track with it: one step all the same.
+    let before = s.history.begin_sequence();
+    let placed = place_imported_audio(s, path, from, tick, true);
+    crate::history::end_sequence(s, before, "Arranger edit");
+    placed
 }
 
 fn empty_audio_lane_insert(s: &State, row: u16) -> Option<(u16, bool)> {
@@ -4550,12 +4566,18 @@ fn empty_audio_lane_insert(s: &State, row: u16) -> Option<(u16, bool)> {
 fn place_imported_audio(
     s: &mut State, path: &str, from: u16, tick: u32, route_empty_lane: bool,
 ) -> Result<usize, &'static str> {
-    let secs = s.playlist.wave(path).ok_or("Could not read the file as audio")?.secs();
+    let secs = s.playlist.wave_now(path).ok_or("Could not read the file as audio")?.secs();
     crate::loop_fit::placing(s, path, |s, fit| {
         let window = crate::browser_preview::import_window(path);
         let len = fitted_drop_length(s, tick, secs, window, fit.map(|fit| fit.beats));
-        let track = audio_drop_track(s, from, tick, len, &[]).ok_or("No available Playlist track below this position")?;
-        let route = route_empty_lane.then(|| empty_audio_lane_insert(s, track)).flatten();
+        let (track, route) = match audio_drop_track(s, from, tick, len, &[]) {
+            Some(track) => (track, route_empty_lane.then(|| empty_audio_lane_insert(s, track)).flatten()),
+            // With the mixer attached a track stands for one of the mixer's: the sound brings both.
+            None => {
+                let track = crate::attached_mixer::row_below(s).ok_or("No available Playlist track below this position")?;
+                (track, crate::attached_mixer::owner(s, track).map(|insert| (insert, false)))
+            }
+        };
         let i = add_audio_clip_fitted(s, path, tick, "Arranger edit", fit, route, |_| track)
             .ok_or("Could not read the file as audio")?;
         if let Some(window) = window {
@@ -4639,6 +4661,7 @@ pub fn audio_drop_length_for_window(s:&State,tick:u32,secs:f64,window:Option<(f6
     if ticks>0. && ticks.is_finite(){(ticks.round() as u32).max(1)}else{bar(s)}
 }
 pub fn audio_drop_track(s:&State,from:u16,tick:u32,len:u32,reserved:&[u16])->Option<u16>{
+    if from >= TRACKS { return None; }
     let end = u64::from(tick) + u64::from(len);
     let rows = Rows::new(s);
     rows.order[usize::from(rows.rank(from))..].iter().copied().find(|&t| {
@@ -4660,7 +4683,7 @@ pub(crate) fn place_audio_sequence(s: &mut State, paths: &[String], separate: bo
     let mut reserved = Vec::new();
     let mut plan = Vec::with_capacity(paths.len());
     for path in paths {
-        let secs = s.playlist.wave(path).ok_or("Could not read one of the files as audio")?.secs();
+        let secs = s.playlist.wave_now(path).ok_or("Could not read one of the files as audio")?.secs();
         let window = crate::browser_preview::import_window(path);
         let fit = crate::loop_fit::fitted(s, path);
         let length = fitted_drop_length(s, tick, secs, window, fit.map(|fit| fit.beats));
@@ -4722,7 +4745,7 @@ fn workflow_pass_playlist_places_consecutive_audio_with_one_undo() {
 /// Add an audio clip channel for a sample file and place it at `tick` on `track` (§9). The channel's colour comes from
 /// `State::clip_colors`.
 pub fn add_audio_clip(s: &mut State, path: &str, track: u16, tick: u32) -> Option<usize> {
-    let secs=s.playlist.wave(path)?.secs();
+    let secs=s.playlist.wave_now(path)?.secs();
     let fit=crate::loop_fit::fitted(s,path);
     let i=add_audio_clip_fitted(s, path, tick, "Arranger edit", fit, None, |_| track)?;
     if let Some(window)=crate::browser_preview::import_window(path){let length=fitted_drop_length(s,tick,secs,Some(window),fit.map(|fit|fit.beats));let clip=&mut arr_mut(s).clips[i];clip.window=Some(window);clip.length=length;}
@@ -4750,7 +4773,7 @@ fn add_audio_clip_fitted(
     s: &mut State, path: &str, tick: u32, name: &'static str, fit: Option<crate::loop_fit::Fitted>,
     route: Option<(u16, bool)>, prepare_row: impl FnOnce(&mut State) -> u16,
 ) -> Option<usize> {
-    s.playlist.wave(path)?;
+    s.playlist.wave_now(path)?;
     let index = next_channel_index(s)?;
     let row = s.project.channels.len();
     if route.is_none() && crate::attached_mixer::active(s) {
@@ -4829,7 +4852,7 @@ pub fn add_audio_clips(s: &mut State, files: &[(&str, u16)], tick: u32) -> Vec<u
 /// `add_audio_clip_as` with no undo step of its own (the caller took one), its channel on mixer track `mixer` (`None`:
 /// the track after the highest any channel uses).
 pub fn add_audio_clip_in(s: &mut State, path: &str, track: u16, tick: u32, mixer: Option<u16>) -> Option<usize> {
-    s.playlist.wave(path)?;
+    s.playlist.wave_now(path)?;
     // Not on an instrument track: the next free track below it (§6c); on an audio track, through its mixer track.
     let track = crate::track_links::audio_drop_track(s, track, tick, tick + 1);
     let index = next_channel_index(s)?;
@@ -4898,7 +4921,7 @@ pub(crate) fn place_loop_starter(
     }).collect();
     let mut plan = Vec::with_capacity(layers.len());
     for layer in layers {
-        s.playlist.wave(&layer.path).ok_or("Could not open a loop in the library.")?;
+        s.playlist.wave_now(&layer.path).ok_or("Could not open a loop in the library.")?;
         let row = audio_drop_track(s, s.playlist.track, tick, length, &reserved)
             .ok_or("There are too few free Playlist tracks below the selected lane.")?;
         plan.push(row);

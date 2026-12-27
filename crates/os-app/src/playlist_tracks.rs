@@ -300,10 +300,20 @@ pub fn piano(app:&mut App,row:u16,right_click:bool)->Option<String>{
         return None;
     }
     if let Some(ch)=instrument(&app.state,row){app.act(Action::RackRoll(ch));return None;}
+    if only_audio(&app.state,row) {
+        open_instrument_menu(app, crate::plugin_menu::Target::PlaylistInstrument(row));
+        return None;
+    }
     let index=app.plugins.available.iter().position(|p|p.desc.name==crate::plugins::LEMON_SAMPLER)?;
     let result=insert(app,index,row);
     if let Some(ch)=instrument(&app.state,row){app.state.pending_open=None;app.act(Action::RackRoll(ch));}
     result
+}
+/// Audio lies on track `row` and no instrument plays there: one comes only when it is asked for, never ML Sampler by
+/// itself.
+pub(crate) fn only_audio(s: &State, row: u16) -> bool {
+    instrument(s, row).is_none() && (crate::playlist_links::mode(s, row) == os_model::PlaylistTrackMode::Audio
+        || pl::clips(s).iter().any(|c| c.track == row && pl::source_kind(s, c.source) == pl::PickKind::Audio))
 }
 pub fn insert(app:&mut App,index:usize,row:u16)->Option<String>{
     if !writable(&app.state,row){return Some("Unlock or unfreeze this track before inserting an instrument".into());}

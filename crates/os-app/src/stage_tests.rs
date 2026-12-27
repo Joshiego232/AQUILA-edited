@@ -90,6 +90,51 @@ fn an_empty_song_asks_for_one_and_escape_leaves() {
     assert!(crate::new_tracks::empty(&app.state));
 }
 
+/// The question whether to fetch the separation's model, how far the work is and what went wrong stood over the stage
+/// unseen: an empty screen for as long as the singer was being taken out.
+#[test]
+fn what_the_program_asks_is_seen_on_the_stage() {
+    use crate::dialog::{Answer, DHit, Kind, Msg, Then, spans};
+    let (mut app, mut canvas) = studio();
+    app.act(Action::Stage(Act::Open));
+    app.show_msg(Msg::new(Kind::Question, "Stem separation", spans(&["Download the separation model (166 MB)?"]), &[Answer::Yes, Answer::No], Then::Nothing));
+    app.paint(&mut canvas, None);
+    let yes = app.hits.iter().rev().find(|hit| hit.action == Action::Dlg(DHit::Button(0))).expect("its buttons").rect;
+    app.mouse_move(yes.cx(), yes.cy());
+    app.mouse_down();
+    app.mouse_up();
+    assert!(!app.modal_open());
+    app.paint(&mut canvas, None);
+    assert!(there(&app, Act::Song).is_some() && !app.hits.iter().any(|hit| matches!(hit.action, Action::Dlg(_))));
+    // While the singer is taken out, the key that sings does not stop it. Esc does.
+    app.show_msg(Msg::new(Kind::Info, "Stem separation", spans(&["Separating..."]), &[Answer::Cancel], Then::Nothing));
+    use winit::keyboard::{Key, NamedKey};
+    for key in [Key::Named(NamedKey::Space), Key::Named(NamedKey::Enter), Key::Character("c".into())] {
+        app.key(&key, false, false);
+        assert!(app.modal_open(), "{key:?}");
+    }
+    app.key(&Key::Named(NamedKey::Escape), false, false);
+    assert!(!app.modal_open());
+}
+
+/// The microphone of a wireless headset makes a telephone of its headphones, and what they play comes late.
+#[test]
+fn a_wireless_headset_neither_listens_nor_plays_ones_voice_unless_asked() {
+    let input = |device: &str| crate::capture::Input { device: device.into(), asio: false, first: 0, stereo: false };
+    let all: Vec<_> = ["Buds", "Built-in Microphone", "Interface"].map(|name| (name.to_owned(), input(name))).into();
+    let air = ["Buds".to_owned()];
+    let chosen = |picked, before: Option<&str>| microphone(&all, picked, before.map(input), &air).unwrap().device;
+    assert_eq!(chosen(None, None), "Built-in Microphone");
+    assert_eq!(chosen(None, Some("Buds")), "Built-in Microphone", "it recorded last, but nobody picked it here");
+    assert_eq!(chosen(None, Some("Interface")), "Interface");
+    assert_eq!(chosen(None, Some("Unplugged")), "Built-in Microphone");
+    assert_eq!(chosen(Some("Buds"), Some("Interface")), "Buds");
+    assert_eq!(chosen(Some("Unplugged"), Some("Interface")), "Interface");
+    assert_eq!(microphone(&all[..1], None, None, &air).unwrap().device, "Buds", "there is no other");
+    assert_eq!(microphone(&[], None, Some(input("Buds")), &air), None);
+    assert_eq!([ears("Buds", &air), ears("MacBook Air Speakers", &air), ears("Headphones", &air)], [2, 2, 0]);
+}
+
 #[test]
 fn the_notes_lie_in_the_song_and_a_voice_that_meets_them_has_points() {
     let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
@@ -203,6 +248,42 @@ fn the_stage_leaves_an_ordinary_song_with_a_track_for_the_voice() {
     assert_eq!((app.state.stage.as_ref().unwrap().insert, crate::mixer::inserts(&app.state)), (Some(insert), count));
     app.act(Action::Stage(Act::Open));
     tick(&mut app);
+}
+
+/// A real song with the real model, from the file to the notes: `AQUILA_KARAOKE_SONG` is the song, `OS_SHOT_DIR` where the
+/// pictures of the way there go. The model has to be in the user folder.
+#[test]
+fn a_real_song_gets_on_the_stage() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let (Some(path), Some(dir)) = (std::env::var_os("AQUILA_KARAOKE_SONG"), std::env::var_os("OS_SHOT_DIR").map(PathBuf::from)) else { return };
+    let (mut app, _) = studio();
+    let mut canvas = Canvas::new(2880, 1702, 2.0).unwrap();
+    app.act(Action::Stage(Act::Open));
+    let begun = Instant::now();
+    song(&mut app, path.into());
+    let (mut frames, mut painting, mut shown) = (0u32, std::time::Duration::ZERO, false);
+    let mut why = std::collections::BTreeMap::<String, u32>::new();
+    while app.state.stage.as_ref().unwrap().notes.is_empty() {
+        app.tick();
+        app.plugin_tick();
+        if app.has_damage() {
+            if let Some(at) = app.last_invalidate.take() { *why.entry(at.to_string()).or_default() += 1; }
+            let start = Instant::now();
+            app.paint(&mut canvas, None);
+            (frames, painting) = (frames + 1, painting + start.elapsed());
+        }
+        if !shown && begun.elapsed().as_secs() > 8 {
+            shown = true;
+            assert!(app.hits.iter().any(|hit| matches!(hit.action, Action::Dlg(_))), "how far it is");
+            canvas.pixmap.save_png(dir.join("stage-5-separates.png")).unwrap();
+        }
+        assert!(begun.elapsed().as_secs() < 900 && app.state.stage.is_some(), "{:?}", app.state.message);
+        std::thread::sleep(std::time::Duration::from_millis(16));
+    }
+    app.paint(&mut canvas, None);
+    canvas.pixmap.save_png(dir.join("stage-6-ready.png")).unwrap();
+    println!("frames by who asked for them: {why:?}");
+    println!("ready in {:.0} s; {frames} frames, {:.1} ms each; {:?}", begun.elapsed().as_secs_f64(), painting.as_secs_f64() * 1000.0 / f64::from(frames.max(1)), app.state.message);
 }
 
 /// Pictures of the stage: `OS_SHOT_DIR=<folder> cargo test -p os-app stage::tests::pictures -- --ignored`.

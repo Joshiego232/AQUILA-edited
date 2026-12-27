@@ -430,7 +430,7 @@ pub fn refresh(app: &mut App) {
             app.mouse.1,
             "Preparing sample preview...".into(),
         ))
-    } else if allowed && plan.len() != paths.len() {
+    } else if allowed && plan.len() != paths.len() && !crate::attached_mixer::mirror_structure(&app.state) {
         Some((
             app.mouse.0,
             app.mouse.1,

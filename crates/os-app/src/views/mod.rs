@@ -256,6 +256,9 @@ pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) -> usize {
         crate::stage::paint(ui, s, f);
         let overlays = ui.hit_count();
         playlist::paint_overlays(ui, s);
+        // What the program asks, how far a work is and what went wrong is over the stage as it is over all else: it stood
+        // there unseen, and took the clicks.
+        dialog::paint(ui, s);
         return overlays;
     }
     // A maximized Playlist or Piano roll paints all of its rect (`framed`): the workspace under it needs no clear.

@@ -16,6 +16,7 @@ use crate::{attached_mixer, mixer, rack, sample_route};
 pub const NAME: &str = "Assign to mixer tracks";
 pub const FREE: &str = "Assign to free mixer track(s)";
 pub const FROM: &str = "Assign from the selected mixer track on";
+pub const NOTHING: &str = "Select audio clips, tracks or channels first";
 
 /// Mixer tracks the program can number (`sample_route::available_insert`).
 pub const MOST: u16 = 4093;
@@ -94,20 +95,39 @@ fn sources(s: &State, row: u16, only: Option<&[usize]>) -> Vec<u16> {
     ids
 }
 
-/// Whether the playlist's selection was made after the rack's. The rack always has a channel selected, ML Sampler in a
-/// new song, and the mixer's Ctrl+L sent that one instead of the clips.
-fn playlist_last(s: &State) -> bool {
+/// A sampler with nothing in it that no pattern plays: ML Sampler as a new song has it.
+fn blank(s: &State, row: usize) -> bool {
+    s.project.channels.get(row).is_some_and(|c| {
+        c.kind == ChannelKind::Sampler && c.sample_path.is_none() && c.plugin_state.is_none()
+            && !s.project.patterns.iter().any(|p| p.notes.iter().any(|n| n.channel == c.index))
+    })
+}
+
+/// What the playlist gives to a key pressed in the mixer; `None`: the rack's selection is meant. The rack always has a
+/// channel selected, ML Sampler in a new song: the last selection counts, and as long as that sampler is empty and
+/// nobody has picked it since, it never goes in place of the song's audio, whichever window was opened.
+fn from_playlist(s: &State) -> Option<Vec<Stem>> {
     let front = |win| s.z.iter().position(|w| *w == win);
-    !(s.playlist.sel.is_empty() && s.playlist.header_selection.is_empty())
-        && front(Win::Playlist) >= front(Win::ChannelRack)
-        && !of_playlist(s, Of::Playlist).is_empty()
+    let selected = !(s.playlist.sel.is_empty() && s.playlist.header_selection.is_empty());
+    let picked = s.rack.picked && front(Win::ChannelRack) > front(Win::Playlist);
+    let idle = !picked && mixer::selected_channels(s).into_iter().all(|row| blank(s, row));
+    let audio = |id: &u16| s.project.channel(*id).is_some_and(|c| c.kind == ChannelKind::AudioClip);
+    let mut stems = of_playlist(s, Of::Playlist);
+    if selected && !stems.is_empty() && (idle || front(Win::Playlist) >= front(Win::ChannelRack)) {
+        return Some(stems);
+    }
+    // Nothing is selected: the track clicked last, if there is audio on it.
+    stems.retain(|stem| !selected && stem.channels.iter().any(audio));
+    (idle && s.project.channels.iter().any(|c| audio(&c.index))).then_some(stems)
 }
 
 fn stems(s: &State, of: Of) -> Vec<Stem> {
+    if of == Of::Latest && let Some(stems) = from_playlist(s) {
+        return stems;
+    }
     let rows = match of {
         Of::Channel(r) => rack::selection_for(s, r).into_iter().collect(),
         Of::Row(r) => vec![r],
-        Of::Latest if playlist_last(s) => return of_playlist(s, Of::Playlist),
         Of::Channels | Of::Latest => mixer::selected_channels(s),
         _ => return of_playlist(s, of),
     };
@@ -153,7 +173,7 @@ fn locked(s: &State, stem: &Stem) -> bool {
 pub fn refused(s: &State, of: Of) -> Option<&'static str> {
     let stems = stems(s, of);
     if stems.is_empty() {
-        return Some("Select audio clips, tracks or channels first");
+        return Some(NOTHING);
     }
     stems.iter().all(|stem| locked(s, stem)).then_some("Unlock or unfreeze these tracks first")
 }
@@ -433,10 +453,57 @@ mod tests {
         assert_eq!(app.state.project.channels[0], sampler);
         // The rack's selection is the later one.
         app.state.raise(Win::ChannelRack);
+        app.state.rack.select_only(0);
         app.state.raise(Win::Mixer);
         app.state.selected_mixer = 14;
         press(&mut app, false);
         assert_eq!((app.state.project.channels[0].mixer_track, outputs(&app.state)), (14, vec![12; 3]));
+    }
+
+    /// The empty ML Sampler of a new song went to the mixer whenever the clips were not selected any more or the rack
+    /// had been opened.
+    #[test]
+    fn an_empty_sampler_never_goes_in_place_of_the_audio() {
+        for window in [Win::Playlist, Win::ChannelRack, Win::PianoRoll, Win::Mixer] {
+            for selected in [true, false] {
+                let (mut app, _files) = song(3);
+                if !selected {
+                    app.state.playlist.sel.clear();
+                    app.state.playlist.track = 1;
+                }
+                app.state.raise(window);
+                app.state.raise(Win::Mixer);
+                app.state.selected_mixer = 6;
+                let sampler = app.state.project.channels[0].clone();
+                press(&mut app, false);
+                assert_eq!(outputs(&app.state), if selected { [6; 3] } else { [0, 6, 0] }, "{window:?}, selected {selected}");
+                assert_eq!((&app.state.project.channels[0], app.state.session.pending_open), (&sampler, None));
+            }
+        }
+        // Nothing selected, and nothing on the track clicked last.
+        let (mut app, _files) = song(2);
+        app.state.playlist.sel.clear();
+        app.state.playlist.track = 40;
+        app.state.raise(Win::Mixer);
+        app.state.selected_mixer = 9;
+        let before = app.state.project.clone();
+        for spread in [false, true] {
+            press(&mut app, spread);
+            assert_eq!(app.state.message.take().as_deref(), Some(NOTHING));
+            assert_eq!(app.state.project, before);
+        }
+        // A sampler that plays something, or is clicked in the rack, is a channel like any other.
+        let ch = app.state.project.channels[0].index;
+        crate::piano::pattern_mut(&mut app.state).notes = vec![Note { length: 24, ..Note::step(ch, 0) }];
+        press(&mut app, false);
+        assert_eq!(app.state.project.channels[0].mixer_track, 9);
+        crate::piano::pattern_mut(&mut app.state).notes.clear();
+        app.state.raise(Win::ChannelRack);
+        app.state.rack.select_only(0);
+        app.state.raise(Win::Mixer);
+        app.state.selected_mixer = 11;
+        press(&mut app, false);
+        assert_eq!((app.state.project.channels[0].mixer_track, outputs(&app.state)), (11, vec![0, 0]));
     }
 
     #[test]
@@ -572,13 +639,18 @@ mod tests {
         assert_eq!(app.state.z.last(), Some(&Win::Playlist), "the keys are for what was dropped");
         assert_eq!(app.state.session.pending_open, None);
         assert_eq!(app.state.playlist.sel.len(), 12);
-        press(&mut app, false);
-        assert_eq!(outputs(&app.state).iter().collect::<BTreeSet<_>>().len(), 12);
+        let used = outputs(&app.state);
+        assert!(!used.contains(&0) && used.iter().collect::<BTreeSet<_>>().len() == 12, "a mixer track each: {used:?}");
+        assert_eq!((mixer::name(&app.state, used[4]).as_str(), app.state.message.as_deref()), ("Stem 04", Some("Imported 12 of 12 stems")));
         assert_eq!(app.state.project.channels[0], before.channels[0]);
-        crate::history::undo(&mut app.state).unwrap();
+        press(&mut app, false);
+        assert_eq!(outputs(&app.state), used, "they are where the key would send them");
         assert_eq!(crate::history::undo(&mut app.state).as_deref(), Some("Import stems"));
-        assert_eq!(app.state.project.channels, before.channels);
-        assert!(clips(&app.state).is_empty());
+        let s = &app.state;
+        assert_eq!((s.project.channels.len(), &s.project.mixer, clips(s).len()), (before.channels.len(), &before.mixer, 0));
+        // One sound by itself goes to the Master, as ever.
+        app.import_stems(wavs(&files, 1), 0, 0);
+        assert_eq!(outputs(&app.state), [0]);
     }
 
     /// They all went into ML Sampler, each in place of the one before.

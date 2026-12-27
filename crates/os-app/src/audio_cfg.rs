@@ -369,6 +369,24 @@ pub fn input_devices(cfg: &AudioCfg) -> (Vec<String>, Option<String>) {
     (list, host.default_input_device().map(|d| device_name(&d)))
 }
 
+/// The devices of `cfg`'s host that are reached over the air, by name. What they play comes late, by more than the system
+/// says, and the microphone of a wireless headset makes a telephone of the headset.
+pub fn wireless(cfg: &AudioCfg) -> Vec<String> {
+    if crate::transport::is_headless() { return Vec::new(); }
+    let host = host(cfg);
+    let inputs = host.input_devices().into_iter().flatten().chain(host.default_input_device());
+    let outputs = host.output_devices().into_iter().flatten().chain(host.default_output_device());
+    inputs.chain(outputs).filter(|device| {
+        device.description().is_ok_and(|about| about.interface_type() == cpal::InterfaceType::Bluetooth || air_name(about.name()))
+    }).map(|device| device_name(&device)).collect()
+}
+
+/// Sound servers tell it by the name alone.
+fn air_name(name: &str) -> bool {
+    let name = name.to_lowercase();
+    ["bluetooth", "airpods", "hands-free"].iter().any(|word| name.contains(word))
+}
+
 /// The input device `cfg` records from: the one chosen, else (none chosen, or it is gone) the system's default.
 pub fn input_device(cfg: &AudioCfg) -> Option<cpal::Device> {
     let host = host(cfg);

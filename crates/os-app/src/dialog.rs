@@ -1324,8 +1324,10 @@ impl App {
                         msg.focus = (msg.focus + 1).min(n - 1);
                         None
                     }
-                    Key::Named(NamedKey::Enter | NamedKey::Space) => msg.buttons.get(msg.focus).copied(),
                     Key::Named(NamedKey::Escape) => Some(msg.escape()),
+                    // It only waits for a work: a key meant for something else, the space bar above all, does not stop it.
+                    _ if msg.buttons == [Answer::Cancel] => None,
+                    Key::Named(NamedKey::Enter | NamedKey::Space) => msg.buttons.get(msg.focus).copied(),
                     Key::Character(c) if !ctrl => {
                         let c = c.chars().next().map(|c| c.to_ascii_lowercase());
                         (0..msg.buttons.len()).find(|&i| Some(accel(msg.label(i))) == c).map(|i| msg.buttons[i])
