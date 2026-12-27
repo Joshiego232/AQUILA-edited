@@ -3550,7 +3550,10 @@ pub fn insert_space(s: &mut State) -> (u32, u32) {
         s.message = Some(message.into());
         return (r0, r0);
     }
-    regions::time_edit(s,r0,r1,true);
+    if let Err(message) = regions::time_edit(s,r0,r1,true) {
+        s.message = Some(message.into());
+        return (r0, r0);
+    }
     for i in ids {
         split_at(s, i, r0);
     }
@@ -3587,7 +3590,10 @@ pub fn delete_space(s: &mut State) -> bool {
         s.message = Some(message.into());
         return false;
     }
-    regions::time_edit(s,r0,r1,false);
+    if let Err(message) = regions::time_edit(s,r0,r1,false) {
+        s.message = Some(message.into());
+        return false;
+    }
     // Cut clips at both edges, drop what lies inside, move the rest.
     for t in [r0, r1] {
         let ids: Vec<usize> = clips(s).iter().enumerate().filter(|(_, c)| c.position < t && c.end() > t).map(|(i, _)| i).collect();

@@ -234,3 +234,55 @@ fn region_menu_edits_visibility_and_conflicts() {
     history::undo(&mut app.state);
     assert_eq!(app.state.project, before);
 }
+
+/// Insert and Delete space carry tempo points, song chords and Arranger chords with the music, as a region move
+/// does, and refuse while an Arranger player inside the edit would be left behind.
+#[test]
+fn time_edits_carry_tempo_chords_arranger_and_refuse_players() {
+    use os_model::timeline::{ArrangerChord, Chord};
+    let mut app = setup();
+    let arr = arr_mut(&mut app.state);
+    arr.clips.push(Clip::new(0, 576, 0, ClipSource::Pattern(1)));
+    arr.markers.push(TimeMarker::new(384, "Cue"));
+    arr.timeline.tempo = vec![
+        TempoPoint { tick: 192, bpm: 140., ramp: false, ramp_end: None },
+        TempoPoint { tick: 768, bpm: 90., ramp: false, ramp_end: None },
+    ];
+    arr.timeline.chords = vec![
+        Chord { tick: 192, symbol: "C".into() },
+        Chord { tick: 600, symbol: "D".into() },
+    ];
+    arr.timeline.arranger_chords = vec![ArrangerChord { tick: 600, length: 96, symbol: "E".into() }];
+    let original = app.state.project.clone();
+    app.state.project.playlist_loop = Some((96, 192));
+    pl::insert_space(&mut app.state);
+    let t = crate::scoring::data(&app.state);
+    assert!(t.tempo.iter().any(|p| (p.bpm - 140.).abs() < 1e-6 && p.tick == 288), "{:?}", t.tempo);
+    assert!(t.tempo.iter().any(|p| (p.bpm - 90.).abs() < 1e-6 && p.tick == 864), "{:?}", t.tempo);
+    assert!(t.chords.iter().any(|c| c.symbol == "C" && c.tick == 288), "{:?}", t.chords);
+    assert!(t.arranger_chords.iter().any(|c| c.tick == 696), "{:?}", t.arranger_chords);
+    assert_eq!(history::undo(&mut app.state).as_deref(), Some("Insert time"));
+    assert_eq!(app.state.project.arrangement(), original.arrangement());
+    app.state.project.playlist_loop = Some((96, 288));
+    let old_map = app.state.project.tempo_map(app.state.tempo);
+    assert!(pl::delete_space(&mut app.state));
+    let t = crate::scoring::data(&app.state);
+    assert!(t.tempo.iter().any(|p| p.tick == 96 && (p.bpm - 140.).abs() < 1e-6), "the tempo after the cut is kept: {:?}", t.tempo);
+    assert!(t.tempo.iter().any(|p| (p.bpm - 90.).abs() < 1e-6 && p.tick == 576), "{:?}", t.tempo);
+    let new_map = app.state.project.tempo_map(app.state.tempo);
+    for tick in [0, 95, 96, 200, 500, 575, 576, 700] {
+        let source = if tick < 96 { tick } else { tick + 192 };
+        assert!((old_map.bpm(source as f64) - new_map.bpm(tick as f64)).abs() < 1e-6, "tempo at {tick}");
+    }
+    assert!(!t.chords.iter().any(|c| c.symbol == "C"), "a chord inside goes: {:?}", t.chords);
+    assert!(t.chords.iter().any(|c| c.symbol == "D" && c.tick == 408), "{:?}", t.chords);
+    assert!(t.arranger_chords.iter().any(|c| c.tick == 408), "{:?}", t.arranger_chords);
+    assert_eq!(history::undo(&mut app.state).as_deref(), Some("Delete time"));
+    assert_eq!(app.state.project.arrangement(), original.arrangement());
+    arr_mut(&mut app.state).timeline.arranger_clips = vec![Clip::new(0, 480, 0, ClipSource::Pattern(1))];
+    let before = app.state.project.clone();
+    app.state.project.playlist_loop = Some((96, 288));
+    assert!(!pl::delete_space(&mut app.state));
+    assert_eq!(app.state.project, before);
+    assert!(app.state.message.is_some());
+}
