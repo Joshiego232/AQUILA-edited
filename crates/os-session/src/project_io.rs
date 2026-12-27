@@ -84,18 +84,25 @@ pub fn write_in(ses: &mut Session, target: &Path, before: os_model::Project, ext
     // A file Lemon Studio made before the project had a playlist has no arrangement block (FL's files always have
     // one): build it again from the model, which holds everything that file stored.
     let lacks_playlist = ses.file.as_ref().and_then(|f| os_flp::project::load(f).ok()).is_some_and(|p| p.arrangements.is_empty()) && !ses.project.arrangements.is_empty();
-    // A project that was not opened from a file gets a new FLP built from the model.
-    let mut file = if ses.file.is_none() || lacks_playlist {
+    let new = ses.file.is_none() || lacks_playlist;
+    if new {
         // The new file's blocks are the model's channels and mixer tracks in order.
         crate::project_io::settle_origins(ses.project.get_mut());
         // FL's files always have a playlist, and the mixer is stored after it (spec: flp/events/mixer.md).
         if ses.project.arrangements.is_empty() {
             ses.project.get_mut().arrangements.push(os_flp::project::default_arrangement());
         }
-        let mut first = ses.project.clone();
-        crate::edit::rack::as_saved(&mut first);
-        crate::project_plugins::store_hosted(&mut first, &ses.plugins);
-        match os_flp::project::create(&first) {
+    }
+    // Hosted CLAP / VST3 plugins are written as wrapped plugins with their current state (spec: flp/events/plugins.md).
+    let mut proj = ses.project.clone();
+    crate::edit::rack::as_saved(&mut proj);
+    let warnings = match crate::project_plugins::store_for_save(&mut proj, &ses.plugins) {
+        Ok(warnings) => warnings,
+        Err(e) => return (Err(e.clone()), format!("Save failed: {e}")),
+    };
+    // A project that was not opened from a file gets a new FLP built from the model.
+    let mut file = if new {
+        match os_flp::project::create(&proj) {
             Ok(f) => f,
             Err(e) => return (Err(e.to_string()), format!("Save failed: {e}")),
         }
@@ -109,10 +116,6 @@ pub fn write_in(ses: &mut Session, target: &Path, before: os_model::Project, ext
     if crate::project_files::is_flp(target) && crate::clip_reverse::used(&ses.project) {
         lost.push("audio clip pitch, pan and reverse");
     }
-    // Hosted CLAP / VST3 plugins are written as wrapped plugins with their current state (spec: flp/events/plugins.md).
-    let mut proj = ses.project.clone();
-    crate::edit::rack::as_saved(&mut proj);
-    crate::project_plugins::store_hosted(&mut proj, &ses.plugins);
     edit(&mut proj);
     // Added mixer tracks are written before the hidden last track (spec: flp/events/mixer.md "Adding tracks").
     let result = os_flp::project::apply(&proj, &mut file)
@@ -120,12 +123,18 @@ pub fn write_in(ses: &mut Session, target: &Path, before: os_model::Project, ext
         .and_then(|()| crate::project_io::lemon_or_flp(&mut file, target, extra))
         .and_then(|()| file.to_bytes().map_err(|e| e.to_string()))
         .and_then(|b| crate::replace_file::replace(target, &b).map(|()| b.len() as u64).map_err(|e| e.to_string()));
-    let message = match &result {
+    let mut message = match &result {
         Ok(_) if lost.is_empty() => format!("Saved {}", target.display()),
         Ok(_) => format!("Saved {} (not stored yet: {})", target.display(), lost.join(", ")),
         Err(e) => format!("Save failed: {e}"),
     };
     if result.is_ok() {
+        if !warnings.is_empty() {
+            let warning = format!("Plugin settings warning: {}", warnings.join("; "));
+            // An Autosave's copy (`copy`) answers no one.
+            eprintln!("AQUILA: {warning}");
+            message.push_str(&format!(". {warning}"));
+        }
         // The saved file now holds the channels and mixer tracks in model order, and the plugins as written.
         crate::project_io::settle_origins(ses.project.get_mut());
         ses.history.written += 1;
@@ -226,9 +235,7 @@ pub fn host_tick(ses: &mut Session) {
         crate::slicer::sync_slicer(ses);
         crate::drums::sync_drums(ses);
         crate::soundfont::sync_soundfont(ses);
-        if crate::native::enabled() {
-            crate::project_plugins::host_native(ses, false);
-        }
+        crate::project_plugins::sync_native(ses, false);
     }
     crate::control::host::host_commands(ses);
     crate::control::host::sample_loads(ses);

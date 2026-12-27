@@ -226,7 +226,7 @@ pub fn sync_samplers(ses: &mut crate::session::Session, deadline: Option<std::ti
 
 /// Starts the opened project's plugin channels and mixer effects until `deadline` (`project_plugins::sync_wrapped`
 /// and the other hosts stop after the instance that passes it): true when none is left to start. `scanning`: a plugin
-/// scan is running (`project_plugins::host_native`).
+/// scan is running (`project_plugins::sync_native`).
 fn host_plugins(ses: &mut crate::session::Session, deadline: std::time::Instant, scanning: bool) -> bool {
     ses.plugins.host_deadline = Some(deadline);
     ses.plugins.host_more = false;
@@ -238,9 +238,7 @@ fn host_plugins(ses: &mut crate::session::Session, deadline: std::time::Instant,
     crate::slicer::sync_slicer(ses);
     crate::drums::sync_drums(ses);
     crate::soundfont::sync_soundfont(ses);
-    if crate::native::enabled() {
-        crate::project_plugins::host_native(ses, scanning);
-    }
+    crate::project_plugins::sync_native(ses, scanning);
     ses.plugins.host_deadline = None;
     let samplers = ses.hosted_rows.iter().filter(|&&r| ses.project.channels.get(r).is_some_and(|c| c.kind.is_sampler())).count();
     let done = (ses.plugins.hosted.len() + ses.plugins.wrap_failed.len() + ses.plugins.fx_failed.len() + ses.plugins.native_failed.len()).saturating_sub(samplers);

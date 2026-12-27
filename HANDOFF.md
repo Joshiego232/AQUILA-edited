@@ -1711,4 +1711,12 @@ Richiesta dell'owner: "cerca plugin open source con licenza adatta e integrali n
 - **Canzoni già salvate così:** si aprono con gli strumenti al loro posto e il suono di partenza, e il messaggio di apertura lo dice (`mend_bare_names`). Note e mixer ci sono; le manopole no, perché nel file non sono mai state scritte.
 - **`set_channel` con `sample_path`:** il campionatore ora segue il file. Prima il salvataggio rimetteva quello vecchio.
 - **Prove:** `linked_instruments_save_wrapped_and_reopen`, `instruments_saved_by_name_alone_play_again`, `a_moved_sample_is_saved_where_it_is_now`.
-- **Resta, senza finestra:** ML MIDI Out, ML Arcade e ML Patch non ripartono alla riapertura; nel file ci sono, e nella finestra suonano. `write_in` ignora l'errore di `store_hosted`: se un plug-in non dà le sue impostazioni, il salvataggio perde quelle di tutti gli altri (la finestra usa `store_for_save`).
+
+---
+
+## 41. Senza finestra: un plug-in che rifiuta e i tre plug-in nativi nostri — 27 dicembre 2026
+
+- **Un plug-in che non dà le sue impostazioni non le fa più perdere agli altri.** Con `--serve` il salvataggio lasciava tutti senza e diceva che era andato bene. Ora `write_in` usa `store_for_save`, come la finestra: chi rifiuta tiene le impostazioni già nel file, o riparte dal suono di partenza se non ce ne sono. Il messaggio lo nomina, e la risposta a `save` lo porta in `message`: prima non arrivava a nessuno.
+- **Trappola:** la finestra scrive nel file l'id dei plug-in CLAP, la sessione no. Il confronto di `os-session` li credeva plug-in diversi e avrebbe buttato le impostazioni di una canzone salvata dalla finestra. Ora basta l'id o il nome (`is_same_plugin`), come all'apertura.
+- **ML MIDI Out, ML Arcade e ML Patch ripartono** (`sync_native` in `os-session`). Hanno il formato nativo di FL ma fanno parte del programma: si caricano anche con i plug-in nativi di FL spenti. Nessun elenco di nomi, quindi vale anche per uno nuovo.
+- **Prove:** `a_plugin_that_refuses_its_settings_costs_no_other_its_own`, `own_native_plugins_play_again_without_a_window`.
