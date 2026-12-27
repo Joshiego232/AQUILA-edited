@@ -12,7 +12,7 @@ use os_model::{AutoMode, AutoPoint, ChannelKind, Clip, ClipSource};
 use crate::app::State;
 use crate::control::command::{ClipIn, Command, ControlIn, LockIn, NoteIn};
 use crate::playlist::{ARRANGER_EDIT, merge::refusal};
-use crate::edit::playlist::{clips, track_info};
+use crate::edit::playlist::{arr_mut, clips, track_info};
 
 /// What a merge works out before it applies: the clips it replaces, each group's start, end and track.
 struct Plan {
@@ -404,64 +404,44 @@ pub fn clone_tracks(s: &mut State, tracks: &[u16]) -> Option<String> {
         return Some("Clone tracks: select a clip on each track to clone".into());
     }
     crate::playlist::clip_ids(s);
-    // The tracks below each clone move down by the clones above them.
-    let mut first = Vec::new();
-    let mut moved = Vec::new();
-    for (k, &t) in ts.iter().enumerate() {
-        let at = t + k as u16 + 1;
-        first.push(Command::InsertPlaylistTrack { at: at + 1 });
-        let mut set = crate::playlist::track_cmd(at);
-        if let (
-            Command::SetPlaylistTrack { name, color, enabled, grouped, motion, press, trigger_sync, position_sync, queue, tolerant, clip_lock, .. },
-            Some(info),
-        ) = (&mut set, track_info(&s.session, t))
-        {
-            *name = info.name.clone();
-            *color = info.color.and_then(|c| crate::control::command::color_text(Some(c)));
-            *enabled = Some(info.enabled);
+    let infos: Vec<(os_model::PlaylistTrack, bool)> = ts
+        .iter()
+        .map(|&t| {
+            let info = track_info(&s.session, t).cloned().unwrap_or_else(|| os_model::PlaylistTrack::new(u32::from(t) + 1));
             // The clone sits right below: in the original's group when the original is a member of one or leads one
             // (an ungrouped track there would take the leader's members over).
-            *grouped = Some(info.grouped || track_info(&s.session, t + 1).is_some_and(|n| n.grouped));
-            let p = info.perf;
-            (*motion, *press, *trigger_sync, *position_sync) = (Some(p.motion), Some(p.press), Some(p.trigger_sync), Some(p.position_sync));
-            (*queue, *tolerant) = (Some(p.queue), Some(p.tolerant));
-            *clip_lock = info.clip_lock.and_then(|src| match src {
-                ClipSource::Pattern(n) => Some(LockIn { pattern: Some(n), channel: None }),
-                ClipSource::Channel(i) => s.session.project.channels.iter().find(|c| c.index == i).map(|c| LockIn { pattern: None, channel: Some(c.id.0) }),
-            });
+            let grouped = info.grouped || track_info(&s.session, t + 1).is_some_and(|n| n.grouped);
+            (info, grouped)
+        })
+        .collect();
+    crate::playlist::snapshot(s);
+    let first = clips(&s.session).len();
+    let mut copies = Vec::new();
+    for (k, (&t, (info, grouped))) in ts.iter().zip(infos.iter()).enumerate() {
+        let clone_row = t + k as u16 + 1;
+        let source_row = clone_row - 1;
+        crate::playlist::insert_track(s, clone_row);
+        {
+            let tr = &mut arr_mut(&mut s.session).tracks[usize::from(clone_row)];
+            tr.name = info.name.clone();
+            tr.color = info.color;
+            tr.enabled = info.enabled;
+            tr.grouped = *grouped;
+            tr.perf = info.perf;
+            tr.clip_lock = info.clip_lock;
         }
-        first.push(set);
-        moved.push((t + k as u16, at));
+        for mut c in clips(&s.session).iter().filter(|c| c.track == source_row).cloned().collect::<Vec<_>>() {
+            c.track = clone_row;
+            c.set_id(0);
+            c.compound = None;
+            copies.push(c);
+        }
     }
     let n = ts.len();
-    let then = move |s: &State, _: &[serde_json::Value]| -> Vec<Command> {
-        let p = &s.session.project;
-        let all = clips(&s.session);
-        let mut list: Vec<ClipIn> = all.iter().map(|c| ClipIn::of(c, p)).collect();
-        // Copies of grouped clips form groups of their own, as Shift+drag copies do (`regroup_copies`).
-        let mut used: Vec<u16> = all.iter().map(Clip::group).collect();
-        let mut groups = std::collections::HashMap::new();
-        for &(from, to) in &moved {
-            for c in all.iter().filter(|c| c.track == from) {
-                let mut c = c.clone();
-                if c.group() != 0 {
-                    let g = *groups.entry(c.group()).or_insert_with(|| {
-                        let g = crate::edit::playlist::free_group(&used);
-                        used.push(g);
-                        g
-                    });
-                    c.set_group(g);
-                }
-                let mut copy = ClipIn::of(&c, p);
-                (copy.id, copy.track) = (None, to + 1);
-                list.push(copy);
-            }
-        }
-        vec![Command::SetClips { clips: list }]
-    };
-    if let Err(e) = crate::control_ui::command_then(s, ARRANGER_EDIT, first, then) {
-        return Some(e);
-    }
+    arr_mut(&mut s.session).clips.extend(copies);
+    crate::playlist::regroup_copies(s, first);
+    s.piano.dirty = true;
+    s.session.dirty = true;
     Some(if n == 1 { "Cloned 1 track".into() } else { format!("Cloned {n} tracks") })
 }
 
@@ -759,6 +739,294 @@ use crate::edit::playlist::{arr_mut};
         assert_eq!(copies.len(), 2);
         assert!(copies[0] == copies[1] && copies[0] != 7 && copies[0] != 0, "{copies:?}");
         assert!(all.iter().filter(|c| c.track == 4).all(|c| c.group() == 7));
+    }
+
+    /// Cloning a track keeps the instrument lanes on the tracks that own them, and copies every clip setting:
+    /// stretch, range gain, name, colour and its own automation.
+    #[test]
+    fn clone_keeps_lane_bindings_and_clip_settings() {
+        let mut app = app();
+        let arr = app.state.session.project.arrangement().unwrap().number;
+        app.state.session.project.instrument_lanes = vec![(0, arr, 0, 1), (1, arr, 1, 1), (2, arr, 2, 1)];
+        {
+            let all = arr_mut(&mut app.state.session);
+            all.clips[0].pattern_speed = 0.5;
+            all.clips[0].gain_regions = vec![os_model::ClipGainRegion { start: 0.0, end: 96.0, db: -6.0 }];
+            all.clips[0].name = Some("Looped".into());
+            all.clips[0].color = Some(os_model::Rgb { r: 0x12, g: 0x34, b: 0x56 });
+            all.clips[0].independent_automation = true;
+        }
+        let orig = clips(&app.state.session)[0].clone();
+        assert_eq!(clone_tracks(&mut app.state, &[0]), Some("Cloned 1 track".into()));
+        let lanes: Vec<(u16, u16)> = app.state.session.project.instrument_lanes.iter().map(|v| (v.2, v.0)).collect();
+        assert_eq!(lanes, vec![(0, 0), (2, 1), (3, 2)], "lanes stay with their instruments");
+        let copy = clips(&app.state.session).into_iter().find(|c| c.track == 1 && c.position == orig.position).expect("copy on the clone");
+        assert_eq!(copy.pattern_speed, 0.5, "stretch copied");
+        assert_eq!(copy.gain_regions, orig.gain_regions, "range gain copied");
+        assert_eq!(copy.name, orig.name, "name copied");
+        assert_eq!(copy.color, orig.color, "colour copied");
+        assert!(copy.independent_automation, "independent automation copied");
+    }
+
+    /// Moving a track past a folder or a group keeps the whole family intact; a member at the edge of its
+    /// group stays put. The track menu and Shift+Up/Down both move the same way.
+    #[test]
+    fn moving_tracks_keeps_folders_and_groups_together() {
+        let mut app = app();
+        arr_mut(&mut app.state.session).clips.clear();
+        {
+            let arr = arr_mut(&mut app.state.session);
+            for (i, name) in ["Vox", "Guitars", "Gtr 1", "Gtr 2", "Bass"].into_iter().enumerate() {
+                arr.tracks[i].name = Some(name.into());
+                arr.tracks[i].grouped = false;
+                arr.tracks[i].folder = false;
+            }
+            arr.tracks[1].folder = true;
+            arr.tracks[2].grouped = true;
+            arr.tracks[3].grouped = true;
+        }
+        let names = |app: &App| -> Vec<(String, bool, bool)> {
+            (0..6).map(|i| {
+                let t = track_info(&app.state.session, i).unwrap();
+                (t.name.clone().unwrap_or_default(), t.grouped, t.folder)
+            }).collect()
+        };
+        // A loose track passes the whole folder below it.
+        run(&mut app, crate::playlist::Cmd::TrackDown(0));
+        assert_eq!(names(&app)[..5], [
+            ("Guitars".into(), false, true),
+            ("Gtr 1".into(), true, false),
+            ("Gtr 2".into(), true, false),
+            ("Vox".into(), false, false),
+            ("Bass".into(), false, false),
+        ]);
+        crate::history_ui::undo(&mut app.state);
+        // The folder header moves as one block past the family below it.
+        run(&mut app, crate::playlist::Cmd::TrackDown(1));
+        assert_eq!(names(&app)[..5], [
+            ("Vox".into(), false, false),
+            ("Bass".into(), false, false),
+            ("Guitars".into(), false, true),
+            ("Gtr 1".into(), true, false),
+            ("Gtr 2".into(), true, false),
+        ]);
+        crate::history_ui::undo(&mut app.state);
+        // A member at the top edge of its group stays where it is.
+        let before = names(&app);
+        run(&mut app, crate::playlist::Cmd::TrackUp(2));
+        assert_eq!(names(&app), before);
+        // Shift+Down on the folder header moves its whole family too.
+        app.state.playlist.sel.clear();
+        app.state.playlist.track = 1;
+        run(&mut app, crate::playlist::Cmd::ShiftTracks(1));
+        assert_eq!(names(&app)[..5], [
+            ("Vox".into(), false, false),
+            ("Bass".into(), false, false),
+            ("Guitars".into(), false, true),
+            ("Gtr 1".into(), true, false),
+            ("Gtr 2".into(), true, false),
+        ]);
+    }
+
+    /// Inserting above a grouped row keeps the new row in the same group; inserting above a take lane
+    /// puts the new track above the group's leader.
+    #[test]
+    fn insert_track_does_not_take_a_groups_members() {
+        let mut app = app();
+        arr_mut(&mut app.state.session).clips.clear();
+        {
+            let arr = arr_mut(&mut app.state.session);
+            arr.tracks[0].name = Some("Drums".into());
+            arr.tracks[0].folder = true;
+            arr.tracks[1].name = Some("Kick".into());
+            arr.tracks[1].grouped = true;
+            arr.tracks[2].name = Some("Snare".into());
+            arr.tracks[2].grouped = true;
+            arr.tracks[3].name = Some("Hat".into());
+            arr.tracks[3].grouped = true;
+        }
+        run(&mut app, crate::playlist::Cmd::TrackInsert(2));
+        assert_eq!(track_info(&app.state.session, 3).unwrap().name.as_deref(), Some("Snare"));
+        assert_eq!(track_info(&app.state.session, 4).unwrap().name.as_deref(), Some("Hat"));
+        assert!(track_info(&app.state.session, 2).unwrap().grouped);
+        assert_eq!(crate::playlist::group_track(&app.state, 3), Some(0));
+        assert_eq!(crate::playlist::group_track(&app.state, 4), Some(0));
+
+        crate::history_ui::undo(&mut app.state);
+        {
+            let arr = arr_mut(&mut app.state.session);
+            arr.tracks[0].name = Some("Vox".into());
+            arr.tracks[0].comp = Some(0);
+            arr.tracks[0].folder = false;
+            arr.tracks[1].name = Some("Take 1".into());
+            arr.tracks[1].grouped = true;
+            arr.tracks[2].name = Some("Take 2".into());
+            arr.tracks[2].grouped = true;
+            arr.tracks[3].grouped = false;
+        }
+        run(&mut app, crate::playlist::Cmd::TrackInsert(2));
+        assert_eq!(track_info(&app.state.session, 1).unwrap().name.as_deref(), Some("Vox"));
+        assert_eq!(track_info(&app.state.session, 2).unwrap().name.as_deref(), Some("Take 1"));
+        assert_eq!(track_info(&app.state.session, 3).unwrap().name.as_deref(), Some("Take 2"));
+        assert_eq!(crate::comping::parent(&app.state, 3), Some(1));
+        assert_eq!(crate::comping::parent(&app.state, 2), Some(1));
+    }
+
+    /// A pasted clip keeps its own pattern or channel through renumbering, and is skipped when that source is gone.
+    #[test]
+    fn pasted_clips_follow_their_source_id_and_skip_deleted_ones() {
+        let mut first = app();
+        first.state.session.project.patterns = (1..=4).map(|n| Pattern { number: n, ..Pattern::default() }).collect();
+        arr_mut(&mut first.state.session).clips = vec![Clip::new(0, 384, 0, ClipSource::Pattern(3))];
+        first.state.playlist.sel = vec![0];
+        run(&mut first, crate::playlist::Cmd::Copy);
+        crate::patterns::renumber(&mut first.state, |n| if n == 1 { None } else { Some(n - 1) });
+        first.state.playlist.pos = 1000;
+        run(&mut first, crate::playlist::Cmd::Paste);
+        let pasted = clips(&first.state.session).last().unwrap().clone();
+        assert_eq!(pasted.source, ClipSource::Pattern(2));
+
+        let mut app2 = app();
+        arr_mut(&mut app2.state.session).clips = vec![Clip::new(0, 384, 0, ClipSource::Pattern(1))];
+        app2.state.playlist.sel = vec![0];
+        run(&mut app2, crate::playlist::Cmd::Copy);
+        crate::patterns::renumber(&mut app2.state, |n| if n == 1 { None } else { Some(n) });
+        app2.state.playlist.pos = 1000;
+        run(&mut app2, crate::playlist::Cmd::Paste);
+        assert_eq!(clips(&app2.state.session).len(), 0);
+    }
+
+    /// Reset empty tracks clears loose empty rows but keeps folders, group members, comps, frozen, locked,
+    /// audio-mode, attached and instrument-bound rows.
+    #[test]
+    fn reset_empty_tracks_keeps_folders_and_protected_rows() {
+        let mut app = app();
+        arr_mut(&mut app.state.session).clips.clear();
+        let number = app.state.session.project.arrangement().unwrap().number;
+        app.state.session.project.instrument_lanes = vec![(0, number, 6, 1)];
+        {
+            let arr = arr_mut(&mut app.state.session);
+            for i in 0..8 {
+                arr.tracks[i].folder = false;
+                arr.tracks[i].grouped = false;
+                arr.tracks[i].comp = None;
+                arr.tracks[i].frozen = None;
+                arr.tracks[i].locked = false;
+                arr.tracks[i].attached_mixer = None;
+                arr.tracks[i].mode = os_model::PlaylistTrackMode::Legacy;
+                arr.tracks[i].name = None;
+                arr.tracks[i].color = None;
+            }
+            arr.tracks[0].name = Some("Drums".into());
+            arr.tracks[0].folder = true;
+            arr.tracks[0].color = Some(os_model::Rgb::new(1, 2, 3));
+            arr.tracks[1].name = Some("Kick".into());
+            arr.tracks[1].grouped = true;
+            arr.tracks[2].name = Some("Snare".into());
+            arr.tracks[2].grouped = true;
+            arr.tracks[3].name = Some("Hat".into());
+            arr.tracks[3].grouped = true;
+            arr.tracks[4].name = Some("Rec".into());
+            arr.tracks[4].mode = os_model::PlaylistTrackMode::Audio;
+            arr.tracks[4].attached_mixer = Some(1);
+            arr.tracks[5].name = Some("Empty".into());
+            arr.tracks[6].name = Some("Bound".into());
+        }
+        {
+            let arr = arr_mut(&mut app.state.session);
+            arr.clips = vec![
+                Clip::new(0, 384, 1, ClipSource::Pattern(1)),
+                Clip::new(0, 384, 3, ClipSource::Pattern(1)),
+            ];
+        }
+        run(&mut app, crate::playlist::Cmd::ResetEmptyTracks);
+        let info = |i: u16| track_info(&app.state.session, i).unwrap();
+        assert_eq!(info(0).name.as_deref(), Some("Drums"));
+        assert!(info(0).folder);
+        assert_eq!(info(0).color, Some(os_model::Rgb::new(1, 2, 3)));
+        assert_eq!(info(2).name.as_deref(), Some("Snare"));
+        assert!(info(2).grouped);
+        assert_eq!(crate::playlist::group_track(&app.state, 1), Some(0));
+        assert_eq!(crate::playlist::group_track(&app.state, 2), Some(0));
+        assert_eq!(crate::playlist::group_track(&app.state, 3), Some(0));
+        assert_eq!(info(4).name.as_deref(), Some("Rec"));
+        assert_eq!(info(4).mode, os_model::PlaylistTrackMode::Audio);
+        assert_eq!(info(4).attached_mixer, Some(1));
+        assert_eq!(info(6).name.as_deref(), Some("Bound"));
+        assert_eq!(info(5).name, None);
+    }
+
+    /// Quick quantize and duplicate count bars from the time signature in force at the clip.
+    #[test]
+    fn quantize_and_duplicate_follow_time_signature_markers() {
+        let mut app = app();
+        let ppq = u32::from(app.state.session.project.ppq);
+        crate::playlist::add_marker(
+            &mut app.state,
+            os_model::TimeMarker {
+                kind: os_model::TimeMarker::SIGNATURE,
+                numerator: 3,
+                denominator: 4,
+                ..os_model::TimeMarker::new(3072, "3/4")
+            },
+        );
+        app.state.playlist.snap = crate::snap::EditorSnap::Grid(crate::playlist::Snap::Bar);
+        {
+            let arr = arr_mut(&mut app.state.session);
+            arr.clips = vec![
+                Clip::new(3072, 3 * ppq, 0, ClipSource::Pattern(1)),
+                Clip::new(3360, 3 * ppq, 0, ClipSource::Pattern(1)),
+            ];
+        }
+        app.state.playlist.sel.clear();
+        let message = run(&mut app, crate::playlist::Cmd::QuantizeStarts).unwrap();
+        assert!(message.contains("already starts on the grid"), "{message}");
+
+        {
+            let arr = arr_mut(&mut app.state.session);
+            arr.clips = vec![Clip::new(3072, 3 * ppq, 0, ClipSource::Pattern(1))];
+        }
+        app.state.playlist.sel = vec![0];
+        app.state.project.playlist_loop = None;
+        run(&mut app, crate::playlist::Cmd::Duplicate);
+        assert_eq!(clips(&app.state.session).len(), 2);
+        assert_eq!(clips(&app.state.session)[1].position, 3360);
+    }
+
+    /// Merging another arrangement gives its grouped clips new group numbers and clears the selection.
+    #[test]
+    fn merging_arrangements_keeps_groups_apart() {
+        let mut app = app();
+        let first = app.state.session.project.arrangement().unwrap().number;
+        {
+            let arr = arr_mut(&mut app.state.session);
+            arr.clips = vec![
+                Clip::new(0, 384, 0, ClipSource::Pattern(1)),
+                Clip::new(384, 384, 0, ClipSource::Pattern(2)),
+            ];
+            arr.clips[0].set_group(1);
+            arr.clips[1].set_group(1);
+        }
+        let mut other = app.state.session.project.arrangement().unwrap().clone();
+        other.number = first + 1;
+        other.id = os_model::Id::NONE;
+        other.name = Some("Other".into());
+        other.clips = vec![
+            Clip::new(0, 384, 0, ClipSource::Pattern(1)),
+            Clip::new(384, 384, 0, ClipSource::Pattern(2)),
+        ];
+        other.clips[0].set_group(1);
+        other.clips[1].set_group(1);
+        app.state.session.project.arrangements.push(other);
+        app.state.playlist.sel = vec![0];
+        run(&mut app, crate::playlist::Cmd::ArrMerge(first + 1));
+        let cs = clips(&app.state.session);
+        assert_eq!(cs.len(), 4);
+        let groups: std::collections::HashSet<u16> = cs.iter().map(Clip::group).collect();
+        assert_eq!(groups.len(), 2);
+        assert!(!groups.contains(&0));
+        assert!(app.state.playlist.sel.is_empty());
+        assert_eq!(crate::playlist::with_groups(&app.state, vec![0]).len(), 2);
     }
 
     /// The ▸ menu's Collapse all / Expand all grouped tracks set every group; undo puts them back.

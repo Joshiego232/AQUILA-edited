@@ -139,29 +139,85 @@ fn snapshot(s: &mut State, title: &'static str, clips_too: bool) {
     }
 }
 
-/// Ripple the labels along with the ordinary Playlist insert/delete time commands.
-pub(super) fn time_edit(s: &mut State, a: u32, b: u32, insert: bool) {
-    if all(s).is_empty() {
-        super::snapshot(s);
-        return;
+/// Ripple the labels along with the ordinary Playlist insert/delete time commands, carrying the tempo points,
+/// chords and Arranger chords with the music. An Arranger player, video or visual scene the edit would move is
+/// refused before anything changes.
+pub(super) fn time_edit(s: &mut State, a: u32, b: u32, insert: bool) -> Result<(), &'static str> {
+    let timeline = crate::scoring::data(s);
+    let map = s.project.tempo_map(s.tempo);
+    let seconds = |t: u32| map.seconds(t.into());
+    if timeline.arranger_clips.iter().any(|c| c.end() > a) {
+        return Err("Place the affected Arranger players in the Playlist before inserting or deleting time.");
+    }
+    let at = seconds(a);
+    if timeline.videos.iter().any(|v| v.end() > at) || timeline.visuals.iter().any(|v| v.end > a) {
+        return Err("Move video and visual scenes outside this range before inserting or deleting time.");
     }
     snapshot(s, if insert { "Insert time" } else { "Delete time" }, true);
     let len = b - a;
     let collapse = |t: u32| t.min(a) + t.saturating_sub(b);
-    arr_mut(s).timeline.regions.retain_mut(|r| {
-        if insert {
+    let arr = arr_mut(s);
+    let t = &mut arr.timeline;
+    // Pin the tempo at the edge that keeps its old sound: at the insertion point, or just before the cut end
+    // whose deleted tempo point would otherwise change what follows.
+    anchor_tempos(&mut t.tempo, &[if insert { a } else { b }], &map);
+    if insert {
+        for p in &mut t.tempo {
+            if p.tick >= a {
+                p.tick = p.tick.saturating_add(len);
+            }
+        }
+        for c in &mut t.chords {
+            if c.tick >= a {
+                c.tick = c.tick.saturating_add(len);
+            }
+        }
+        for c in &mut t.arranger_chords {
+            let end = c.end();
+            if c.tick >= a {
+                c.tick = c.tick.saturating_add(len);
+            }
+            if end > a {
+                c.length = end.saturating_add(len).saturating_sub(c.tick);
+            }
+        }
+        for r in &mut t.regions {
             if r.start >= a {
                 r.start = r.start.saturating_add(len);
             }
             if r.end > a {
                 r.end = r.end.saturating_add(len);
             }
-        } else {
+        }
+    } else {
+        t.tempo.retain(|p| !(p.tick >= a && p.tick < b));
+        for p in &mut t.tempo {
+            if p.tick >= b {
+                p.tick -= len;
+            }
+        }
+        t.chords.retain(|c| !(c.tick >= a && c.tick < b));
+        for c in &mut t.chords {
+            if c.tick >= b {
+                c.tick -= len;
+            }
+        }
+        for c in &mut t.arranger_chords {
+            let (tick, end) = (collapse(c.tick), collapse(c.end()));
+            c.tick = tick;
+            c.length = end.saturating_sub(tick);
+        }
+        t.arranger_chords.retain(|c| c.length > 0);
+        for r in &mut t.regions {
             r.start = collapse(r.start);
             r.end = collapse(r.end);
         }
-        r.start < r.end
-    });
+    }
+    t.tempo.sort_by_key(|p| p.tick);
+    t.chords.sort_by_key(|c| c.tick);
+    t.arranger_chords.sort_by_key(|c| c.tick);
+    t.regions.retain(|r| r.start < r.end);
+    Ok(())
 }
 
 pub fn run(app: &mut App, cmd: Command) -> Option<String> {
@@ -363,11 +419,11 @@ impl Gesture {
 
 // Insert tempo anchors at cuts and make ramp end values explicit before moving
 // any points, so the new neighbour cannot change a ramp's slope.
-fn anchor_tempos(points: &mut Vec<TempoPoint>, cuts: [u32; 3], map: &TempoMap) {
+fn anchor_tempos(points: &mut Vec<TempoPoint>, cuts: &[u32], map: &TempoMap) {
     if points.is_empty() {
         return;
     }
-    for tick in cuts {
+    for &tick in cuts {
         if let Err(i) = points.binary_search_by_key(&tick, |p| p.tick) {
             let ramp = i > 0 && i < points.len() && points[i - 1].ramp;
             points.insert(
@@ -449,20 +505,23 @@ fn rotate(s: &mut State, a: u32, b: u32, at: u32) -> Result<(), &'static str> {
             }
             let audio = source_kind(s, c.source) == PickKind::Audio;
             let (start, end) = (c.position, c.end());
-            let speed = if audio { audio_speed(s, c.source) } else { 1. };
-            let offset = c.window.map_or(0., |w| w.0);
-            let last = c.window.map(|w| w.1);
+            let rev = audio && c.reversed();
+            let (w0, w1) = play_window_for(s, c);
+            let span = clip_to_src(s, c, f64::from(cut - start));
             let j = split_at(s, i, cut);
             if audio {
                 let left = (seconds(cut) - seconds(start)) * 1000.;
                 let right = (seconds(end) - seconds(cut)) * 1000.;
-                let boundary = offset + left * speed;
                 let list = &mut arr_mut(s).clips;
-                list[i].window = Some((offset, boundary));
-                list[j].window = Some((
-                    boundary,
-                    last.unwrap_or(boundary + right * speed).max(boundary),
-                ));
+                if rev {
+                    let boundary = (w1 - span).max(w0).min(w1);
+                    list[i].window = Some((boundary, w1));
+                    list[j].window = Some((w0, boundary.max(w0)));
+                } else {
+                    let boundary = (w0 + span).min(w1).max(w0);
+                    list[i].window = Some((w0, boundary));
+                    list[j].window = Some((boundary, w1.max(boundary)));
+                }
                 list[i].set_fade_out(fade.then_some(((left * 0.5).min(5.) as f32, 0.)));
                 list[j].set_fade_in(fade.then_some(((right * 0.5).min(5.) as f32, 0.)));
             }
@@ -486,7 +545,7 @@ fn rotate(s: &mut State, a: u32, b: u32, at: u32) -> Result<(), &'static str> {
         r.end = r.start + length;
     }
     t.regions.sort_by_key(|r| r.start);
-    anchor_tempos(&mut t.tempo, cuts, &map);
+    anchor_tempos(&mut t.tempo, &cuts, &map);
     for p in &mut t.tempo {
         p.tick = moved(p.tick);
     }

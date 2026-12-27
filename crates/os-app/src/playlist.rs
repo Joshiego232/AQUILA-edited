@@ -1000,6 +1000,8 @@ pub struct PlaylistState {
     pub key_root: u8,
     pub key_scale: i32,
     pub clipboard: Vec<Clip>,
+    /// Stable source ids of the clipboard clips, so paste follows patterns and channels through renumbering.
+    pub clipboard_sources: Vec<os_model::Id>,
     pub overlay: Option<Overlay>,
     pub popup: Option<Popup>,
     pub edit: Option<TextEdit>,
@@ -1216,6 +1218,7 @@ impl Default for PlaylistState {
             key_root: 0,
             key_scale: -2,
             clipboard: Vec::new(),
+            clipboard_sources: Vec::new(),
             overlay: None,
             popup: None,
             edit: None,
@@ -2148,6 +2151,9 @@ pub fn audio_fits(s: &State) -> Option<Fits> {
             if channel_of(s, ch).is_some_and(|x| x.sound.stretch_time().is_some()) {
                 fits.beats.insert(ch);
             }
+            if channel_of(s, ch).is_some_and(|x| crate::edit::playlist::pitch_moves_speed(&x.sound)) {
+                fits.pitch_moves.insert(ch);
+            }
         }
     }
     Some(fits)
@@ -2336,6 +2342,29 @@ pub fn window(s: &State, c: &Clip) -> (f64, f64) {
     c.window.unwrap_or_else(|| (0.0, clip_to_src(s, c, f64::from(c.length))))
 }
 
+/// The sample's length in window units (ms) for an audio clip, when its waveform is loaded.
+pub(crate) fn clip_sample_ms(s: &State, c: &Clip) -> Option<f64> {
+    let ClipSource::Channel(ch) = c.source else { return None };
+    let ms = channel_of(s, ch).map_or(0.0, |x| sample_secs(s, x)) * 1000.0;
+    (ms > 0.0).then_some(ms)
+}
+
+/// `window`, but a reversed audio clip without trims ends at its sample's end (when loaded): that is where it starts
+/// playing, whatever its length.
+pub(crate) fn play_window_for(s: &State, c: &Clip) -> (f64, f64) {
+    match (c.window, clip_sample_ms(s, c)) {
+        (None, Some(end)) if c.reversed() && source_kind(s, c.source) == PickKind::Audio => (0.0, end),
+        _ => window(s, c),
+    }
+}
+
+/// The source position a clip plays at song tick `tick` (inside it): from the window's end for a reversed audio clip.
+pub(crate) fn clip_source_at(s: &State, c: &Clip, tick: f64) -> f64 {
+    let (w0, w1) = play_window_for(s, c);
+    let d = clip_to_src(s, c, tick - f64::from(c.position));
+    if c.reversed() && source_kind(s, c.source) == PickKind::Audio { w1 - d } else { w0 + d }
+}
+
 /// Ticks to the source's unit, for an audio clip at the song's own tempo.
 pub fn to_src(s: &State, src: ClipSource, ticks: f64) -> f64 {
     match source_kind(s, src) {
@@ -2348,16 +2377,17 @@ pub fn to_src(s: &State, src: ClipSource, ticks: f64) -> f64 {
 /// The `ticks` from clip `c`'s start on in its source's unit (negative: those before it), an audio clip's by the tempo
 /// the song has there.
 pub(crate) fn clip_to_src(s: &State, c: &Clip, ticks: f64) -> f64 {
-    match clip_tempo(s, c.source) {
+    let d = match clip_tempo(s, c.source) {
         Some(map) => map.seconds_in(c.position, ticks) * 1000.0 * audio_speed(s, c.source),
         None => to_src(s, c.source, ticks) * if matches!(c.source, ClipSource::Pattern(_)) { c.pattern_rate() } else { 1.0 },
-    }
+    };
+    if source_kind(s, c.source) == PickKind::Audio { d * crate::edit::playlist::clip_pitch_speed(&s.session, c) } else { d }
 }
 
 /// The ticks from clip `c`'s start on that `amount` of its source takes (`clip_to_src`, the other way).
 pub(crate) fn clip_ticks(s: &State, c: &Clip, amount: f64) -> f64 {
     match clip_tempo(s, c.source) {
-        Some(map) => map.ticks_in(c.position, amount / 1000.0 / audio_speed(s, c.source)),
+        Some(map) => map.ticks_in(c.position, amount / 1000.0 / audio_speed(s, c.source) / crate::edit::playlist::clip_pitch_speed(&s.session, c)),
         None => amount / clip_to_src(s, c, 1.0),
     }
 }
@@ -2752,6 +2782,13 @@ fn placement_locked(s: &State, clip: &Clip) -> bool {
     track_info(s, clip.track).is_some_and(|track| track.locked) || clip_position_locked(s, clip)
 }
 
+const FROZEN_EDIT_MESSAGE: &str = "Unlock or unfreeze the affected tracks before moving a region.";
+
+fn frozen_clip(s: &State, clip: &Clip) -> bool {
+    source_kind(s, clip.source) != PickKind::Automation
+        && track_info(s, clip.track).is_some_and(|track| track.frozen.is_some())
+}
+
 /// Delete clips by index (selection indices are remapped). They ripple away (spec: ui/animations.md §4.10).
 pub fn delete(s: &mut State, mut idx: Vec<usize>) {
     idx = compound::linked_selection(s, idx);
@@ -2912,7 +2949,7 @@ pub(crate) fn free_group(used: &[u16]) -> u16 {
 
 /// Copies of grouped clips (`from..` in the clip list) form new groups of their own, numbered as Shift+G numbers
 /// a new group (§3a).
-fn regroup_copies(s: &mut State, from: usize) {
+pub(crate) fn regroup_copies(s: &mut State, from: usize) {
     compound::assign_copies(s, from);
     let arr = arr_mut(s);
     let mut used: Vec<u16> = arr.clips[..from.min(arr.clips.len())].iter().map(Clip::group).collect();
@@ -2939,6 +2976,10 @@ pub fn clone_clips(s: &mut State, orig: &[(usize, Clip)]) -> Vec<(usize, Clip)> 
     for (i, o) in orig {
         let i = *i;
         if let Some(c)=arr_mut(s).clips.get_mut(i){c.position=o.position;c.track=o.track;}
+    }
+    if orig.iter().any(|(_, c)| frozen_clip(s, c)) {
+        s.message = Some(FROZEN_EDIT_MESSAGE.into());
+        return Vec::new();
     }
     let indices = copy_indices(s, orig.iter().map(|&(i, _)| i).collect());
     if let Err(message) = crate::clip_effects::check_placements(s, indices.iter().map(|&i| clips(s)[i].source)) {
@@ -3087,16 +3128,26 @@ fn split_at(s: &mut State, i: usize, tick: u32) -> usize {
 }
 
 fn split_placements(s: &State, c: &Clip, tick: u32) -> (Clip, Clip) {
-    let (w0, w1) = window(s, c);
+    let (w0, w1) = play_window_for(s, c);
     let left_len = tick - c.position;
     let cut = clip_to_src(s, c, f64::from(left_len));
     let mut left = c.clone();
     left.length = left_len;
-    left.window = Some((w0, w0 + cut));
     let mut right = c.clone();
     right.position = tick;
     right.length = c.end() - tick;
-    right.window = Some((w0 + cut, w1.max(w0 + cut)));
+    if c.reversed() && source_kind(s, c.source) == PickKind::Audio {
+        let m = w1 - cut;
+        left.window = Some((m.max(w0), w1));
+        right.window = Some((m.max(0.0).min(w0), m.max(0.0)));
+    } else {
+        left.window = Some((w0, w0 + cut));
+        right.window = Some((w0 + cut, w1.max(w0 + cut)));
+    }
+    if source_kind(s, c.source) == PickKind::Audio {
+        left.set_fade_out(None);
+        right.set_fade_in(None);
+    }
     (left, right)
 }
 
@@ -3251,13 +3302,19 @@ pub fn slice(s: &mut State, tick: u32, t0: u16, t1: u16) -> usize {
 
 /// Move the content of a clip by `dt` ticks inside it (Slip tool).
 pub fn slip(s: &mut State, i: usize, orig: &Clip, dt: i64) {
-    let (w0, w1) = window(s, orig);
-    // Both ways by the clip's own ticks: the Tempo track may say otherwise of those before it.
-    let d = clip_to_src(s, orig, dt.unsigned_abs() as f64) * -dt.signum() as f64;
+    let (w0, w1) = play_window_for(s, orig);
+    let rev = orig.reversed() && source_kind(s, orig.source) == PickKind::Audio;
+    // Both ways by the clip's own ticks: the Tempo track may say otherwise of those before it; a reversed clip's
+    // content moves right when its window moves later in the sample.
+    let d = clip_to_src(s, orig, dt as f64) * if rev { 1.0 } else { -1.0 };
     let (mut a, mut b) = (w0 + d, w1 + d);
     if a < 0.0 {
         b -= a;
         a = 0.0;
+    }
+    if let Some(end) = clip_sample_ms(s, orig).filter(|&end| rev && b > end) {
+        a = (a - (b - end)).max(0.0);
+        b = end;
     }
     if let Some(c) = arr_mut(s).clips.get_mut(i) {
         c.window = Some((a, b));
@@ -3267,9 +3324,18 @@ pub fn slip(s: &mut State, i: usize, orig: &Clip, dt: i64) {
 
 /// Resize from the right: the window end follows the length.
 pub fn resize_right(s: &mut State, i: usize, orig: &Clip, len: u32) {
-    let (w0, _) = window(s, orig);
-    let end = crate::playlist_controls::zero_crossing(s, orig.source, w0 + clip_to_src(s, orig, f64::from(len)));
-    let len = clip_ticks(s, orig, end - w0).round().max(1.0) as u32;
+    let (w0, w1) = play_window_for(s, orig);
+    let rev = orig.reversed() && source_kind(s, orig.source) == PickKind::Audio;
+    let span = clip_to_src(s, orig, f64::from(len));
+    let (w, len) = if rev {
+        let start = crate::playlist_controls::zero_crossing(s, orig.source, (w1 - span).max(0.0)).min(w1).max(0.0);
+        let len = clip_ticks(s, orig, w1 - start).round().max(1.0) as u32;
+        ((start, w1), len)
+    } else {
+        let end = crate::playlist_controls::zero_crossing(s, orig.source, w0 + span);
+        let len = clip_ticks(s, orig, end - w0).round().max(1.0) as u32;
+        ((w0, end), len)
+    };
     // An audio clip without trims plays its whole sample (`fit_audio`), and an uncut pattern clip its whole pattern
     // whatever its length (spec: audio/song-structure.md): resized, either gets a window and plays only that. An
     // unset automation window already means "from the start for the clip's length".
@@ -3280,7 +3346,7 @@ pub fn resize_right(s: &mut State, i: usize, orig: &Clip, len: u32) {
     let shortens_automation = len < orig.length && source_kind(s, orig.source) == PickKind::Automation;
     if let Some(c) = arr_mut(s).clips.get_mut(i) {
         c.length = len.max(1);
-        c.window = if orig.window.is_some() || cuts || shortens_automation { Some((w0, end)) } else { None };
+        c.window = if orig.window.is_some() || cuts || shortens_automation { Some(w) } else { None };
     }
     s.piano.dirty = true;
 }
@@ -3333,19 +3399,25 @@ pub fn stretch_clip(s: &mut State, i: usize, orig: &Clip, pos: u32, len: u32) ->
 
 /// Resize from the left (trim start): the content stays in place (§2a).
 pub fn resize_left(s: &mut State, i: usize, orig: &Clip, dt: i64) {
-    let (w0, w1) = window(s, orig);
-    // The window start may not go below the source start.
-    let min_dt = clip_ticks(s, orig, -w0).ceil() as i64;
+    let (w0, w1) = play_window_for(s, orig);
+    let rev = orig.reversed() && source_kind(s, orig.source) == PickKind::Audio;
+    let rate = clip_to_src(s, orig, 1.0);
+    // The window start may not go below the source start; a reversed clip's left edge is its window's end, which
+    // may not go past the sample's end (when its length is known).
+    let room = if rev { clip_sample_ms(s, orig).map_or(f64::INFINITY, |end| (end - w1).max(0.0)) } else { w0 };
+    let min_dt = if room.is_finite() && rate > 0.0 { -(room / rate).floor() as i64 } else if room.is_finite() { 0 } else { i64::MIN };
     let dt = dt.max(min_dt).max(-i64::from(orig.position)).min(i64::from(orig.length) - 1);
-    let start = crate::playlist_controls::zero_crossing(s, orig.source, w0 + clip_to_src(s, orig, dt as f64));
-    let dt = clip_ticks(s, orig, start - w0).round() as i64;
+    let raw = if rev { (w1 - clip_to_src(s, orig, dt as f64)).max(0.0) } else { (w0 + clip_to_src(s, orig, dt as f64)).max(0.0) };
+    let snapped = crate::playlist_controls::zero_crossing(s, orig.source, raw);
+    let dt = (if rev { clip_ticks(s, orig, w1 - snapped) } else { clip_ticks(s, orig, snapped - w0) }).round() as i64;
     let dt = dt.max(min_dt).max(-i64::from(orig.position)).min(i64::from(orig.length) - 1);
     let d = clip_to_src(s, orig, dt as f64);
+    let w = if rev { (w0, (w1 - d).max(w0)) } else { ((w0 + d).max(0.0), w1) };
     let is_automation = source_kind(s, orig.source) == PickKind::Automation;
     if let Some(c) = arr_mut(s).clips.get_mut(i) {
         c.position = (i64::from(orig.position) + dt) as u32;
         c.length = (i64::from(orig.length) - dt) as u32;
-        c.window = if dt == 0 && orig.window.is_none() && is_automation { None } else { Some(((w0 + d).max(0.0), w1)) };
+        c.window = if dt == 0 && orig.window.is_none() && is_automation { None } else { Some(w) };
     }
     s.piano.dirty = true;
 }
@@ -3368,9 +3440,13 @@ pub fn with_edges(s: &State, g: &PGeom, c: &Clip, left: f32, right: f32) -> Clip
     drawn.position = pos as u32;
     drawn.length = (end - pos) as u32;
     if c.window.is_some() || dl != 0 {
-        let (w0, w1) = window(s, c);
+        let (w0, w1) = play_window_for(s, c);
         let at = |tick: i64| clip_to_src(s, c, (tick - i64::from(c.position)) as f64);
-        drawn.window = Some(((w0 + at(pos)).max(0.0), w1 + at(end) - at(i64::from(c.end()))));
+        drawn.window = Some(if c.reversed() {
+            ((w1 - at(end)).max(0.0), (w1 - at(pos)).max(0.0))
+        } else {
+            ((w0 + at(pos)).max(0.0), w1 + at(end) - at(i64::from(c.end())))
+        });
     }
     drawn
 }
@@ -3383,6 +3459,10 @@ pub fn duplicate(s: &mut State) {
     let idx = copy_indices(s, targets(s));
     let cs: Vec<Clip> = idx.iter().filter_map(|&i| clips(s).get(i).cloned()).collect();
     let (Some(a), Some(b)) = (cs.iter().map(|c| c.position).min(), cs.iter().map(Clip::end).max()) else { return };
+    if cs.iter().any(|c| frozen_clip(s, c)) {
+        s.message = Some(FROZEN_EDIT_MESSAGE.into());
+        return;
+    }
     if let Err(message) = crate::clip_effects::check_placements(s, cs.iter().map(|c| c.source)) {
         s.message = Some(message.into());
         return;
@@ -3392,7 +3472,7 @@ pub fn duplicate(s: &mut State) {
         Some((r0, r1)) if r1 > r0 => r1 - r0,
         _ => {
             // Whole bars, as FL duplicates sections.
-            let bar = bar(s);
+            let bar = PGeom::new(s, Rect::new(0., 0., 1., 1.)).meter_at(a).0.bar;
             (b - a).div_ceil(bar) * bar
         }
     };
@@ -3415,14 +3495,60 @@ pub fn duplicate(s: &mut State) {
     s.piano.dirty = true;
 }
 
+fn source_ids(s: &State, cs: &[Clip]) -> Vec<os_model::Id> {
+    cs.iter()
+        .map(|c| match c.source {
+            ClipSource::Pattern(n) => s.project.patterns.iter().find(|p| p.number == n).map(|p| p.id).unwrap_or(os_model::Id::NONE),
+            ClipSource::Channel(ch) => s.project.channel(ch).map(|c| c.id).unwrap_or(os_model::Id::NONE),
+        })
+        .collect()
+}
+
 pub fn copy(s: &mut State) {
+    crate::control_ui::settle_ids(s);
     let idx = copy_indices(s, with_groups(s, s.playlist.sel.clone()));
-    s.playlist.clipboard = idx.iter().filter_map(|&i| clips(s).get(i).cloned()).collect();
+    let cs: Vec<Clip> = idx.iter().filter_map(|&i| clips(s).get(i).cloned()).collect();
+    s.playlist.clipboard_sources = source_ids(s, &cs);
+    s.playlist.clipboard = cs;
 }
 
 /// Paste at the song position, anchoring to the selected lane in the attached view.
 pub fn paste(s: &mut State) {
-    let cb = s.playlist.clipboard.clone();
+    let raw = s.playlist.clipboard.clone();
+    let ids = s.playlist.clipboard_sources.clone();
+    let mut cb = Vec::with_capacity(raw.len());
+    for (i, mut clip) in raw.into_iter().enumerate() {
+        let Some(&id) = ids.get(i) else {
+            cb.push(clip);
+            continue;
+        };
+        let mapped = match clip.source {
+            ClipSource::Pattern(n) => {
+                if id.0 == 0 {
+                    s.project.patterns.iter().any(|p| p.number == n).then_some(ClipSource::Pattern(n))
+                } else {
+                    s.project.patterns.iter().find(|p| p.id.0 == id.0).map(|p| ClipSource::Pattern(p.number))
+                }
+            }
+            ClipSource::Channel(ch) => {
+                if id.0 == 0 {
+                    s.project.channel(ch).map(|_| ClipSource::Channel(ch))
+                } else {
+                    s.project.channels.iter().find(|c| c.id.0 == id.0).map(|c| ClipSource::Channel(c.index))
+                }
+            }
+        };
+        if let Some(source) = mapped {
+            clip.source = source;
+            cb.push(clip);
+        }
+    }
+    if cb.is_empty() {
+        if !s.playlist.clipboard.is_empty() {
+            s.message = Some("The copied clips' patterns or channels are gone.".into());
+        }
+        return;
+    }
     let Some(first) = cb.iter().map(|c| c.position).min() else { return };
     if let Err(message) = crate::clip_effects::check_placements(s, cb.iter().map(|c| c.source)) {
         s.message = Some(message.into());
@@ -3438,10 +3564,14 @@ pub fn paste(s: &mut State) {
             let rank = dest + rows.rank(clip.track) - first_row;
             if rank >= TRACKS { return; }
             clip.track = rows.row(rank.into());
-            if rows.strip(clip.track) || track_info(s, clip.track).is_some_and(|t| t.locked || t.frozen.is_some()) {
+            if rows.strip(clip.track) || track_info(s, clip.track).is_some_and(|t| t.locked) {
                 return;
             }
         }
+    }
+    if placed.iter().any(|(_, clip)| frozen_clip(s, clip)) {
+        s.message = Some(FROZEN_EDIT_MESSAGE.into());
+        return;
     }
     snapshot_placement(s, "Playlist edit", placed.iter().map(|(_, clip)| clip.source));
     let start = clips(s).len();
@@ -3469,13 +3599,20 @@ pub fn insert_space(s: &mut State) -> (u32, u32) {
         s.message = Some(CLIP_LOCK_MESSAGE.into());
         return (r0, r0);
     }
+    if clips(s).iter().any(|clip| clip.end() > r0 && frozen_clip(s, clip)) {
+        s.message = Some(FROZEN_EDIT_MESSAGE.into());
+        return (r0, r0);
+    }
     let len = r1 - r0;
     let ids: Vec<usize> = clips(s).iter().enumerate().filter(|(_, c)| c.position < r0 && c.end() > r0).map(|(i, _)| i).collect();
     if let Err(message) = crate::clip_effects::check_placements(s, ids.iter().map(|&i| clips(s)[i].source)) {
         s.message = Some(message.into());
         return (r0, r0);
     }
-    regions::time_edit(s,r0,r1,true);
+    if let Err(message) = regions::time_edit(s,r0,r1,true) {
+        s.message = Some(message.into());
+        return (r0, r0);
+    }
     for i in ids {
         split_at(s, i, r0);
     }
@@ -3501,6 +3638,10 @@ pub fn delete_space(s: &mut State) -> bool {
         s.message = Some(CLIP_LOCK_MESSAGE.into());
         return false;
     }
+    if clips(s).iter().any(|clip| clip.end() > r0 && frozen_clip(s, clip)) {
+        s.message = Some(FROZEN_EDIT_MESSAGE.into());
+        return false;
+    }
     let len = r1 - r0;
     // Only a clip crossing both edges still has two placements after the middle is removed.
     let cuts = clips(s).iter().filter(|c| c.position < r0 && c.end() > r1).map(|c| c.source);
@@ -3508,7 +3649,10 @@ pub fn delete_space(s: &mut State) -> bool {
         s.message = Some(message.into());
         return false;
     }
-    regions::time_edit(s,r0,r1,false);
+    if let Err(message) = regions::time_edit(s,r0,r1,false) {
+        s.message = Some(message.into());
+        return false;
+    }
     // Cut clips at both edges, drop what lies inside, move the rest.
     for t in [r0, r1] {
         let ids: Vec<usize> = clips(s).iter().enumerate().filter(|(_, c)| c.position < t && c.end() > t).map(|(i, _)| i).collect();
@@ -3562,13 +3706,66 @@ pub fn shift_tracks(s: &mut State, d: i32) {
         s.piano.dirty = true;
         return;
     }
-    let t = i32::from(rows.rank(s.playlist.track));
-    let u = t + d;
-    if u < 0 || u >= i32::from(TRACKS) {
-        return;
+    let row = move_track(s, rows.row(i32::from(rows.rank(s.playlist.track))), d);
+    s.playlist.track = row;
+}
+
+/// Move one playlist row up or down (`d` is -1 or 1), keeping folders and groups whole. A member moves
+/// inside its group and stays put at the group's edge; a leader moves its whole family; a loose track
+/// passes a whole family. Returns the row's new number.
+pub fn move_track(s: &mut State, t: u16, d: i32) -> u16 {
+    arr_mut(s);
+    if d == 0 || t >= TRACKS || track_info(s, t).is_none() {
+        return t;
     }
-    swap_tracks(s, rows.row(t), rows.row(u));
-    s.playlist.track = rows.row(u);
+    let end_of = |s: &State, r: u16| {
+        let mut e = r + 1;
+        while e < TRACKS && track_info(s, e).is_some_and(|x| x.grouped) {
+            e += 1;
+        }
+        e
+    };
+    let info = track_info(s, t).unwrap();
+    if info.grouped {
+        let root = group_track(s, t).unwrap_or(t);
+        let end = end_of(s, root);
+        let u = i32::from(t) + d;
+        if u <= i32::from(root) || u >= i32::from(end) {
+            return t;
+        }
+        let u = u as u16;
+        let mut order: Vec<u16> = (0..TRACKS).collect();
+        order.swap(t as usize, u as usize);
+        return apply_track_order(s, &order, t, &[], &[]);
+    }
+    let end = end_of(s, t);
+    if end > t + 1 {
+        let u = i32::from(t) + d;
+        if u < 0 || u >= i32::from(TRACKS) {
+            return t;
+        }
+        let target = if d > 0 {
+            end
+        } else {
+            group_track(s, u as u16).unwrap_or(u as u16)
+        };
+        if target >= TRACKS {
+            return t;
+        }
+        return reorder_track(s, t, target);
+    }
+    let u = i32::from(t) + d;
+    if u < 0 || u >= i32::from(TRACKS) || track_info(s, u as u16).is_none() {
+        return t;
+    }
+    let u = u as u16;
+    let u_info = track_info(s, u).unwrap();
+    if u_info.grouped || end_of(s, u) > u + 1 {
+        return reorder_track(s, t, group_track(s, u).unwrap_or(u));
+    }
+    let mut order: Vec<u16> = (0..TRACKS).collect();
+    order.swap(t as usize, u as usize);
+    apply_track_order(s, &order, t, &[], &[])
 }
 
 /// Move a track family as one block, retaining clip identity, routing and automation links.
@@ -6627,6 +6824,10 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
                     return compound::press(app, id, track, start);
                 }
                 // FL's name for placing the current source's clip (spec: ui/settings-choices.md "Undo history").
+                if track_info(s, track).is_some_and(|t| t.frozen.is_some()) && source_kind(s, source(s)) != PickKind::Automation {
+                    s.message = Some(FROZEN_EDIT_MESSAGE.into());
+                    return;
+                }
                 if let Err(message) = crate::clip_effects::check_placements(s, [source(s)]) {
                     s.message = Some(message.into());
                     return;
@@ -6775,6 +6976,10 @@ pub(crate) fn paint_to(app: &mut App, g: &PGeom, template: &Clip, visited: [i64;
         *span = [first.min(visited[0]), last.max(visited[1])];
     }
     let s = &mut app.state;
+    if frozen_clip(s, template) {
+        s.message = Some(FROZEN_EDIT_MESSAGE.into());
+        return;
+    }
     let initial_count = clips(s).len();
     let repaint_playlist = s.playlist_motion.borrow().active();
     let repaint_workspace = crate::attached_mixer::active(s) || !pattern;
@@ -6999,9 +7204,11 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
                 let root = group_track(s,target).unwrap_or(target);
                 let mut end = root + 1;
                 while end < TRACKS && track_info(s,end).is_some_and(|r|r.grouped) { end += 1; }
+                let drop_after = moving_child && (crate::comping::parent(s,target).is_some() || is_group_track(s,target));
                 s.playlist.overlay = (row != target && folder.is_none()).then(|| {
                     let edge = if moving_child {
-                        if target < row { g.y_of(target) } else { g.y_of(target) + g.rows.height(target) }
+                        if drop_after { g.y_of(end-1) + g.rows.height(end-1) }
+                        else if target < row { g.y_of(target) } else { g.y_of(target) + g.rows.height(target) }
                     } else if target < row { g.y_of(root) } else { g.y_of(end-1) + g.rows.height(end-1) };
                     Overlay::TrackInsertion(edge)
                 });
@@ -7037,8 +7244,10 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
                 if crate::attached_mixer::active(s) {
                     !attached_destination_editable(s, &g.rows, row)
                 } else {
-                    (is_automation(s, clip) || compound::is_collapsed(s, clip)) && (g.rows.strip(row)
-                        || track_info(s, row).is_some_and(|t| t.locked || t.frozen.is_some()))
+                    let frozen = track_info(s, row).is_some_and(|t| t.frozen.is_some());
+                    (frozen && (source_kind(s, clip.source) != PickKind::Automation || compound::is_collapsed(s, clip)))
+                        || (is_automation(s, clip) || compound::is_collapsed(s, clip))
+                            && (g.rows.strip(row) || track_info(s, row).is_some_and(|t| t.locked))
                 }
             }) {
                 dk = 0;
@@ -7263,7 +7472,7 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
                 if out && c.stored_fade_out().is_some() {c.set_fade_out_tension(t);}
                 if !out && c.stored_fade_in().is_some() {c.set_fade_in_tension(t);}
             }
-            let c=clips(s)[clip].clone();
+            let Some(c)=clips(s).get(clip).cloned() else { return };
             app.hint = Cow::Owned(handle_hint(&c, if out { Handle::TensionOut } else { Handle::TensionIn }));
             app.state.piano.dirty = true;
         }
@@ -7271,10 +7480,11 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
             let delta = (y0 - y) * DB_PER_PX;
             let arr = arr_mut(s);
             for (i, db0) in starting_db {
+                let Some(c)=arr.clips.get_mut(i) else { continue };
                 let db = (db0 + delta).clamp(gain_menu::MIN_DB, gain_menu::MAX_DB);
-                arr.clips[i].set_gain(10f32.powf(db / 20.0));
+                c.set_gain(10f32.powf(db / 20.0));
             }
-            let c = arr.clips[clip].clone();
+            let Some(c) = arr.clips.get(clip).cloned() else { return };
             app.hint = Cow::Owned(handle_hint(&c, Handle::Gain));
             app.state.piano.dirty = true;
         }
@@ -7405,8 +7615,18 @@ pub fn drag_end(app: &mut App, d: PlDrag, grid: Rect) {
                         }else{
                             snapshot_as(s,"Move playlist track");
                             let mut order:Vec<_>=(0..TRACKS).filter(|&r|r!=row).collect();
-                            order.insert(target as usize,row);
-                            arr_mut(s).tracks[row as usize].grouped=group_track(s,target).is_some();
+                            let drop_after = crate::comping::parent(s,target).is_some() || is_group_track(s,target);
+                            if drop_after {
+                                let root=group_track(s,target).unwrap_or(target);
+                                let mut end=root+1;
+                                while end<TRACKS && track_info(s,end).is_some_and(|r|r.grouped) { end+=1; }
+                                let at=order.iter().position(|&r|r>=end).unwrap_or(order.len());
+                                order.insert(at,row);
+                                arr_mut(s).tracks[row as usize].grouped=false;
+                            } else {
+                                order.insert(target as usize,row);
+                                arr_mut(s).tracks[row as usize].grouped=group_track(s,target).is_some();
+                            }
                             apply_track_order(s,&order,row,&[row],&[]);
                         }
                     }
@@ -8367,6 +8587,7 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
         }
         return result;
     }
+    if matches!(&cmd, Cmd::Undo) { app.end_playlist_drag(); }
     let grid = app.pl_grid();
     let was = app.state.playlist.popup.take();
     let structural_edit = matches!(cmd, Cmd::TrackGroup(_) | Cmd::TrackInsert(_) | Cmd::TrackDelete(_) | Cmd::TrackDeleteAll | Cmd::CreateFolder(_))
@@ -8921,10 +9142,13 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             None
         }
         Cmd::Cut => {
-            if indices_position_locked(s, &s.playlist.sel) { return Some(CLIP_LOCK_MESSAGE.into()); }
-            copy(s);
+            let sel = with_groups(s, s.playlist.sel.clone());
+            if indices_position_locked(s, &sel) { return Some(CLIP_LOCK_MESSAGE.into()); }
+            crate::control_ui::settle_ids(s);
             snapshot(s);
-            let sel = s.playlist.sel.clone();
+            let cs: Vec<Clip> = sel.iter().filter_map(|&i| clips(s).get(i).cloned()).collect();
+            s.playlist.clipboard_sources = source_ids(s, &cs);
+            s.playlist.clipboard = cs;
             delete(s, sel);
             None
         }
@@ -9654,9 +9878,18 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
         Cmd::ArrMerge(n) => {
             let Some(other) = s.project.arrangements.iter().find(|a| a.number == n).cloned() else { return None };
             snapshot(s);
-            let a = arr_mut(s);
-            a.clips.extend(other.clips.iter().cloned());
-            a.clips.sort_by_key(|c| c.position);
+            let first = clips(s).len();
+            {
+                let a = arr_mut(s);
+                a.clips.extend(other.clips.iter().cloned().map(|mut c| {
+                    c.set_id(0);
+                    c.compound = None;
+                    c
+                }));
+            }
+            regroup_copies(s, first);
+            arr_mut(s).clips.sort_by_key(|c| c.position);
+            s.playlist.sel.clear();
             s.piano.dirty = true;
             Some(format!("Merged the clips of {}", other.name.unwrap_or_else(|| "Arrangement".into())))
         }
@@ -9670,14 +9903,12 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
         }
         Cmd::TrackUp(t) if t > 0 => {
             snapshot(s);
-            swap_tracks(s, t, t - 1);
-            s.playlist.track = t - 1;
+            s.playlist.track = move_track(s, t, -1);
             None
         }
         Cmd::TrackDown(t) if t + 1 < track_count(s) => {
             snapshot(s);
-            swap_tracks(s, t, t + 1);
-            s.playlist.track = t + 1;
+            s.playlist.track = move_track(s, t, 1);
             None
         }
         Cmd::TrackUp(_) | Cmd::TrackDown(_) => None,
@@ -9685,17 +9916,26 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             if crate::attached_mixer::mirror_structure(s) && (s.rec.recording() || app.audio_rec.is_some() || !s.mixer.recording.live.is_empty()) {
                 return Some("Stop recording before inserting linked tracks".into());
             }
+            let grouped = track_info(s, t).is_some_and(|x| x.grouped);
+            let take_parent = grouped.then(|| crate::comping::parent(s, t)).flatten();
+            let at = take_parent.unwrap_or(t);
             if crate::attached_mixer::mirror_structure(s) {
                 crate::attached_mixer::insert_lane(s, t)
             } else if crate::attached_mixer::active(s) && t < TRACKS {
                 snapshot(s);
-                insert_track(s, t);
-                arr_mut(s).tracks[usize::from(t)].mode = os_model::PlaylistTrackMode::Free;
-                s.playlist.track = t;
+                insert_track(s, at);
+                if grouped && take_parent.is_none() && at < TRACKS {
+                    arr_mut(s).tracks[usize::from(at)].grouped = true;
+                }
+                arr_mut(s).tracks[usize::from(at)].mode = os_model::PlaylistTrackMode::Free;
+                s.playlist.track = at;
                 None
             } else {
                 snapshot(s);
-                insert_track(s, t);
+                insert_track(s, at);
+                if grouped && take_parent.is_none() && at < TRACKS {
+                    arr_mut(s).tracks[usize::from(at)].grouped = true;
+                }
                 None
             }
         }
@@ -9788,10 +10028,31 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
         Cmd::ResetEmptyTracks => {
             snapshot(s);
             let used: Vec<u16> = clips(s).iter().map(|c| c.track).collect();
-            for (k, tr) in arr_mut(s).tracks.iter_mut().enumerate() {
-                if !used.contains(&(k as u16)) {
+            let number = s.project.arrangement().map_or(0, |a| a.number);
+            let bound: Vec<u16> = s.project.instrument_lanes.iter().filter(|v| v.1 == number).map(|v| v.2).collect();
+            let len = s.project.arrangement().map_or(0, |a| a.tracks.len());
+            let skip: Vec<bool> = (0..len).map(|k| {
+                let row = k as u16;
+                track_info(s, row).is_some_and(|tr| {
+                    tr.folder || tr.grouped || tr.comp.is_some() || tr.frozen.is_some() || tr.locked
+                        || tr.attached_mixer.is_some() || tr.mode != os_model::PlaylistTrackMode::Legacy
+                        || is_group_track(s, row) || bound.contains(&row)
+                })
+            }).collect();
+            let mut changed = false;
+            {
+                let arr = arr_mut(s);
+                for (k, tr) in arr.tracks.iter_mut().enumerate() {
+                    let row = k as u16;
+                    if used.contains(&row) || skip.get(k).copied().unwrap_or(true) {
+                        continue;
+                    }
                     *tr = PlaylistTrack::new(tr.number);
+                    changed = true;
                 }
+            }
+            if !changed {
+                crate::history::unrecord(s);
             }
             s.piano.dirty = true;
             None
@@ -9870,8 +10131,10 @@ pub fn quantize_starts(s: &mut State) -> String {
 }
 
 pub(crate) fn quantize_to(s: &mut State, snap:Snap, unit: u32) -> String {
-    let geom=(s.global_snap.swing!=0 || matches!(snap,Snap::Custom(..))).then(||PGeom::new(s,Rect::new(0.,0.,1.,1.)));
-    let target=|pos:u32|geom.as_ref().map_or_else(||pos.saturating_add(unit/2)/unit*unit,|g|g.snap_tick(snap,pos.into(),false));
+    let snap = if matches!(snap, Snap::None) { Snap::Beat } else { snap };
+    let geom = PGeom::new(s, Rect::new(0., 0., 1., 1.));
+    let target = |pos: u32| geom.snap_tick(snap, f64::from(pos), false);
+    let _ = unit;
     let idx: Vec<usize> = if s.playlist.sel.is_empty() { (0..clips(s).len()).collect() } else { s.playlist.sel.clone() };
     let idx: Vec<_> = idx.into_iter().filter(|&i| clips(s).get(i)
         .is_some_and(|c| target(c.position) != c.position)).collect();
@@ -9950,6 +10213,7 @@ pub(crate) fn export_tracks_replacing(app: &mut App, approved: &[PathBuf]) -> St
     let Some(end) = audible.iter().map(|c| c.end()).max() else { return "Export tracks: the arranger has no clips to play".into() };
     let todo: Vec<Part> = audible
         .iter()
+        .filter(|c| source_kind(s, c.source) != PickKind::Automation)
         .map(|c| c.track)
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
@@ -10011,10 +10275,14 @@ fn next_track(app: &mut App) -> String {
         app.playlist_render = None;
         return m;
     };
-    let (dir, mine): (PathBuf, Vec<Clip>) =
-        (dir.clone(), audible.iter().filter(|c| part.tracks.contains(&c.track)).cloned().collect());
-    let approved = approved.clone();
     let s = &app.state;
+    // Automation curves play with every file, wherever their row is: they shape the tracks beside them.
+    let (dir, mine): (PathBuf, Vec<Clip>) = (dir.clone(), audible
+        .iter()
+        .filter(|c| part.tracks.contains(&c.track) || source_kind(s, c.source) == PickKind::Automation)
+        .cloned()
+        .collect());
+    let approved = approved.clone();
     let t = part.tracks[0];
     let mut job = render_job(s, &dir, &part.name, part.end, part.ring);
     job.approved_replacements = approved;
@@ -10946,8 +11214,8 @@ mod tests {
         let expected = [
             (0, 6 * bar, None, 0),
             (8 * bar, 6 * bar, Some((0., 8000.)), 0),
-            // Pitched-down clip is not trimmed below what fit_clips would keep audible.
-            (8 * bar, 12 * bar, None, -1200),
+            // A pitched-down whole clip plays its sample at half speed, so fit_clips gives it twice the bars.
+            (8 * bar, 24 * bar, None, -1200),
             // Unfaded trimmed clip played past its old 3-bar box to the end of its trim at bar 20.
             (14 * bar, 6 * bar, Some((4000., 12000.)), 0),
             // Faded trimmed clip faded to silence at its old 3-bar box end.

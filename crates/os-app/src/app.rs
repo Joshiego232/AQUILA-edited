@@ -14059,6 +14059,7 @@ impl App {
             && c.eq_ignore_ascii_case("z")
         {
             if self.shift {
+                self.end_playlist_drag();
                 let m = crate::history::ctrl_shift_z(&mut self.state);
                 self.say(m);
                 return self.invalidate();
@@ -16217,6 +16218,7 @@ impl App {
     /// ui/settings-choices.md "Undo history: the four checks (2026-10-16)").
     pub(crate) fn plugin_undo_key(&mut self, alt: bool, shift: bool) {
         if shift && !alt {
+            self.end_playlist_drag();
             self.params_tick();
             let message = crate::history::ctrl_shift_z(&mut self.state); self.say(message);
             crate::mixer::close_locked_editors(self);
@@ -16224,7 +16226,16 @@ impl App {
         } else { self.undo_key(alt); }
     }
 
+    pub(crate) fn end_playlist_drag(&mut self) {
+        if matches!(self.drag, Some(Drag::Pl(_))) {
+            self.drag = None;
+            self.pressed = None;
+            self.state.playlist.overlay = None;
+        }
+    }
+
     pub(crate) fn undo_key(&mut self, alt: bool) {
+        self.end_playlist_drag();
         self.params_tick();
         let s = &mut self.state;
         if let Some(m) = if alt { crate::history::ctrl_alt_z(s) } else { crate::history::ctrl_z(s) } {
@@ -34700,6 +34711,37 @@ app.state.cables.borrow_mut().animate(false);
     }
 
     #[test]
+    fn playlist_cut_keeps_linked_automation() {
+        use crate::playlist as pl;
+        use os_model::{ChannelKind, Clip, ClipSource, target};
+        let mut app = App::new(None);
+        *app.state.session.project = test_project();
+        app.state.session.project.channels[0].kind = ChannelKind::AudioClip;
+        let source = ClipSource::Channel(0);
+        pl::arr_mut(&mut app.state).clips = vec![Clip::new(384, 768, 2, source)];
+        let ch = pl::create_automation(&mut app.state, target::slot_param(1, 0, 0), "Filter", 0.5);
+        pl::add_point(&mut app.state, ch, 2.0, 0.7);
+        pl::run(&mut app, pl::Cmd::TrackAutomationToggle(2));
+        let before = pl::clips(&app.state).to_vec();
+        assert_eq!(before.len(), 2);
+        app.state.playlist.sel = (0..before.len()).collect();
+        assert_eq!(pl::run(&mut app, pl::Cmd::Cut), None);
+        assert!(pl::clips(&app.state).is_empty());
+        assert_eq!(app.state.playlist.clipboard.len(), 2, "cut must copy the automation it deletes");
+        crate::history::undo(&mut app.state).unwrap();
+        assert_eq!(pl::clips(&app.state), before);
+        app.state.playlist.sel = (0..pl::clips(&app.state).len()).collect();
+        assert_eq!(pl::run(&mut app, pl::Cmd::Cut), None);
+        app.state.playlist.pos = 384;
+        assert_eq!(pl::run(&mut app, pl::Cmd::Paste), None);
+        let mut after = pl::clips(&app.state).to_vec();
+        let mut expected = before.clone();
+        after.sort_by_key(|c| (c.position, c.track));
+        expected.sort_by_key(|c| (c.position, c.track));
+        assert_eq!(after, expected);
+    }
+
+    #[test]
     fn mixer_plugin_automation_uses_insert_row_and_edits_points() {
         use crate::playlist as pl;
         use winit::keyboard::{Key, NamedKey};
@@ -43383,6 +43425,37 @@ app.state.cables.borrow_mut().animate(false);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Export all playlist tracks gives no file for a row that holds only an automation clip, while the exported
+    /// file still plays that automation curve over the song.
+    #[test]
+    fn playlist_export_tracks_keeps_automation_with_the_song_and_skips_its_row() {
+        use crate::playlist as pl;
+        use os_model::{ChannelKind, Clip, ClipSource};
+        let Ok(mut c) = Canvas::new(1920, 1080, 1.0) else { return };
+        let (mut app, _, _, bar) = ruler_app(&mut c);
+        let ppq = u32::from(app.state.session.project.ppq);
+        let ch = app.state.session.project.channels[0].index;
+        app.state.session.project.patterns[0].notes = vec![os_model::Note { length: ppq, ..os_model::Note::step(ch, 0) }];
+        crate::playlist::add_clip_channel(&mut app.state, ChannelKind::Automation);
+        let auto = app.state.session.project.channels.iter().rfind(|ch| ch.kind == ChannelKind::Automation).unwrap().index;
+        let a = pl::arr_mut(&mut app.state);
+        a.clips = vec![
+            Clip::new(0, 2 * bar, 0, ClipSource::Pattern(1)),
+            Clip::new(0, 2 * bar, 2, ClipSource::Channel(auto)),
+        ];
+        let stem = format!("os-automation-export-{}", std::process::id());
+        let dir = std::env::temp_dir().join("Rendered").join(format!("{stem} tracks"));
+        let _ = std::fs::remove_dir_all(&dir);
+        app.state.session.path = Some(std::env::temp_dir().join(format!("{stem}.flp")));
+        pl::run(&mut app, pl::Cmd::ExportTracks).unwrap();
+        let done = finish_playlist_render(&mut app);
+        assert!(done.starts_with("Exported 1 track"), "{done}");
+        let files: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(files[0].starts_with("01 "), "{files:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Arrangements (spec: ui/playlist.md §12): add, rename, clone, merge, delete, switch; saved and read back with
     /// the shown one.
     #[test]
@@ -44473,6 +44546,50 @@ app.state.cables.borrow_mut().animate(false);
         assert_eq!(pl::clips(&app.state)[ci+2],before[ci+2]);
         crate::history::undo(&mut app.state).unwrap();assert_eq!(pl::clips(&app.state),before);
         let _ = std::fs::remove_file(&wav);
+    }
+
+    #[test]
+    fn undo_while_holding_gain_or_fade_tension_ends_the_drag() {
+        use crate::playlist::{self as pl, PlTool};
+        let Ok(mut canvas) = Canvas::new(1280, 800, 1.) else { return };
+        let (mut app, _, _, bar) = ruler_app(&mut canvas);
+        let wav = std::env::temp_dir().join(format!("os-app-clip-undo-drag-{}.wav", std::process::id()));
+        os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&wav).unwrap(), 48000, &[0.4; 4096]).unwrap();
+        app.state.playlist.tool = PlTool::Select;
+        for tension in [false, true] {
+            pl::add_audio_clip(&mut app.state, &wav.to_string_lossy(), 0, 0).unwrap();
+            let ci = pl::clips(&app.state).len() - 1;
+            pl::arr_mut(&mut app.state).clips[ci].length = bar * 4;
+            if tension {
+                pl::arr_mut(&mut app.state).clips[ci].set_fade_in(Some((1000.0, 0.0)));
+            }
+            frame(&mut app, &mut canvas, None);
+            let g = pl::PGeom::new(&app.state, app.pl_grid().unwrap());
+            let clip = pl::clips(&app.state)[ci].clone();
+            let body = g.body(&clip);
+            let (x, y) = if tension {
+                pl::fade_mid(body, body.x, pl::fade_xs(&app.state, &g, &clip).0, 0.0, false)
+            } else {
+                let h = pl::gain_handle(&g, &clip).unwrap();
+                (h.cx(), h.cy())
+            };
+            app.mouse_move(x, y);
+            app.mouse_down();
+            if tension {
+                assert!(matches!(app.drag, Some(Drag::Pl(pl::PlDrag::FadeTension { .. }))));
+            } else {
+                assert!(matches!(app.drag, Some(Drag::Pl(pl::PlDrag::Gain { .. }))));
+            }
+            let key = winit::keyboard::Key::Character("z".into());
+            app.key(&key, true, false);
+            assert!(app.drag.is_none(), "undo ends the held handle");
+            app.key(&key, true, false);
+            assert!(pl::clips(&app.state).is_empty());
+            app.mouse_move(x, y - 20.0);
+            app.mouse_up();
+            assert!(app.drag.is_none());
+        }
+        let _ = std::fs::remove_file(wav);
     }
 
     /// Automatic crossfades (spec: audio/audio-clips.md "Automatic crossfades", ui/playlist.md §9a): with the switch

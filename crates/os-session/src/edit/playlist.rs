@@ -323,7 +323,7 @@ pub fn audio_speed(s: &crate::session::Session, src: ClipSource) -> f64 {
 
 /// Whether a pitch plays the channel's sample faster or slower (Resample and the methods that stretch first), rather
 /// than keeping its length (the realtime stretch methods).
-fn pitch_moves_speed(sound: &os_model::ChannelSound) -> bool {
+pub fn pitch_moves_speed(sound: &os_model::ChannelSound) -> bool {
     sound.channel_pitch_applies() && !os_model::stretch_mode::realtime(sound.stretch_mode())
 }
 
@@ -366,6 +366,9 @@ pub fn audio_fits(s: &crate::session::Session) -> Option<Fits> {
             fits.channels.insert(ch, fit);
             if channel_of(s, ch).is_some_and(|x| x.sound.stretch_time().is_some()) {
                 fits.beats.insert(ch);
+            }
+            if channel_of(s, ch).is_some_and(|x| pitch_moves_speed(&x.sound)) {
+                fits.pitch_moves.insert(ch);
             }
         }
     }
@@ -446,7 +449,11 @@ pub fn refit_pattern_clips(s: &mut crate::session::Session, n: u16, old: u32) {
 
 /// A clip's window in its source's unit (pattern ticks, audio ms, automation beats), filled in when unset.
 pub fn window(s: &crate::session::Session, c: &Clip) -> (f64, f64) {
-    c.window.unwrap_or_else(|| (0.0, clip_to_src(s, c, f64::from(c.length))))
+    c.window.unwrap_or_else(|| {
+        let end = clip_to_src(s, c, f64::from(c.length));
+        let end = if source_kind(s, c.source) == PickKind::Audio { end * clip_pitch_speed(s, c) } else { end };
+        (0.0, end)
+    })
 }
 
 /// The first `ticks` of clip `c` in its source's unit: an audio clip goes through its sample by the seconds that the
@@ -1028,6 +1035,8 @@ pub struct Fits {
     pub channels: HashMap<u16, Option<(f64, f64)>>,
     /// The channels whose sample is fitted to beats: it lasts them wherever it is, the others their seconds.
     pub beats: HashSet<u16>,
+    /// The channels whose own pitch changes their sample's speed.
+    pub pitch_moves: HashSet<u16>,
     /// The timebase, the steps per beat and the tempo that those ticks run at.
     pub clock: (u16, u16, f64),
 }
@@ -1045,8 +1054,13 @@ impl Fits {
         let ClipSource::Channel(ch) = c.source else { return None };
         let (t, ms) = self.channels.get(&ch).copied().flatten()?;
         let (w0, w1) = c.window.unwrap_or((0.0, ms));
+        let pitch_speed = if c.pitch_cents() != 0 && self.pitch_moves.contains(&ch) {
+            os_engine::laws::cents_rate(f64::from(c.pitch_cents()))
+        } else {
+            1.0
+        };
         // Scaled from the whole length, so a point that falls on half a tick stays a tie and rounds up as in FL.
-        let tick = |w: f64| w * t / ms;
+        let tick = |w: f64| w * t / ms / pitch_speed;
         let own = tick(w1) - tick(w0);
         let there = map.filter(|_| !self.beats.contains(&ch)).map(|map| {
             let (ppq, steps, tempo) = self.clock;

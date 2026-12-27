@@ -41,7 +41,14 @@ pub fn parts(s: &State, audible: &[Clip]) -> Vec<Part> {
     let mut taken: HashSet<String> = HashSet::new();
     let mut out = Vec::new();
     for g in groups(s) {
-        let Some(end) = audible.iter().filter(|c| g.contains(&c.track)).map(|c| c.end()).max() else { continue };
+        let Some(end) = audible
+            .iter()
+            .filter(|c| g.contains(&c.track) && crate::playlist::source_kind(s, c.source) != crate::playlist::PickKind::Automation)
+            .map(|c| c.end())
+            .max()
+        else {
+            continue;
+        };
         let base =
             crate::playlist::file_safe(&format!("{project} - {}", crate::edit::playlist::track_name(&s.session, g[0])));
         let name = std::iter::once(base.clone())
@@ -148,6 +155,30 @@ mod tests {
         let ends: Vec<u32> = parts.iter().map(|p| p.end).collect();
         let len = audible[0].length;
         assert_eq!(ends, [960 + len, len, 192 + len]);
+    }
+
+    /// A row that holds only an automation clip does not make a file of its own: its curve plays with the song's
+    /// other groups instead.
+    #[test]
+    fn automation_only_row_is_not_a_file() {
+        let mut app = App::new(None);
+        app.state.session.project = crate::locked::Locked::new(crate::projects::test_project());
+        app.state.set_song_mode(true);
+        crate::playlist::add_clip_channel(&mut app.state, os_model::ChannelKind::Automation);
+        let auto = app.state.session.project.channels.iter().rfind(|ch| ch.kind == os_model::ChannelKind::Automation).unwrap().index;
+        {
+            let arr = app.state.session.project.get_mut().arrangement_mut().unwrap();
+            for t in &mut arr.tracks {
+                t.enabled = true;
+                t.grouped = false;
+            }
+            arr.clips.push(Clip::new(0, 960, 3, ClipSource::Channel(auto)));
+        }
+        crate::edit::playlist::place_in(&mut app.state.session, ClipSource::Pattern(1), 0, 0, None);
+        let audible = crate::edit::playlist::clips(&app.state.session).to_vec();
+        let parts = parts(&app.state, &audible);
+        assert_eq!(parts.len(), 1, "one file for the pattern track");
+        assert_eq!(parts[0].tracks, [0]);
     }
 
     /// A file there already: "Confirm save as" (No focused) before anything renders; No leaves it, Yes renders.

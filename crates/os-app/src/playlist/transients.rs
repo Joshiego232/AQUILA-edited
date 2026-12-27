@@ -203,17 +203,18 @@ pub fn open(app: &mut App, index: usize) -> Result<(), String> {
         .map(crate::plugins::resolve_sample)
         .ok_or("Relink the missing audio file first")?
         .into();
-    let window = pl::window(s, clip);
-    let milliseconds_per_tick = pl::to_src(s, clip.source, 1.);
+    let window = pl::play_window_for(s, clip);
+    let milliseconds_per_tick = pl::clip_to_src(s, clip, 1.);
     if !(milliseconds_per_tick.is_finite() && milliseconds_per_tick > 0. && window.0 < window.1) {
         return Err("The clip has an invalid or empty audio range".into());
     }
-    let reversed = channel.sound.fx.flags & SampleFx::REVERSE != 0;
+    let reversed = (channel.sound.fx.flags & SampleFx::REVERSE != 0) ^ clip.reversed();
     let (send, receive) = mpsc::channel();
     let worker_path = path.clone();
     let length = clip.length;
     let tempo = pl::clip_tempo(s, clip.source);
-    let (map, position, speed) = (tempo.clone(), clip.position, pl::audio_speed(s, clip.source));
+    let pitch_speed = crate::edit::playlist::clip_pitch_speed(&s.session, clip);
+    let (map, position, speed) = (tempo.clone(), clip.position, pl::audio_speed(s, clip.source) * pitch_speed);
     // The ticks that so many milliseconds of the sample take from the clip's start on (`pl::clip_ticks`).
     let ticks = move |ms: f64| map.as_ref().map_or(ms / milliseconds_per_tick, |map| map.ticks_in(position, ms / 1000. / speed));
     std::thread::Builder::new()
@@ -341,8 +342,8 @@ fn apply(app: &mut App) -> Result<(), String> {
     if s.project.arrangement_index() != form.arrangement
         || clip != &form.clip
         || channel != &form.channel
-        || pl::window(s, clip) != form.window
-        || pl::to_src(s, clip.source, 1.) != form.milliseconds_per_tick
+        || pl::play_window_for(s, clip) != form.window
+        || pl::clip_to_src(s, clip, 1.) != form.milliseconds_per_tick
         || pl::clip_tempo(s, clip.source) != form.tempo
         || form
             .analysis
