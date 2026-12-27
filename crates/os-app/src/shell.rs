@@ -1234,11 +1234,11 @@ impl ApplicationHandler<ShellEvent> for Shell {
         workspace_layout::save_session(&self.app);
         #[cfg(target_os = "macos")]
         {
-            if os_host::guard::tripped() {
-                return;
+            if !os_host::guard::tripped() {
+                self.app.plugins.clear();
+                plugins::retire_at_exit();
             }
-            self.app.plugins.clear();
-            plugins::sweep_retired();
+            os_host::guard::watch_exit();
         }
     }
 
@@ -2392,7 +2392,7 @@ fn screenshot(args: &[String]) {
     }
     canvas.save_presented_png(out.expect("--screenshot needs a path")).expect("write png");
     drop(app);
-    plugins::sweep_retired();
+    plugins::retire_at_exit();
 }
 
 /// Wakes the event loop from any thread (hosted plugins asking for the UI thread: a parameter flush after an editor
@@ -2664,7 +2664,7 @@ pub fn run() {
     // Plugin editors in real plugin windows, checked from the main thread (`plugins::window_check`).
     #[cfg(target_os = "macos")]
     if args.first().map(String::as_str) == Some("--plugin-window-check") {
-        std::process::exit(plugins::window_check::run(&args[1..]));
+        os_host::guard::exit(plugins::window_check::run(&args[1..]));
     }
     if let Err(error) = os_paths::migrate_public_profile() {
         eprintln!("AQUILA profile migration: {error}");
@@ -2747,7 +2747,7 @@ pub fn run() {
     }
     if args.iter().any(|a| a == "--screenshot") {
         screenshot(&args);
-        return;
+        os_host::guard::exit(0);
     }
     // The control plane's socket (spec: roadmap/control-plane.md): beside the window, or without one.
     let control = control::server::Flags::take(&mut args).unwrap_or_else(|e| {
@@ -2933,8 +2933,7 @@ pub fn run() {
     }
     // The app's plugin instances are destroyed here, on this (UI) thread, as far as the engine has let go of them.
     drop(shell);
-    plugins::sweep_retired();
-    #[cfg(windows)]
+    plugins::retire_at_exit();
     if os_host::guard::requires_detach_workaround() {
         os_host::guard::exit(0);
     }

@@ -1710,6 +1710,14 @@ pub fn sweep_retired() {
     drop(gone);
 }
 
+/// The program ends (UI thread): what has settled is destroyed. An instance that stays, as it is too new or the engine
+/// still holds it, is there when the exit code of its library runs, and that brought the program down on its way out
+/// (Sunset Circuits): the process then ends without that code (`os_host::guard::exit`).
+pub fn retire_at_exit() {
+    sweep_retired();
+    if RETIRED.try_with(|r| !r.borrow().0.is_empty()).unwrap_or(true) { os_host::guard::avoid_process_detach_on_exit(); }
+}
+
 /// The retired instances are as old as they need to be (tests).
 #[cfg(any(test, feature = "test-util"))]
 pub fn retire_as_if_later() {

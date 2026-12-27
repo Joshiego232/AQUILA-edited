@@ -29,6 +29,10 @@ on:
         description: Publish a GitHub release (off = keep the files as the run's artifacts only)
         type: boolean
         default: true
+      partial:
+        description: Publish even when a platform did not build; it is left out and named in the notes
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -224,8 +228,9 @@ jobs:
   publish:
     name: Publish
     needs: [plan, build]
-    # With whatever platforms built: one that failed is left out and named in the notes.
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (github.event_name == 'push' || inputs.publish) }}
+    # With all four packages, unless `partial`. When one failed, `gh run rerun <run> --failed` builds it again and then
+    # publishes them together.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build.result == 'success' || inputs.partial) && (github.event_name == 'push' || inputs.publish) }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}

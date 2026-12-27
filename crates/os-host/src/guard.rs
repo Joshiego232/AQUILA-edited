@@ -232,44 +232,53 @@ pub fn tripped() -> bool {
     TRIPPED.load(Ordering::Acquire)
 }
 
-// A healthy instance may belong to a DLL with a broken process-detach handler.
+// A healthy instance may belong to a DLL with a broken process-detach handler, and one that is still there when the
+// program ends meets its library's exit code (the destructors of C++ statics), which some do not bear.
 // Keep this separate from TRIPPED: its normal instance and host cleanup must still run.
-#[cfg(windows)]
 static AVOID_PROCESS_DETACH: AtomicBool = AtomicBool::new(false);
 
-#[cfg(windows)]
 pub fn avoid_process_detach_on_exit() {
     AVOID_PROCESS_DETACH.store(true, Ordering::Release);
 }
 
-#[cfg(windows)]
 pub fn requires_detach_workaround() -> bool {
     AVOID_PROCESS_DETACH.load(Ordering::Acquire)
 }
 
-/// Preserve the requested exit status, bypassing unsafe Windows DLL detach callbacks when necessary.
+/// Preserve the requested exit status, bypassing the libraries' exit code when necessary.
 pub fn exit(code: i32) -> ! {
-    #[cfg(windows)]
-    let bypass = tripped() || requires_detach_workaround();
-    #[cfg(not(windows))]
-    let bypass = tripped();
-    if bypass {
-        use std::io::Write as _;
-        let _ = std::io::stdout().flush();
-        let _ = std::io::stderr().flush();
-        #[cfg(windows)]
-        {
-            use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
-            // SAFETY: ends this process.
-            unsafe { TerminateProcess(GetCurrentProcess(), code as u32) };
-        }
-        // SAFETY: ends this process, without running exit handlers or library destructors.
-        #[cfg(unix)]
-        unsafe {
-            libc::_exit(code)
-        };
-    }
+    if tripped() || requires_detach_workaround() { end(code) }
     std::process::exit(code)
+}
+
+/// Ends this process without running exit handlers or library destructors.
+fn end(code: i32) -> ! {
+    use std::io::Write as _;
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        // SAFETY: ends this process.
+        unsafe { TerminateProcess(GetCurrentProcess(), code as u32) };
+        std::process::exit(code)
+    }
+    // SAFETY: ends this process.
+    #[cfg(unix)]
+    unsafe {
+        libc::_exit(code)
+    }
+}
+
+/// For an end that the system makes and not this program (macOS: AppKit, once a quit is agreed to): it goes as [`exit`]
+/// would. The last exit handler in is the first to run, so this one comes before those of every library loaded so far.
+#[cfg(unix)]
+pub fn watch_exit() {
+    extern "C" fn first() {
+        if tripped() || requires_detach_workaround() { end(0) }
+    }
+    // SAFETY: `first` takes nothing and does not unwind.
+    unsafe { libc::atexit(first) };
 }
 
 /// What exception `code` means, for messages ("a memory error").
@@ -607,6 +616,34 @@ mod tests {
         let mut child = std::process::Command::new(exe);
         let out = child.args(["--exact", name, "--test-threads=1"]).env("LEMON_GUARD_CHILD", "1").output().unwrap();
         assert!(matches!(out.status.signal(), Some(libc::SIGSEGV | libc::SIGBUS)), "{out:?}");
+    }
+
+    /// With an instance left, neither the program's own exit nor the system's runs the libraries' exit code. Runs itself
+    /// again as a child process, whose exit handler stands for a library's: it ends the process with a status of its own.
+    #[cfg(unix)]
+    #[test]
+    fn an_exit_with_an_instance_left_runs_no_library_code() {
+        extern "C" fn library() {
+            // SAFETY: ends this process.
+            unsafe { libc::_exit(9) }
+        }
+        if let Some(how) = std::env::var_os("LEMON_GUARD_CHILD") {
+            // SAFETY: `library` takes nothing and does not unwind.
+            unsafe { libc::atexit(library) };
+            let how = how.to_string_lossy().into_owned();
+            if how.contains("left") { avoid_process_detach_on_exit(); }
+            if how.contains("system") { watch_exit(); std::process::exit(0) }
+            exit(3)
+        }
+        let status = |how: &str| {
+            let name = "guard::tests::an_exit_with_an_instance_left_runs_no_library_code";
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact", name, "--test-threads=1"]).env("LEMON_GUARD_CHILD", how).output().unwrap().status.code()
+        };
+        assert_eq!(status("program"), Some(9), "a normal exit does run it");
+        assert_eq!(status("program, one left"), Some(3));
+        assert_eq!(status("system"), Some(9));
+        assert_eq!(status("system, one left"), Some(0));
     }
 
     #[test]

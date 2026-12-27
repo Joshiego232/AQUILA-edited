@@ -291,9 +291,8 @@ pub fn open_headless(ses: &mut Session, path: &Path) -> Result<String, String> {
 /// the session's.
 pub fn last_scan(settings: crate::settings_file::SettingsStore) -> crate::plugins::Plugins {
     let mut p = crate::plugins::Plugins::builtins_for(settings);
-    if let Some(cache) = crate::plugin_db::Cache::load() {
-        p.merge(&cache);
-    }
+    // Without a scan yet too: the plug-ins by others that came with the program join here.
+    p.merge(&crate::plugin_db::Cache::load().unwrap_or_default());
     p
 }
 

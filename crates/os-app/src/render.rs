@@ -188,7 +188,7 @@ pub fn render(o: &Opts) -> Result<(), String> {
     app.transport.shutdown();
     app.reset_hosted();
     drop(app);
-    crate::plugins::sweep_retired();
+    crate::plugins::retire_at_exit();
     written.map_err(|e| format!("{}: {e}", o.out.display()))
 }
 

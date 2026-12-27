@@ -13,7 +13,7 @@
         "A loop dropped into the arrangement takes the song's tempo and, where the song has one, its key. The first loop of an empty song gives it its own. Settings › General › Samples and bouncing turns it off.",
         "Split song, on the start page: vocals, drums, bass and instruments on tracks and mixer inserts of their own, in time with the grid. Practise slower or in another key, and extract the notes of a stem as MIDI. Export stems, or the song minus one track, with the speed and key you practise in.",
         "78 free plug-ins by others come with AQUILA, 76 of them on Intel Macs and 71 on Linux: synthesizers, computed pianos, reverbs, delays, compressors, distortions and guitar tools. They stand in the plug-in picker, each with its author, licence and source in the credits.",
-        "A plug-in that you add and remove at once can no longer take AQUILA down with it while it is still preparing itself.",
+        "A plug-in that you add and remove at once can no longer take AQUILA down with it while it is still preparing itself, and one that is still open when you quit no longer ends AQUILA with an error.",
         "The microphone is opened with blocks as short as the output's, so you hear yourself sooner while recording.",
         "A new song keeps performance mode when you save it. It was lost unless you had chosen an arrangement.",
         "ML Arcade plays its synth again when you reopen a song. It stayed silent until you chose the synth again.",

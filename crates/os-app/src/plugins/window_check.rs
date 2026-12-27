@@ -307,5 +307,6 @@ pub fn run(args: &[String]) -> i32 {
         pl.drop_key(row);
         pump(&mut el, &mut host, &mut pl, 200);
     }
+    super::retire_at_exit();
     i32::from(failed)
 }
