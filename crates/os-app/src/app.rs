@@ -2770,6 +2770,10 @@ impl App {
                     }
                     self.state.session.file = Some(f);
                 }
+                // Instruments an older version saved by their name alone play again.
+                if let Some(m) = os_session::project_plugins::mend_bare_names(&mut self.state.session.project) {
+                    self.state.message = Some(format!("{}. {m}", self.state.message.take().unwrap_or_default()));
+                }
                 // The original's Patcher slots that are a plain serial chain open as containers (README.md slice 5).
                 let effects = self.state.session.plugins.effects.clone();
                 if let Some(m) = crate::container::open_patchers(&mut self.state, &effects) {

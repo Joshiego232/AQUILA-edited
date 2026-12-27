@@ -1497,6 +1497,43 @@ fn a_session_without_a_window_moves_instances_with_their_channels() {
     assert_eq!(ses.hosted_rows.iter().copied().collect::<std::collections::BTreeSet<_>>(), rows.into_iter().collect(), "the rows hosted are the instances'");
 }
 
+/// A sampler's file named by its path alone (`set_channel`, a file that moved) is the one a save writes, with a window
+/// and without: a save asks the channel's ML Sampler, which follows. A proposal leaves it where it is.
+#[test]
+fn a_moved_sample_is_saved_where_it_is_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let song = dir.path().join("song.lmn");
+    let in_file = |row: usize| crate::project_io::read(&song).unwrap_or_else(|(e, _)| panic!("{e}")).1.channels[row].sample_path.clone();
+    let load = |kick: u32| cmd(json!({"op": "load_sample", "channel": kick, "path": "/old/kick.wav"}));
+    let moved = |kick: u32| cmd(json!({"op": "set_channel", "channel": kick, "sample_path": "/new/kick.wav"}));
+
+    let mut ses = crate::session::Session::new(crate::projects::test_project(), os_session::transport::Transport::new(None), crate::settings_file::store());
+    ses.plugins = crate::plugins::Plugins::builtins();
+    let ticks = |ses: &mut crate::session::Session| for _ in 0..4 { crate::control::server::serve_tick(ses) };
+    ticks(&mut ses);
+    let kick = ses.project.channels[0].id.0;
+    crate::control::apply_in(&mut ses, &test_client(), None, vec![load(kick)]).unwrap();
+    ticks(&mut ses);
+    crate::control::propose_in(&mut ses, &test_client(), "Move", vec![moved(kick)], 0).unwrap();
+    ticks(&mut ses);
+    assert_eq!(ses.plugins.sampler_path(0).as_deref(), Some("/old/kick.wav"), "a proposal moves nothing");
+    crate::control::apply_in(&mut ses, &test_client(), None, vec![moved(kick)]).unwrap();
+    ticks(&mut ses);
+    crate::project_io::save(&mut ses, &song).0.unwrap();
+    assert_eq!(in_file(0).as_deref(), Some("/new/kick.wav"), "without a window");
+
+    let mut a = app();
+    a.state.session.plugins = crate::plugins::Plugins::builtins();
+    let kick = ids(&a).0[0];
+    a.plugin_tick();
+    for c in [load(kick), moved(kick)] {
+        apply(&mut a.state, &test_client(), None, vec![c]).unwrap();
+        a.plugin_tick();
+    }
+    a.save_to(song.clone());
+    assert_eq!(in_file(0).as_deref(), Some("/new/kick.wav"), "in the window");
+}
+
 /// An add's undo removes what it made, and a move's moves it back, by id (control-plane step 13): what else changed
 /// meanwhile without a step of its own stays, which putting back the whole project would have undone.
 #[test]

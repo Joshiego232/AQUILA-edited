@@ -17,6 +17,7 @@
 use os_flp::wrapper::{self, WRAPPER};
 use os_host::{Descriptor, Format};
 use os_model::{Channel, ChannelKind, PluginRef, Project, SlotPlugin};
+use os_session::project_plugins::has_companion_clap;
 
 use crate::plugins::{format_name, fx_of, Available, Plugins};
 
@@ -57,12 +58,8 @@ pub fn has_recreation(id: &str) -> bool {
         || crate::plugins::recreation_of(id).is_some()
 }
 
-fn has_companion_clap(d: &Descriptor) -> bool {
-    matches!(d.name.as_str(),"ML Chop"|lemon_chop::sampler12::NAME|"ML Wave"|"ML Plasma"|"ML Pure Player"|ml_drums::NAME|ml_ambient::NAME) || crate::plugins::LINKED_EFFECTS.contains(&d.name.as_str()) || crate::plugins::LINKED_INSTRUMENTS.contains(&d.name.as_str())
-}
-
 /// Whether a hosted plugin is saved inside the wrapper: CLAP, VST3 and VST2 plugins from plugin files, and the built-in
-/// effects that have no file plugin of their own to be saved as (`plugins::LINKED_EFFECTS`).
+/// ones that have no file plugin of their own to be saved as (`has_companion_clap`).
 pub fn is_wrapped(d: &Descriptor) -> bool {
     #[cfg(test)]
     if WRAP_BUILTINS.with(|w| w.get()) {
@@ -72,8 +69,8 @@ pub fn is_wrapped(d: &Descriptor) -> bool {
         && (!is_builtin(d) || d.name == "TIME-12" || has_companion_clap(d))
 }
 
-/// The project-file identity of a hosted plugin with its saved state. A built-in effect with no file plugin of its own
-/// (`plugins::LINKED_EFFECTS`) names its CLAP bundle in the per-user CLAP folder, where `bundle-plugins --install` puts
+/// The project-file identity of a hosted plugin with its saved state. A built-in one with no file plugin of its own
+/// (`has_companion_clap`) names its CLAP bundle in the per-user CLAP folder, where `bundle-plugins --install` puts
 /// it: the wrapper takes the format from the file's extension, and another host can find the bundle there.
 pub fn plugin_ref(d: &Descriptor, state: Vec<u8>) -> PluginRef {
     let path = if is_builtin(d) && d.name == "TIME-12" {
@@ -1674,6 +1671,157 @@ mod tests {
                 assert_eq!(b.plugins.param_value(key(k), id), Some(value), "{name} kept its setting");
             }
         }
+    }
+
+    /// The built-in instruments a project has no FL plugin for, a new one too. (ML Plasma has tests of its own.)
+    fn linked() -> Vec<String> {
+        let apart = [LEMON_SAMPLER, crate::osc3::LEMON_TRIO, crate::citrus::CITRUS, crate::smith::SMITH, crate::slicer::LEMON_SLICER, crate::drums::LEMON_DRUMS, crate::soundfont::LEMON_SOUNDFONT, "ML Plasma"];
+        let builtin = crate::plugins::builtin().into_iter().map(|a| a.desc);
+        let names: Vec<String> = builtin.filter(|d| d.format == Format::Clap && !apart.contains(&d.name.as_str())).map(|d| d.name).collect();
+        assert!(crate::plugins::LINKED_INSTRUMENTS.iter().all(|n| names.iter().any(|m| m == n)));
+        names
+    }
+
+    /// A session without a window (`--serve`), as a client finds it.
+    fn served() -> crate::session::Session {
+        let transport = os_session::transport::Transport::new(None);
+        let mut s = crate::session::Session::new(crate::app::test_project(), transport, crate::settings_file::store());
+        s.plugins = Plugins::builtins();
+        s
+    }
+
+    fn open_served(path: &std::path::Path) -> crate::session::Session {
+        let mut s = served();
+        crate::project_io::open_headless(&mut s, path).unwrap();
+        serve(&mut s);
+        s
+    }
+
+    /// Its ticks, until what it opened is loaded.
+    fn serve(s: &mut crate::session::Session) {
+        for _ in 0..2000 {
+            crate::control::server::serve_tick(s);
+            if s.loading.is_none() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        panic!("the song is still loading");
+    }
+
+    fn open_in_a_window(path: &std::path::Path) -> App {
+        let mut a = App::new(None);
+        a.plugins = Plugins::builtins();
+        a.open(path.to_path_buf());
+        a.sync_wrapped();
+        a
+    }
+
+    /// Turns one knob of each instrument from `row` on to `v`: which, and where it then stands.
+    fn turn_knobs(plugins: &Plugins, row: usize, v: f64) -> Vec<Option<(u32, f64)>> {
+        let turn = |(k, name): (usize, String)| {
+            let knob = plugins.param_infos(row + k).into_iter().filter(|p| !p.read_only && !p.bypass).find_map(|p| {
+                let mut plugin = plugins.hosted[&(row + k)].plugin.lock().unwrap();
+                let before = plugin.param_value(p.id)?;
+                plugin.set_param(p.id, v);
+                // The edit reaches the plugin at its next idle (the app idles its plugins every tick).
+                plugin.idle();
+                let now = plugin.param_value(p.id)?;
+                (now != before && (now - v).abs() < 0.1).then_some((p.id, now))
+            });
+            assert!(knob.is_some() || !crate::plugins::LINKED_INSTRUMENTS.contains(&name.as_str()), "{name} has a knob to turn");
+            knob
+        };
+        linked().into_iter().enumerate().map(turn).collect()
+    }
+
+    fn assert_kept(plugins: &Plugins, row: usize, knobs: &[Option<(u32, f64)>], how: &str) {
+        for (k, (name, knob)) in linked().iter().zip(knobs).enumerate() {
+            let d = plugins.descriptor(row + k).unwrap_or_else(|| panic!("{name} is hosted {how}"));
+            assert_eq!(d.name, *name);
+            if let Some((id, value)) = *knob {
+                let now = plugins.param_value(row + k, id).unwrap();
+                assert!((now - value).abs() < 1e-4, "{name} kept its knob {how}: {now}, not {value}");
+            }
+        }
+    }
+
+    /// The instruments a project has no FL plugin for come back hosted, with a knob as it was left, whoever saves and
+    /// opens the song: the window or a session without one (`--serve`).
+    #[test]
+    fn linked_instruments_save_wrapped_and_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let by = crate::control::By::Client("Test".into());
+
+        // Added over the socket and saved without a window: the file names each and holds its settings.
+        let mut made = served();
+        let row = made.project.channels.len();
+        for name in linked() {
+            let add = serde_json::from_value(serde_json::json!({"op": "add_channel", "plugin": name})).unwrap();
+            crate::control::apply_in(&mut made, &by, None, vec![add]).unwrap();
+        }
+        serve(&mut made);
+        let knobs = turn_knobs(&made.plugins, row, 0.3);
+        let song = dir.path().join("Served.lmn");
+        crate::project_io::save(&mut made, &song).0.unwrap();
+        let (_, saved, _) = crate::project_io::read(&song).unwrap();
+        for (ch, name) in saved.channels[row..].iter().zip(linked()) {
+            let r = wrapped_channel(ch).unwrap_or_else(|| panic!("{name} is saved wrapped, not as {:?}", ch.plugin));
+            assert_eq!((&r.name, r.state.is_empty()), (&name, false));
+        }
+        assert_kept(&open_served(&song).plugins, row, &knobs, "without a window");
+
+        // Opened in the window, turned further and saved there.
+        let mut window = open_in_a_window(&song);
+        assert_kept(&window.plugins, row, &knobs, "in the window");
+        let knobs = turn_knobs(&window.plugins, row, 0.8);
+        let song = dir.path().join("Window.lmn");
+        window.save_to(song.clone());
+        assert!(window.state.message.as_deref().is_some_and(|m| m.starts_with("Saved") && !m.contains("not stored")), "{:?}", window.state.message);
+
+        // And turned once more without one: the file takes what was changed, not what it held.
+        let mut again = open_served(&song);
+        assert_kept(&again.plugins, row, &knobs, "from the window's file");
+        let knobs = turn_knobs(&again.plugins, row, 0.5);
+        crate::project_io::save(&mut again, &song).0.unwrap();
+        assert_kept(&open_served(&song).plugins, row, &knobs, "after another save");
+    }
+
+    /// A song saved before a session without a window knew these instruments holds their names alone: it opens with them
+    /// at their starting sound, and says so. A plugin AQUILA does not have stays as the file has it.
+    #[test]
+    fn instruments_saved_by_name_alone_play_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("Old.lmn");
+        let mut p = crate::app::test_project();
+        let row = p.channels.len();
+        for name in linked().into_iter().chain(["Someone's Synth".to_string()]) {
+            crate::app::add_plugin_channel(&mut p, &name);
+        }
+        std::fs::write(&song, os_flp::project::create(&p).unwrap().to_bytes().unwrap()).unwrap();
+        let other = row + linked().len();
+        let starts = vec![None; linked().len()];
+        let told = |m: &str| assert!(m.starts_with("Opened") && m.contains("without their settings") && m.contains("ML Keys") && !m.contains("Someone"), "{m}");
+
+        let window = open_in_a_window(&song);
+        assert_kept(&window.plugins, row, &starts, "in the window");
+        assert_eq!(window.state.project.channels[other].plugin.as_deref(), Some("Someone's Synth"));
+        assert!(!window.unsaved(), "opening it is no change to save");
+
+        let mut ses = served();
+        told(&crate::project_io::open_headless(&mut ses, &song).unwrap());
+        serve(&mut ses);
+        assert_kept(&ses.plugins, row, &starts, "without a window");
+        assert_eq!(ses.project.channels[other].plugin.as_deref(), Some("Someone's Synth"));
+
+        // Opened as the program starts, before its plugins are listed.
+        let mut a = App::new(None);
+        assert!(a.plugins.available.is_empty());
+        a.open(song);
+        told(a.state.message.as_deref().unwrap());
+        a.plugins = Plugins::builtins();
+        a.sync_wrapped();
+        assert_kept(&a.plugins, row, &starts, "at the program's start");
     }
 
     #[test]
