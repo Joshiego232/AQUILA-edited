@@ -251,7 +251,7 @@ pub const MIXES: [Recipe; 7] = [
     Recipe { name: "Mix Bus – Club Pump", words: "house techno master bus", steps: &[
         Eq(&[LowCut(28.), Low(1.5, 80.), High(1.5, 10000.)]), Fx { effect: "ML Bus Comp", knobs: &[("Threshold", "-24 dB"), ("Ratio", "4:1"), ("Attack ms", "30"), ("Release s", "0.1"), ("Makeup", "0 dB")], mix: 100. }, Fx { effect: "ML Soft Clipper", knobs: &[("Threshold", "-3 dB"), ("Oversampling", "4x")], mix: 100. }, Fx { effect: "ML Gain", knobs: &[("Gain", "3.8 dB")], mix: 100. }] },
     Recipe { name: "Mix Bus – Match a Reference", words: "reference song tone balance width", steps: &[
-        Fx { effect: "ML Reference", knobs: &[("Amount", "75%")], mix: 100. }] },
+        Eq(&[LowCut(25.)]), Fx { effect: "ML Reference", knobs: &[("Amount", "75%")], mix: 100. }] },
 ];
 
 pub const MASTERS: [Recipe; 8] = [
@@ -270,5 +270,5 @@ pub const MASTERS: [Recipe; 8] = [
     Recipe { name: "Mastering – Ready for Vinyl", words: "finish record cut", steps: &[
         Eq(&[LowCut(32.), High(-1., 13000.)]), Fx { effect: "ML Width", knobs: &[("Width", "0%"), ("Mono below", "200 Hz")], mix: 100. }, Level { threshold: -16., ratio: 1.6, attack: 30., release: 300., gain: 1. }, Fx { effect: "ML Limiter", knobs: &[("Gain", "1 dB"), ("Limiter ceiling", "-2 dB")], mix: 100. }] },
     Recipe { name: "Mastering – Match a Reference", words: "reference song loudness balance tone", steps: &[
-        Fx { effect: "ML Reference", knobs: &[("Amount", "100%")], mix: 100. }] },
+        Eq(&[LowCut(25.)]), Fx { effect: "ML Reference", knobs: &[("Amount", "100%")], mix: 100. }] },
 ];
