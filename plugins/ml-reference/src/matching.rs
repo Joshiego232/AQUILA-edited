@@ -5,7 +5,7 @@
 //! Measuring songs, the correction curve between them, and the matching filter.
 
 use ebur128::{EbuR128, Mode};
-use realfft::RealFftPlanner;
+use realfft::{RealFftPlanner, num_complex::Complex};
 use std::fmt;
 
 /// Standard third-octave centres, from 31.5 Hz to 16 kHz.
@@ -359,6 +359,221 @@ impl MatchCurve {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Minimum,
+    Linear,
+}
+
+impl Phase {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Minimum => "minimum",
+            Self::Linear => "linear",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "minimum" => Some(Self::Minimum),
+            "linear" => Some(Self::Linear),
+            _ => None,
+        }
+    }
+}
+
+fn design_minimum_phase(curve: &MatchCurve, rate: f64, taps: usize) -> Vec<f64> {
+    let nfft = (taps * 4).next_power_of_two().max(2_048);
+    let bins = nfft / 2 + 1;
+    let mut planner = RealFftPlanner::<f64>::new();
+    let forward = planner.plan_fft_forward(nfft);
+    let inverse = planner.plan_fft_inverse(nfft);
+    let ln_scale = 10f64.ln() / 20.0;
+    let mut log_spectrum = inverse.make_input_vec();
+    for (k, slot) in log_spectrum.iter_mut().enumerate() {
+        let hz = k as f64 * rate / nfft as f64;
+        *slot = Complex::new(curve.gain_at(hz) * ln_scale, 0.0);
+    }
+    let mut cepstrum = inverse.make_output_vec();
+    inverse
+        .process(&mut log_spectrum, &mut cepstrum)
+        .expect("inverse FFT");
+    for value in &mut cepstrum {
+        *value /= nfft as f64;
+    }
+    for value in &mut cepstrum[1..nfft / 2] {
+        *value *= 2.0;
+    }
+    for value in &mut cepstrum[nfft / 2 + 1..] {
+        *value = 0.0;
+    }
+    let mut log_h = forward.make_output_vec();
+    forward
+        .process(&mut cepstrum, &mut log_h)
+        .expect("forward FFT");
+    let mut h_spectrum = inverse.make_input_vec();
+    for (slot, value) in h_spectrum.iter_mut().zip(&log_h) {
+        *slot = value.exp();
+    }
+    let mut impulse = inverse.make_output_vec();
+    inverse
+        .process(&mut h_spectrum, &mut impulse)
+        .expect("inverse FFT");
+    for value in &mut impulse[..taps] {
+        *value /= nfft as f64;
+    }
+    impulse.truncate(taps);
+    impulse
+}
+
+fn design_linear_phase(curve: &MatchCurve, rate: f64, taps: usize) -> Vec<f64> {
+    let nfft = (taps * 4).next_power_of_two().max(2_048);
+    let bins = nfft / 2 + 1;
+    let mut planner = RealFftPlanner::<f64>::new();
+    let inverse = planner.plan_fft_inverse(nfft);
+    let mut spectrum = inverse.make_input_vec();
+    for (k, slot) in spectrum.iter_mut().enumerate() {
+        let hz = k as f64 * rate / nfft as f64;
+        *slot = Complex::new(10f64.powf(curve.gain_at(hz) / 20.0), 0.0);
+    }
+    let mut zero_phase = inverse.make_output_vec();
+    inverse
+        .process(&mut spectrum, &mut zero_phase)
+        .expect("inverse FFT");
+    for value in &mut zero_phase {
+        *value /= nfft as f64;
+    }
+    let delay = (taps - 1) / 2;
+    (0..taps)
+        .map(|i| {
+            let index = (i as isize - delay as isize).rem_euclid(nfft as isize) as usize;
+            zero_phase[index]
+        })
+        .collect()
+}
+
+/// A causal FIR filter for one curve, either minimum phase or linear phase.
+pub struct MatchFilter {
+    phase: Phase,
+    latency: u32,
+    taps: Vec<f64>,
+    history: [Vec<f64>; 2],
+    position: usize,
+}
+
+impl MatchFilter {
+    pub fn new(curve: &MatchCurve, sample_rate: u32, phase: Phase) -> Self {
+        let rate = sample_rate.clamp(8_000, 192_000) as f64;
+        let base_taps = ((rate / 48_000.0) * 1_024.0).round().max(64.0) as usize;
+        let taps = match phase {
+            Phase::Minimum => design_minimum_phase(curve, rate, base_taps),
+            Phase::Linear => {
+                let odd_taps = 2 * (base_taps / 2) + 1;
+                design_linear_phase(curve, rate, odd_taps)
+            }
+        };
+        let latency = match phase {
+            Phase::Minimum => 0,
+            Phase::Linear => ((taps.len() - 1) / 2) as u32,
+        };
+        let history = [vec![0.0; taps.len()], vec![0.0; taps.len()]];
+        Self {
+            phase,
+            latency,
+            taps,
+            history,
+            position: 0,
+        }
+    }
+
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+
+    pub fn latency_samples(&self) -> u32 {
+        self.latency
+    }
+
+    pub fn reset(&mut self) {
+        for channel in &mut self.history {
+            channel.fill(0.0);
+        }
+        self.position = 0;
+    }
+
+    /// Processes stereo audio in place with no allocation.
+    pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let frames = left.len().min(right.len());
+        let len = self.taps.len();
+        if len == 0 {
+            return;
+        }
+        let [hist_l, hist_r] = &mut self.history;
+        let taps = &self.taps;
+        let mut position = self.position;
+        for i in 0..frames {
+            hist_l[position] = f64::from(left[i]);
+            hist_r[position] = f64::from(right[i]);
+            let (mut out_l, mut out_r) = (0.0f64, 0.0f64);
+            let mut index = position;
+            for &tap in taps {
+                out_l += tap * hist_l[index];
+                out_r += tap * hist_r[index];
+                index = if index == 0 { len - 1 } else { index - 1 };
+            }
+            left[i] = out_l as f32;
+            right[i] = out_r as f32;
+            position += 1;
+            if position == len {
+                position = 0;
+            }
+        }
+        self.position = position;
+    }
+}
+
+/// What a project keeps for the Match page: the curve and phase, and the reference as a path only.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MatchState {
+    pub reference_path: String,
+    pub curve: MatchCurve,
+    pub phase: Phase,
+}
+
+impl MatchState {
+    pub fn to_json(&self) -> String {
+        serde_json::json!({
+            "reference_path": &self.reference_path,
+            "phase": self.phase.as_str(),
+            "curve_db": &self.curve.gain_db,
+        })
+        .to_string()
+    }
+
+    pub fn from_json(text: &str) -> Option<Self> {
+        let value: serde_json::Value = serde_json::from_str(text).ok()?;
+        let reference_path = value.get("reference_path")?.as_str()?.to_string();
+        let phase = Phase::from_name(value.get("phase")?.as_str()?)?;
+        let gains = value.get("curve_db")?.as_array()?;
+        if gains.len() != BAND_COUNT {
+            return None;
+        }
+        let mut gain_db = [0.0f64; BAND_COUNT];
+        for (slot, item) in gain_db.iter_mut().zip(gains) {
+            let gain = item.as_f64()?;
+            if !gain.is_finite() || gain.abs() > MAX_GAIN_DB + 1e-9 {
+                return None;
+            }
+            *slot = gain;
+        }
+        Some(Self {
+            reference_path,
+            curve: MatchCurve { gain_db },
+            phase,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -535,5 +750,191 @@ mod tests {
         assert_eq!(curve.gain_at(20_000.0), 0.0);
         assert!((curve.gain_at(1_000.0) - mid).abs() < 1e-9);
         assert!(curve.gain_at(500.0) > 0.0);
+    }
+
+    fn test_curve() -> MatchCurve {
+        let gain_db = BAND_CENTERS_HZ.map(|hz| {
+            let octaves = (hz / 1_000.0).log2();
+            (4.5 * (-0.5 * (octaves / 1.1).powi(2)).exp()
+                - 4.0 * (-0.5 * ((octaves - 2.0) / 0.8).powi(2)).exp())
+            .clamp(-MAX_GAIN_DB, MAX_GAIN_DB)
+        });
+        MatchCurve { gain_db }
+    }
+
+    fn noise(seconds: f64, rate: u32, seed: u64) -> (Vec<f32>, Vec<f32>) {
+        let frames = (seconds * rate as f64).round() as usize;
+        let mut state = seed;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let unit = ((state >> 33) as u32) as f64 / (1u64 << 31) as f64;
+            ((unit * 2.0 - 1.0) * 0.12) as f32
+        };
+        let left: Vec<f32> = (0..frames).map(|_| next()).collect();
+        let right: Vec<f32> = (0..frames).map(|_| next()).collect();
+        (left, right)
+    }
+
+    fn peaking(samples: &mut [f32], rate: f64, f0: f64, q: f64, gain_db: f64) {
+        let a = 10f64.powf(gain_db / 40.0);
+        let w0 = std::f64::consts::TAU * f0 / rate;
+        let alpha = w0.sin() / (2.0 * q);
+        let b0 = (1.0 + alpha * a) / (1.0 + alpha / a);
+        let b1 = (-2.0 * w0.cos()) / (1.0 + alpha / a);
+        let b2 = (1.0 - alpha * a) / (1.0 + alpha / a);
+        let a1 = (-2.0 * w0.cos()) / (1.0 + alpha / a);
+        let a2 = (1.0 - alpha / a) / (1.0 + alpha / a);
+        let (mut x1, mut x2, mut y1, mut y2) = (0.0f64, 0.0, 0.0, 0.0);
+        for sample in samples.iter_mut() {
+            let x = f64::from(*sample);
+            let y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+            x2 = x1;
+            x1 = x;
+            y2 = y1;
+            y1 = y;
+            *sample = y as f32;
+        }
+    }
+
+    #[test]
+    fn phase_and_latency_are_honest() {
+        let curve = test_curve();
+        let mut minimum = MatchFilter::new(&curve, RATE, Phase::Minimum);
+        let mut linear = MatchFilter::new(&curve, RATE, Phase::Linear);
+        assert_eq!(minimum.phase(), Phase::Minimum);
+        assert_eq!(minimum.latency_samples(), 0);
+        assert_eq!(linear.phase(), Phase::Linear);
+        let delay = linear.latency_samples() as usize;
+        assert!(delay > 0);
+
+        let n = 8_192;
+        let mut impulse = vec![0.0f32; n];
+        impulse[0] = 1.0;
+        let mut min_l = impulse.clone();
+        let mut min_r = impulse.clone();
+        minimum.process(&mut min_l, &mut min_r);
+        assert!(min_l[0].abs() > 0.01, "minimum phase starts at once");
+
+        let mut lin_l = impulse.clone();
+        let mut lin_r = impulse;
+        linear.process(&mut lin_l, &mut lin_r);
+        assert!(lin_l[delay].abs() > 1e-3);
+        for i in 0..=2 * delay {
+            assert!(
+                (lin_l[i] - lin_l[2 * delay - i]).abs() < 1e-5,
+                "symmetry at {i}"
+            );
+        }
+        assert!(lin_l[2 * delay + 1..].iter().all(|x| x.abs() < 1e-6));
+    }
+
+    fn impulse_response_db(filter: &mut MatchFilter, freqs: &[f64]) -> Vec<f64> {
+        let mut l = vec![0.0f32; 16_384];
+        l[0] = 1.0;
+        let mut r = l.clone();
+        filter.process(&mut l, &mut r);
+        freqs
+            .iter()
+            .map(|&f| {
+                let (mut re, mut im) = (0.0f64, 0.0f64);
+                for (i, &sample) in l.iter().enumerate() {
+                    let angle = -std::f64::consts::TAU * f * i as f64 / RATE as f64;
+                    let (sin, cos) = angle.sin_cos();
+                    re += f64::from(sample) * cos;
+                    im += f64::from(sample) * sin;
+                }
+                20.0 * re.hypot(im).log10()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn both_phases_follow_the_curve() {
+        let curve = test_curve();
+        let freqs: Vec<f64> = (0..50)
+            .map(|i| 60.0 * (14_000.0f64 / 60.0).powf(i as f64 / 49.0))
+            .collect();
+        for phase in [Phase::Minimum, Phase::Linear] {
+            let mut filter = MatchFilter::new(&curve, RATE, phase);
+            let got = impulse_response_db(&mut filter, &freqs);
+            for (&f, &level) in freqs.iter().zip(&got) {
+                let want = curve.gain_at(f);
+                assert!(
+                    (level - want).abs() < 0.7,
+                    "{phase:?} at {f:.1} Hz: got {level:+.2} dB, want {want:+.2} dB"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_known_eq_comes_back_within_one_db() {
+        let (ref_l, ref_r) = noise(2.0, RATE, 17);
+        let (mut mix_l, mut mix_r) = (ref_l.clone(), ref_r.clone());
+        for (f0, q, gain_db) in [(120.0, 0.7, 4.0), (4_000.0, 0.9, -3.0), (10_000.0, 1.2, 2.5)] {
+            peaking(&mut mix_l, RATE as f64, f0, q, gain_db);
+            peaking(&mut mix_r, RATE as f64, f0, q, gain_db);
+        }
+        let reference = measure(&ref_l, &ref_r, RATE).unwrap();
+        let mix = measure(&mix_l, &mix_r, RATE).unwrap();
+        let curve = MatchCurve::between(&mix, &reference);
+        for phase in [Phase::Minimum, Phase::Linear] {
+            let mut filter = MatchFilter::new(&curve, RATE, phase);
+            let mut out_l = mix_l.clone();
+            let mut out_r = mix_r.clone();
+            filter.process(&mut out_l, &mut out_r);
+            let matched = measure(&out_l, &out_r, RATE).unwrap();
+            for b in 0..BAND_COUNT {
+                let hz = BAND_CENTERS_HZ[b];
+                if (60.0..=14_000.0).contains(&hz) {
+                    let diff = matched.bands[b].level_db - reference.bands[b].level_db;
+                    assert!(diff.abs() < 1.0, "{phase:?} at {hz} Hz: {diff:+.2} dB");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_flat_curve_leaves_the_song_alone() {
+        let (input_l, input_r) = noise(0.1, RATE, 5);
+        let curve = MatchCurve::flat();
+        let mut minimum = MatchFilter::new(&curve, RATE, Phase::Minimum);
+        let (mut min_l, mut min_r) = (input_l.clone(), input_r.clone());
+        minimum.process(&mut min_l, &mut min_r);
+        assert!(min_l.iter().zip(&input_l).all(|(a, b)| (a - b).abs() < 1e-6));
+        assert!(min_r.iter().zip(&input_r).all(|(a, b)| (a - b).abs() < 1e-6));
+        let mut linear = MatchFilter::new(&curve, RATE, Phase::Linear);
+        let delay = linear.latency_samples() as usize;
+        let (mut lin_l, mut lin_r) = (input_l.clone(), input_r.clone());
+        linear.process(&mut lin_l, &mut lin_r);
+        for i in 0..input_l.len() - delay {
+            assert!((lin_l[i + delay] - input_l[i]).abs() < 1e-6);
+            assert!((lin_r[i + delay] - input_r[i]).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn the_project_keeps_the_curve_and_only_the_reference_path() {
+        let state = MatchState {
+            reference_path: "/music/reference.wav".into(),
+            curve: test_curve(),
+            phase: Phase::Linear,
+        };
+        let saved = state.to_json();
+        assert!(saved.contains("/music/reference.wav"));
+        assert!(saved.len() < 2_048);
+        assert!(!saved.contains("samples"));
+        let loaded = MatchState::from_json(&saved).unwrap();
+        assert_eq!(loaded, state);
+        assert!(MatchState::from_json("{}").is_none());
+        let wrong_phase = saved.replace("\"linear\"", "\"unknown\"");
+        assert!(MatchState::from_json(&wrong_phase).is_none());
+        let mut filter = MatchFilter::new(&loaded.curve, RATE, loaded.phase);
+        let mut l = vec![0.1f32; 128];
+        let mut r = vec![0.1f32; 128];
+        filter.process(&mut l, &mut r);
+        assert!(l.iter().all(|x| x.is_finite()));
     }
 }

@@ -13,4 +13,4 @@ ml-mix-core = { path = "../ml-mix-core" }
 os-plugkit = { path = "../../crates/os-plugkit" }
 realfft = "3.5"
 ebur128 = { version = "0.1.11", default-features = false }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
