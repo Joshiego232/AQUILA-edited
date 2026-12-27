@@ -18,7 +18,7 @@ on:
         type: string
         default: ''
       after_ci:
-        description: A CI run of the same commit to wait for; nothing is published unless it passes
+        description: A CI run of the same commit to wait for, or `any` for the first green one; nothing is published without
         type: string
         default: ''
       mac_runner:
@@ -245,6 +245,14 @@ jobs:
           RUN: ${{ inputs.after_ci }}
         run: |
           set -euo pipefail
+          # Any CI run of this commit, one started later too: a run that got no Mac from GitHub is red without a test.
+          if [[ "$RUN" == any ]]; then
+            until green=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --status success -L 1 --json databaseId --jq '.[].databaseId') && [[ -n "$green" ]]; do
+              sleep 30
+            done
+            echo "CI run $green: completed success"
+            exit 0
+          fi
           tested=$(gh run view "$RUN" -R "$GITHUB_REPOSITORY" --json headSha,workflowName --jq '"\(.workflowName) \(.headSha)"')
           if [[ "$tested" != "CI $GITHUB_SHA" ]]; then
             echo "::error::Run $RUN did not test this commit: $tested"
