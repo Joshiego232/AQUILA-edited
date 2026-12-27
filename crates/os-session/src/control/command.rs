@@ -189,8 +189,8 @@ pub enum Command {
         /// The pitch knob's range in semitones, 1..=48; a narrower one takes the knob with it.
         #[serde(default)]
         pitch_range: Option<u8>,
-        /// The channel's sample file, the path alone (`""`: none): a file that moved or was found again, nothing
-        /// loaded or read (`load_sample` loads one).
+        /// The channel's sample file, the path alone (`""`: none): a file that moved or was found again. A sampler plays
+        /// it from there; no name, root note or stretch is read from it (`load_sample` reads them).
         #[serde(default)]
         sample_path: Option<String>,
         /// Where its plugin's extra outputs play (spec: audio/multi-output.md): each `[output, tracks]`, output 0 the
@@ -2267,7 +2267,11 @@ impl Command {
                     ch.misc.pitch_range = r;
                 }
                 if let Some(path) = sample_path {
-                    ch.sample_path = (!path.is_empty()).then_some(path);
+                    ch.sample_path = (!path.is_empty()).then(|| path.clone());
+                    // Its Lemon Sampler follows, as in an undo (`put`): a save writes the path the sampler holds.
+                    if ch.kind.is_sampler() {
+                        s.sample_loads.push((row, path));
+                    }
                 }
                 let ch = &mut s.project.get_mut().channels[row];
                 if let Some(v) = pitch {

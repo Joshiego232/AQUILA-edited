@@ -58,24 +58,38 @@ pub fn has_recreation(id: &str) -> bool {
         || crate::plugins::recreation_of(id).is_some()
 }
 
+/// Whether a project keeps built-in plugin `d` as the FL plugin it recreates, with that one's state: the sampler (its
+/// channels), the instruments with a file id of their own (`osc3::file_name`) and the effects of `plugins::FILE_MAPPED`.
+fn is_file_mapped(d: &Descriptor) -> bool {
+    let name = d.name.as_str();
+    name == crate::plugins::LEMON_SAMPLER || crate::osc3::file_name(name) != name || crate::plugins::FILE_MAPPED.contains(&name)
+}
+
+/// Whether built-in plugin `d` is saved as the CLAP bundle `bundle-plugins` makes of it: every one a project has no other
+/// form for. The window's save asks here too (`os_app::project_plugins`), and no names are listed: one left out would be
+/// saved without its plugin and settings.
+pub fn has_companion_clap(d: &Descriptor) -> bool {
+    d.format == Format::Clap && !is_file_mapped(d)
+}
+
 /// Whether a hosted plugin is saved inside the wrapper: CLAP, VST3 and VST2 plugins from plugin files, and the built-in
-/// effects that have no file plugin of their own to be saved as (`plugins::LINKED_EFFECTS`).
+/// ones that have no file plugin of their own to be saved as (`has_companion_clap`).
 pub fn is_wrapped(d: &Descriptor) -> bool {
     #[cfg(any(test, feature = "test-util"))]
     if WRAP_BUILTINS.with(|w| w.get()) {
         return matches!(d.format, Format::Clap | Format::Vst3 | Format::Vst2 | Format::AudioUnit);
     }
-    matches!(d.format, Format::Clap | Format::Vst3 | Format::Vst2 | Format::AudioUnit) && (!is_builtin(d) || matches!(d.name.as_str(),"ML Chop"|"ML Wave"|"ML Plasma") || crate::plugins::LINKED_EFFECTS.contains(&d.name.as_str()))
+    matches!(d.format, Format::Clap | Format::Vst3 | Format::Vst2 | Format::AudioUnit) && (!is_builtin(d) || has_companion_clap(d))
 }
 
-/// The project-file identity of a hosted plugin with its saved state. A built-in effect with no file plugin of its own
-/// (`plugins::LINKED_EFFECTS`) names its CLAP bundle in the per-user CLAP folder, where `bundle-plugins --install` puts
+/// The project-file identity of a hosted plugin with its saved state. A built-in one with no file plugin of its own
+/// (`has_companion_clap`) names its CLAP bundle in the per-user CLAP folder, where `bundle-plugins --install` puts
 /// it: the wrapper takes the format from the file's extension, and another host can find the bundle there.
 pub fn plugin_ref(d: &Descriptor, state: Vec<u8>) -> PluginRef {
     // TIME-12 is unpacked from the program when it is first used: its name says enough, wherever the program is.
     let path = if is_builtin(d) && d.name == "TIME-12" {
         std::path::PathBuf::from("TIME-12.vst3")
-    } else if is_builtin(d) && (matches!(d.name.as_str(),"ML Chop"|"ML Wave"|"ML Plasma") || crate::plugins::LINKED_EFFECTS.contains(&d.name.as_str())) {
+    } else if is_builtin(d) && has_companion_clap(d) {
         let file = format!("{}.clap", d.name);
         os_clap::standard_dirs().into_iter().next().map_or_else(|| file.clone().into(), |dir| dir.join(&file))
     } else {
@@ -256,6 +270,25 @@ pub fn adopt_saved(model: &mut Project, saved: &Project) {
     for (m, s) in model.mixer.iter_mut().zip(&saved.mixer) {
         m.slots.clone_from(&s.slots);
     }
+}
+
+/// Until 2026.12.26.2 a session without a window saved the built-in instruments it did not know under their name alone,
+/// which hosts nothing, and without their settings. In a project just read they become wrapped plugins with no state, so
+/// each plays again from its starting sound. Returns what to say of it. The instruments are the compiled-in ones: a song
+/// opened as the program starts comes before the list of plugins.
+pub fn mend_bare_names(proj: &mut Project) -> Option<String> {
+    let mut bare = proj.channels.iter_mut().filter(|c| c.kind == ChannelKind::Plugin && c.plugin_state.is_none()).peekable();
+    bare.peek()?;
+    let instruments = crate::plugins::builtin();
+    let mut mended = Vec::new();
+    for ch in bare {
+        let named = |a: &&Available| ch.plugin.as_deref() == Some(a.desc.name.as_str()) && has_companion_clap(&a.desc);
+        let Some(a) = instruments.iter().find(named) else { continue };
+        ch.plugin_state = Some(wrapper::encode(None, &plugin_ref(&a.desc, Vec::new())));
+        ch.plugin = Some(WRAPPER.into());
+        mended.push(a.desc.name.clone());
+    }
+    (!mended.is_empty()).then(|| format!("Saved without their settings, so they open at their starting sound: {}", name_list(mended, 12)))
 }
 
 /// The wrapped plugin a channel holds (`None` for other channels).

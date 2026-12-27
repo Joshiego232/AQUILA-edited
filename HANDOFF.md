@@ -1701,3 +1701,14 @@ Richiesta dell'owner: "cerca plugin open source con licenza adatta e integrali n
 - **Fuori, per la prossima volta:** plugin degli altri nel pacchetto (lista vuota: `aquila-release.yml` salta quel lavoro da sé; verdetti in `appunti/plugin-inclusi/verdetti-nuovi.jsonl`, articolo della guida in `lavoro/collega`), funzioni di StemDeck (`appunti/stemdeck/`), proposte per l'uso più intuitivo (`appunti/intuitivo/`), difetti da verificare (`appunti/difetti-26-12/`).
 - **Dentro anche le correzioni al salvataggio**, finite da un altro programma sul ramo `antigravity` (consegne in `catene-vocali/corsie/antigravity/consegne`, resoconti in `esiti/`): rilette e unite.
 - **Prima di mandare:** compilare i test di tutto il workspace (`cargo check --workspace --tests`), non solo quelli dell'interfaccia: la prova di `knob_text.rs` non compilava in `os-session` e si è visto solo dopo.
+
+---
+
+## 40. Strumenti persi salvando senza finestra — 27 dicembre 2026
+
+- **Difetto:** con `--serve` (il socket, senza finestra) il salvataggio scriveva dieci strumenti con il solo nome, senza plug-in né impostazioni: i sei del §37, ML Drums, ML Ambient, ML Pure Player e ML 12 Bit. Alla riapertura tacevano. In una canzone fatta nella finestra restavano le impostazioni di prima. Salvando dalla finestra non succede.
+- **Causa:** la stessa regola scritta due volte. Quella della finestra (`os-app/src/project_plugins.rs`) era aggiornata, quella di `os-session` era ferma a ML Chop, ML Wave e ML Plasma. Ora ce n'è una sola, `has_companion_clap` in `os-session`, e non elenca nomi: un plug-in di serie nuovo si salva da sé.
+- **Canzoni già salvate così:** si aprono con gli strumenti al loro posto e il suono di partenza, e il messaggio di apertura lo dice (`mend_bare_names`). Note e mixer ci sono; le manopole no, perché nel file non sono mai state scritte.
+- **`set_channel` con `sample_path`:** il campionatore ora segue il file. Prima il salvataggio rimetteva quello vecchio.
+- **Prove:** `linked_instruments_save_wrapped_and_reopen`, `instruments_saved_by_name_alone_play_again`, `a_moved_sample_is_saved_where_it_is_now`.
+- **Resta, senza finestra:** ML MIDI Out, ML Arcade e ML Patch non ripartono alla riapertura; nel file ci sono, e nella finestra suonano. `write_in` ignora l'errore di `store_hosted`: se un plug-in non dà le sue impostazioni, il salvataggio perde quelle di tutti gli altri (la finestra usa `store_for_save`).

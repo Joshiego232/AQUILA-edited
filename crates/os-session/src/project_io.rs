@@ -267,6 +267,7 @@ pub fn mark_saved(ses: &mut Session, looks: &crate::lemon_state::Looks) {
 pub fn open_headless(ses: &mut Session, path: &Path) -> Result<String, String> {
     let (file, project, _) = read(path).map_err(|(e, _)| format!("Could not open {}: {e}", path.display()))?;
     open_in(ses, file, project, path.to_path_buf());
+    let mended = crate::project_plugins::mend_bare_names(ses.project.get_mut());
     if let Some(f) = ses.file.take() {
         crate::lemon_state::apply_session(ses, &f);
         ses.file = Some(f);
@@ -275,7 +276,8 @@ pub fn open_headless(ses: &mut Session, path: &Path) -> Result<String, String> {
     let patchers = crate::container::open_patchers(ses, &effects);
     mark_saved(ses, &crate::lemon_state::Looks::none());
     start_loading(ses);
-    Ok(format!("Opened {}{}", path.display(), patchers.map_or(String::new(), |m| format!(". {m}"))))
+    let more: String = [mended, patchers].into_iter().flatten().map(|m| format!(". {m}")).collect();
+    Ok(format!("Opened {}{more}", path.display()))
 }
 
 /// The plugins the program offers without an interface: the built-in ones and those the last scan found. `settings` are
