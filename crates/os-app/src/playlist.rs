@@ -9851,9 +9851,18 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
         Cmd::ArrMerge(n) => {
             let Some(other) = s.project.arrangements.iter().find(|a| a.number == n).cloned() else { return None };
             snapshot(s);
-            let a = arr_mut(s);
-            a.clips.extend(other.clips.iter().cloned());
-            a.clips.sort_by_key(|c| c.position);
+            let first = clips(s).len();
+            {
+                let a = arr_mut(s);
+                a.clips.extend(other.clips.iter().cloned().map(|mut c| {
+                    c.set_id(0);
+                    c.compound = None;
+                    c
+                }));
+            }
+            regroup_copies(s, first);
+            arr_mut(s).clips.sort_by_key(|c| c.position);
+            s.playlist.sel.clear();
             s.piano.dirty = true;
             Some(format!("Merged the clips of {}", other.name.unwrap_or_else(|| "Arrangement".into())))
         }

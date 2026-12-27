@@ -993,6 +993,42 @@ use crate::edit::playlist::{arr_mut};
         assert_eq!(clips(&app.state.session)[1].position, 3360);
     }
 
+    /// Merging another arrangement gives its grouped clips new group numbers and clears the selection.
+    #[test]
+    fn merging_arrangements_keeps_groups_apart() {
+        let mut app = app();
+        let first = app.state.session.project.arrangement().unwrap().number;
+        {
+            let arr = arr_mut(&mut app.state.session);
+            arr.clips = vec![
+                Clip::new(0, 384, 0, ClipSource::Pattern(1)),
+                Clip::new(384, 384, 0, ClipSource::Pattern(2)),
+            ];
+            arr.clips[0].set_group(1);
+            arr.clips[1].set_group(1);
+        }
+        let mut other = app.state.session.project.arrangement().unwrap().clone();
+        other.number = first + 1;
+        other.id = os_model::Id::NONE;
+        other.name = Some("Other".into());
+        other.clips = vec![
+            Clip::new(0, 384, 0, ClipSource::Pattern(1)),
+            Clip::new(384, 384, 0, ClipSource::Pattern(2)),
+        ];
+        other.clips[0].set_group(1);
+        other.clips[1].set_group(1);
+        app.state.session.project.arrangements.push(other);
+        app.state.playlist.sel = vec![0];
+        run(&mut app, crate::playlist::Cmd::ArrMerge(first + 1));
+        let cs = clips(&app.state.session);
+        assert_eq!(cs.len(), 4);
+        let groups: std::collections::HashSet<u16> = cs.iter().map(Clip::group).collect();
+        assert_eq!(groups.len(), 2);
+        assert!(!groups.contains(&0));
+        assert!(app.state.playlist.sel.is_empty());
+        assert_eq!(crate::playlist::with_groups(&app.state, vec![0]).len(), 2);
+    }
+
     /// The ▸ menu's Collapse all / Expand all grouped tracks set every group; undo puts them back.
     #[test]
     fn collapse_and_expand_all() {
