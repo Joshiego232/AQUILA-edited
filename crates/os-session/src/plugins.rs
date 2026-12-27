@@ -139,6 +139,8 @@ pub struct Hosted {
     pub meter: Option<Arc<os_host::Meter>>,
     /// The plugin's name (the performance monitor).
     pub name: String,
+    /// When it was made, for one out of a file ([`SETTLES`]).
+    made: Option<Instant>,
     /// The app was told that the instance stopped after a crash.
     stop_told: bool,
     /// A native instance started from a project's state that it did not give back byte for byte: a save keeps the
@@ -235,6 +237,7 @@ impl Hosted {
         let (descriptor, meter, attention, name) = plugin.lock()
             .map(|p| (Some(p.desc().clone()), p.meter(), p.attention(), canonical_name(&p.desc().name).to_owned()))
             .unwrap_or_default();
+        let made = descriptor.as_ref().filter(|d| !crate::project_plugins::is_builtin(d)).map(|_| Instant::now());
         Hosted {
             descriptor,
             isolated: false,
@@ -251,6 +254,7 @@ impl Hosted {
             owner: os_model::Id::NONE,
             meter,
             name,
+            made,
             stop_told: false,
             keep_file_state: false,
             stand_in: false,
@@ -1644,26 +1648,41 @@ impl Drop for Hosted {
     /// go (`Editor::close`).
     fn drop(&mut self) {
         let plugin = self.plugin.clone();
-        let _ = RETIRED.try_with(|r| r.borrow_mut().0.push(plugin));
+        let _ = RETIRED.try_with(|r| r.borrow_mut().0.push((plugin, self.made)));
     }
 }
 
-/// The retired instances of a thread (`RETIRED`).
-struct RetiredPlugins(Vec<SharedPlugin>);
+/// How long an instance out of a file lives at least. Some begin work of their own as they are made and do not stop it as
+/// they end: Odin 2 draws its pictures to size when it first opens, and the thread that does so brought the whole program
+/// down when the instance went before it was done.
+const SETTLES: Duration = Duration::from_secs(60);
 
-#[cfg(windows)]
+fn settled(made: Option<Instant>) -> bool { made.is_none_or(|made| made.elapsed() >= SETTLES) }
+
+/// The retired instances of a thread (`RETIRED`), with the time that each was made.
+struct RetiredPlugins(Vec<(SharedPlugin, Option<Instant>)>);
+
 impl Drop for RetiredPlugins {
     fn drop(&mut self) {
-        #[link(name = "ntdll")]
-        unsafe extern "system" {
-            fn RtlDllShutdownInProgress() -> u8;
-        }
+        let left = std::mem::take(&mut self.0);
+        #[cfg(windows)]
+        {
+            #[link(name = "ntdll")]
+            unsafe extern "system" {
+                fn RtlDllShutdownInProgress() -> u8;
+            }
 
-        // Windows has already stopped the other threads during process detach.
-        // Run plug-in destructors during the normal UI sweep, while their workers can still exit.
-        // SAFETY: this Windows API only reads the loader's process-shutdown state.
-        if unsafe { RtlDllShutdownInProgress() } != 0 {
-            std::mem::forget(std::mem::take(&mut self.0));
+            // Windows has already stopped the other threads during process detach.
+            // Run plug-in destructors during the normal UI sweep, while their workers can still exit.
+            // SAFETY: this Windows API only reads the loader's process-shutdown state.
+            if unsafe { RtlDllShutdownInProgress() } != 0 {
+                std::mem::forget(left);
+                return;
+            }
+        }
+        // The program ends: one that has not settled yet goes with it.
+        for (plugin, made) in left {
+            if !settled(made) { std::mem::forget(plugin); }
         }
     }
 }
@@ -1676,18 +1695,25 @@ thread_local! {
     static RETIRED: std::cell::RefCell<RetiredPlugins> = const { std::cell::RefCell::new(RetiredPlugins(Vec::new())) };
 }
 
-/// Destroys the retired instances nothing else holds any more (UI thread: every tick, and at exit).
+/// Destroys the retired instances nothing else holds any more, once they have settled (UI thread: every tick, and at
+/// exit).
 pub fn sweep_retired() {
-    let gone: Vec<SharedPlugin> = RETIRED
+    let gone: Vec<_> = RETIRED
         .try_with(|r| {
             let mut r = r.borrow_mut();
-            let (gone, kept) = std::mem::take(&mut r.0).into_iter().partition(|p| Arc::strong_count(p) == 1);
+            let (gone, kept) = std::mem::take(&mut r.0).into_iter().partition(|(p, made)| Arc::strong_count(p) == 1 && settled(*made));
             r.0 = kept;
             gone
         })
         .unwrap_or_default();
     // Outside the borrow: a plugin's destructor may run a message loop that retires another instance.
     drop(gone);
+}
+
+/// The retired instances are as old as they need to be (tests).
+#[cfg(any(test, feature = "test-util"))]
+pub fn retire_as_if_later() {
+    RETIRED.with(|r| r.borrow_mut().0.iter_mut().for_each(|(_, made)| *made = made.and_then(|made| made.checked_sub(SETTLES))));
 }
 
 /// Retired instances still held elsewhere (tests).

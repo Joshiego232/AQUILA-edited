@@ -1677,6 +1677,21 @@ fn removed_plugins_are_destroyed_on_the_ui_thread() {
     assert_eq!(retired_count(), 0);
 }
 
+/// One out of a file lives a while at least, whoever removed it: some still work on something of their own then.
+#[test]
+fn a_plugin_out_of_a_file_settles_before_it_is_destroyed() {
+    let gone = Arc::new(Mutex::new(None));
+    let desc = os_host::Descriptor { path: "/elsewhere/Synth.vst3".into(), ..builtin()[0].desc.clone() };
+    let mut pl = Plugins::default();
+    pl.hosted.insert(3, Hosted::new(Arc::new(Mutex::new(Tracked(desc, gone.clone())))));
+    pl.drop_key(3);
+    sweep_retired();
+    assert_eq!((retired_count(), *gone.lock().unwrap()), (1, None), "just made");
+    retire_as_if_later();
+    sweep_retired();
+    assert_eq!((retired_count(), *gone.lock().unwrap()), (0, Some(std::thread::current().id())));
+}
+
 #[cfg(windows)]
 #[test]
 fn retired_plugin_does_not_run_its_destructor_during_process_exit() {

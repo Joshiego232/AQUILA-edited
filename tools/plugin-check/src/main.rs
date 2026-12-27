@@ -128,6 +128,9 @@ fn works(library: &Arc<dyn Library>, d: &Descriptor) -> Result<bool, String> {
     if loudest > 64.0 { return Err(format!("it is {loudest} times over full scale")); }
     if let Some(state) = state && !plugin.load_state(&state) { return Err("it does not take its own state back".into()); }
     plugin.idle();
+    drop(plugin);
+    // Not destroyed: some still work on something of their own then, and AQUILA gives them the time (`SETTLES`).
+    std::mem::forget(made);
     Ok(loudest < AUDIBLE)
 }
 

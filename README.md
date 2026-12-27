@@ -190,7 +190,7 @@ Every AQUILA install includes these, with no extra downloads.
 
 ### By others
 
-When built with `packaging/plugins/plugins.json`, AQUILA also packs 78 free, open-source CLAP and VST3 plug-in projects beside the program, 76 on Intel Macs and 71 on Linux (synthesizers, pianos, organs, reverbs, delays, compressors, equalizers, distortion pedals, spectral and utility effects). Each sits packed until first use, then unpacks into your profile; any copy you installed yourself takes precedence. Every maker, source address and licence is listed in [CREDITS.md](CREDITS.md).
+When built with `packaging/plugins/plugins.json`, AQUILA also packs 78 free, open-source CLAP and VST3 plug-in projects beside the program, 76 on Intel Macs and 72 on Linux (synthesizers, pianos, organs, reverbs, delays, compressors, equalizers, distortion pedals, spectral and utility effects). Each sits packed until first use, then unpacks into your profile; any copy you installed yourself takes precedence. Every maker, source address and licence is listed in [CREDITS.md](CREDITS.md).
 
 ## System requirements
 

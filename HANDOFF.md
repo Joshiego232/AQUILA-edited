@@ -4,12 +4,12 @@ Status as of 2026-12-25. This document covers what this project is, what was don
 
 ---
 
-## 0. Da dove partire (stato al 2026-12-25)
+## 0. Da dove partire (stato al 2026-12-27)
 
 - **Repo:** branch `michael-lane`, pubblicato su `ade` (github.com/ajdohaxhia/AQUILA) sia come `michael-lane` sia come `main`, sempre in avanzamento veloce. Il 25 dicembre 2026 sono entrati ML Studio 1.2, l'interfaccia nuova, le catene vocali, il mix immersivo e il meglio di SoundCraft (§31).
 - **Fonti:** Lemon Studio (`upstream`) è unito fino a `6fae274b`. Il repo Dorfhaus di ML Studio non esiste più; i suoi progressi arrivano all'owner come zip e si uniscono. Nei conflitti si tengono le funzioni di entrambi; dove hanno costruito la stessa cosa resta quella di AQUILA.
 - **Aspetto (owner):** livello Logic Pro, tutto in una finestra, disegno originale. Lo stile Studio è il predefinito; Console e gli aspetti di ML restano scelte in Settings > Appearance.
-- **Ultima versione:** `2026.12.25.1`, 25 dicembre 2026, commit `b6302746`, quattro pacchetti. Prove verdi su Windows, Linux e macOS.
+- **Ultima versione:** `2026.12.27.1`, 27 dicembre 2026, tag `aquila-v2026.12.27.1`, quattro pacchetti (§41, §42 e §43). Prove verdi su Windows, Linux e macOS.
 - **Prima di una release:** CI verde su Windows, Linux e macOS (lo step Test blocca la run), poi `gh workflow run aquila-release.yml -R ajdohaxhia/AQUILA --ref michael-lane -f version=AAAA.MM.GG.N -f publish=true` (§25.9). La CI parte da sola con i push su `main`. Per risparmiare un'ora i pacchetti si costruiscono mentre girano le prove: `gh workflow run ci.yml --ref <ramo> -f release_version=…`, poi `aquila-release.yml` con `-f expected_sha=<commit intero> -f after_ci=<numero delle prove>`; escono solo se quelle prove sono verdi.
 - **Mac di GitHub:** spesso non ce ne sono di liberi. Dopo 15 minuti di attesa GitHub annulla il lavoro e la run risulta fallita, con tanto di avviso, anche se le prove non sono partite. Si richiede con `gh run rerun <numero> --failed`, oppure si chiede un altro tipo di Mac con `-f mac_runner=macos-15` (o `macos-26`).
 - **Regole:** nessun contatto con michaellanemusic.de; crediti e licenze restano (dal 26/12/2026, per decisione dell'owner, al posto del link PayPal di Michael Lane c'è "Star on GitHub", `links.rs`); niente chiavi di firma. Commit, push e release solo con l'ok dell'owner. Ogni materiale usato va in `CREDITS.md`, anche quando l'origine non è documentata; si toglie solo se chi ne ha i diritti lo chiede. Nei nomi e nei testi si dice "immersivo" e "ADM BWF", mai i marchi.
@@ -1721,7 +1721,7 @@ Da `5bff4410` in poi lavora una sola sessione. Tutto è nel ramo `prova/ricerca-
 - **ML Denoise** (`plugins/aquila-fx/src/denoise.rs`): nessun ritardo. Il rumore si impara solo quando nessuno canta, e lo dice l'intonazione (autocorrelazione), non lo spettro. È il primo effetto delle 47 catene vocali; il passo `Gate` delle ricette non c'è più, si chiama `Hush`.
 - **ML Pedals** (`pedals.rs`): 32 campioni di ritardo (sovracampionamento). I 24 suoni sono pareggiati da `the_rigs_are_as_loud_as_each_other`: se si tocca il suono, rifare i valori `level`.
 - **Loop:** `loop_fit.rs` e `loop_key.rs`; nelle prove l'adattamento automatico è spento (`FIT_DROPS`).
-- **Plug-in di altri:** 78 progetti su Windows e Mac Apple silicon, 76 sui Mac Intel, 71 su Linux (Odin 2 là si blocca e resta fuori da solo). `collect.py check` ora chiede solo Mac e Windows. BitDOS e RS Algorithmic Verb hanno un file solo per Apple silicon: il Mac Intel di GitHub non può provarli, quindi l'esito della prova fatta a mano sta nella scheda (`tried`). Un CLAP che sta in una cartella con lo stesso nome (Firefly Synth 2 su Windows e Linux) si apre dal file che c'è dentro (`opens`). Lasciati fuori: grm-guitar e ampforge (cercano aggiornamenti in rete), ami-sampler (campioni di dischi commerciali), crunchy (caratteri Futura), penare (carattere senza licenza), kiss-of-shame (183 MB).
+- **Plug-in di altri:** 78 progetti su Windows e Mac Apple silicon, 76 sui Mac Intel, 72 su Linux. Odin 2 cadeva se tolto nei primi secondi, mentre un suo filo prepara le immagini (sul Mac a ogni avvio, perché `/Library/Audio/Presets` non è scrivibile): la prova lo toglieva subito e lo scartava. Ora la prova non distrugge l'istanza, e AQUILA non distrugge un plug-in di un file prima di un minuto dalla nascita (`SETTLES` in `os-session/src/plugins.rs`). `collect.py check` ora chiede solo Mac e Windows. BitDOS e RS Algorithmic Verb hanno un file solo per Apple silicon: il Mac Intel di GitHub non può provarli, quindi l'esito della prova fatta a mano sta nella scheda (`tried`). Un CLAP che sta in una cartella con lo stesso nome (Firefly Synth 2 su Windows e Linux) si apre dal file che c'è dentro (`opens`). Lasciati fuori: grm-guitar e ampforge (cercano aggiornamenti in rete), ami-sampler (campioni di dischi commerciali), crunchy (caratteri Futura), penare (carattere senza licenza), kiss-of-shame (183 MB).
 - **Provato e lasciato fuori:** voce principale e cori separati. Il modello KARA_2 divide bene un coro da una voce (16 dB) e fallisce con le voci raddoppiate; senza modello si guadagnano 3–8 dB.
 
 ## 42. Senza finestra: un plug-in che rifiuta e i tre plug-in nativi nostri — 27 dicembre 2026
@@ -1731,3 +1731,10 @@ Da `5bff4410` in poi lavora una sola sessione. Tutto è nel ramo `prova/ricerca-
 - **ML MIDI Out, ML Arcade e ML Patch ripartono** (`sync_native` in `os-session`). Hanno il formato nativo di FL ma fanno parte del programma: si caricano anche con i plug-in nativi di FL spenti. Nessun elenco di nomi, quindi vale anche per uno nuovo.
 - **ML Arcade era muto dopo ogni riapertura, anche nella finestra.** L'host attiva il plug-in e poi gli dà lo stato (#458); ML Arcade avviava il synth salvato solo all'attivazione. Ora lo avvia anche quando lo stato arriva dopo (`plugins/ml-arcade/src/instrument.rs`). Provato con un synth finto: i 39 veri arrivano con il rilascio, quindi **da riprovare a mano** in un pacchetto.
 - **Prove:** `a_plugin_that_refuses_its_settings_costs_no_other_its_own`, `own_native_plugins_play_again_without_a_window`.
+
+---
+
+## 43. Prova a caso, pacchetti dei plug-in, modalità performance — 27 dicembre 2026
+- **Prova a caso** (`crates/os-app/src/monkey.rs`, si lancia a mano): con `AQUILA_MONKEY_STAGE=1` resta nel karaoke. Dopo ogni salvataggio rilegge anche la parte del file propria di AQUILA (`lemon_state::apply_session`). Con 300 passi un giro dura circa mezzo minuto.
+- **Modalità performance persa al salvataggio:** l'evento 31 si legge solo dietro l'evento 100, che una canzone senza arrangiamento scelto non aveva. Ora il file lo riceve (`performance_mode_needs_no_chosen_arrangement`).
+- **Controllo delle chiavi:** l'aggancio globale dell'owner prima dei commit cerca chiavi segrete. Non va saltato, anche se stampa "Broken pipe".
