@@ -26,9 +26,12 @@ pub(crate) fn width(s: &State) -> f32 {
 pub(crate) fn follow(s: &mut State, row: u16) {
     use crate::playlist_tracks::Level;
     let Some(level) = crate::playlist_tracks::levels(s, &[row]).pop().flatten() else { return };
-    if let Some(&Level::Insert(n)) = level.members(s).first() {
-        if s.selected_mixer != n { crate::mixer::select(s, n, false); }
-    }
+    let target = match level.members(s).first() {
+        Some(&Level::Insert(n)) => n,
+        Some(&Level::Channel(ch)) => s.project.channels.get(ch).map_or(0, |c| c.mixer_track),
+        _ => return,
+    };
+    if s.selected_mixer != target { crate::mixer::select(s, target, false); }
 }
 
 pub(crate) fn toggle() {

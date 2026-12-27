@@ -4314,7 +4314,9 @@ pub fn drop_audio_clip(s: &mut State, path: &str, from: u16, tick: u32) -> Resul
 
 fn empty_audio_lane_insert(s: &State, row: u16) -> Option<(u16, bool)> {
     use os_model::PlaylistTrackMode;
-    if !crate::attached_mixer::active(s) || !crate::prefs::check(&crate::prefs::ATTACHED_DROPS)
+    let attached = crate::attached_mixer::active(s);
+    if !(attached || s.studio)
+        || (attached && !crate::prefs::check(&crate::prefs::ATTACHED_DROPS))
         || !crate::prefs::check(&crate::prefs::ROUTE_RACK_SAMPLES)
         || track_info(s, row).is_some_and(|track| {
             track.mode != PlaylistTrackMode::Legacy
@@ -4331,6 +4333,9 @@ fn empty_audio_lane_insert(s: &State, row: u16) -> Option<(u16, bool)> {
     }
     if let Some(insert) = crate::attached_mixer::owner(s, row) {
         return crate::sample_route::unused(s, insert).then_some((insert, false));
+    }
+    if s.studio && !attached {
+        return crate::sample_route::available_insert(s);
     }
     None
 }
@@ -4639,10 +4644,15 @@ fn place_loaded_audio(
     if let Some(route) = route {
         let lane_name = track_info(s, track).and_then(|lane| lane.name.clone())
             .filter(|name| !name.is_empty()).unwrap_or(name);
-        let insert_name = crate::prefs::check(&crate::prefs::ATTACHED_NAMES).then(|| lane_name.clone());
+        let insert_name = (crate::prefs::check(&crate::prefs::ATTACHED_NAMES) || (s.studio && !crate::attached_mixer::active(s)))
+            .then(|| lane_name.clone());
         crate::sample_route::assign(s, row, route, insert_name);
         // An automatic drop uses the current preference. Only an explicit Audio track
         // should keep routing future drops to this insert after detaching.
+        if s.studio && !crate::attached_mixer::active(s) {
+            crate::attached_mixer::bind(s, track, route.0);
+            s.selected_mixer = route.0;
+        }
         arr_mut(s).tracks[usize::from(track)].name = Some(lane_name);
     }
     if let Some(beats) = fit { crate::loop_fit::set_fitted_time(&mut s.project.channels[row].sound, beats); }
@@ -11261,5 +11271,37 @@ mod tests {
         app.drag = None;
         assert_eq!(run(&mut app, Cmd::Delete), None);
         assert_eq!(clips(&app.state).len(), 2);
+    }
+
+    #[test]
+    fn studio_dropped_audio_gets_its_own_mixer_channel_and_inspector_follows_master_tracks() {
+        let mut app = app();
+        app.set_design(os_theme::design::Design::Lemon, false);
+        crate::prefs::set_check(&crate::dock::ONE_WINDOW, true);
+        crate::prefs::set_check(&crate::prefs::ROUTE_RACK_SAMPLES, true);
+        let mut c = os_ui::Canvas::new(1600, 1000, 1.0).unwrap();
+        app.paint(&mut c, None);
+
+        let dir = tempfile::tempdir().unwrap();
+        let backing = dir.path().join("Backing.wav");
+        os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&backing).unwrap(), 48_000, &[0.2; 48_000]).unwrap();
+        let clip_idx = drop_audio_clip(&mut app.state, backing.to_str().unwrap(), 0, 0).unwrap();
+        let ch_id = match clips(&app.state)[clip_idx].source { ClipSource::Channel(id) => id, _ => panic!("audio clip") };
+        let backing_insert = app.state.project.channel(ch_id).unwrap().mixer_track;
+        assert!(backing_insert > 0, "dropped audio in Studio must get its own mixer channel");
+        assert_eq!(app.state.selected_mixer, backing_insert, "inspector shows the new strip at once");
+        assert_eq!(track_info(&app.state, 0).and_then(|t| t.attached_mixer), Some(backing_insert));
+
+        // Selecting a track routed straight to Master must switch the inspector to Master instead of keeping the old strip.
+        let legacy_ch = crate::app::add_channel(&mut app.state.project);
+        let legacy_id = app.state.project.channels[legacy_ch].index;
+        app.state.project.channels[legacy_ch].mixer_track = 0;
+        arr_mut(&mut app.state).clips.push(Clip::new(0, 384, 2, ClipSource::Channel(legacy_id)));
+        crate::inspector::follow(&mut app.state, 2);
+        assert_eq!(app.state.selected_mixer, 0, "inspector must not stay stuck on the previous track's strip");
+
+        // Switching back to the dropped audio track brings its strip back.
+        crate::inspector::follow(&mut app.state, 0);
+        assert_eq!(app.state.selected_mixer, backing_insert);
     }
 }
