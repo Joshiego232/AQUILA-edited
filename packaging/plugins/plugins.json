@@ -2302,5 +2302,673 @@
     ]
    }
   }
+ },
+ {
+  "id": "firefly-synth-2",
+  "name": "Firefly Synth 2",
+  "by": "sjoerdvankreel",
+  "about": "Semi-modular synthesizer with its own effects",
+  "licence": "MIT AND AGPL-3.0-only",
+  "source": "https://github.com/sjoerdvankreel/firefly-synth-2/tree/v2.1.8",
+  "version": "2.1.8",
+  "kind": "synthesizer",
+  "files": {
+   "macos": {
+    "url": "https://github.com/sjoerdvankreel/firefly-synth-2/releases/download/v2.1.8/FireflySynth2-mac-clap-Release.zip",
+    "size": 16950322,
+    "sha256": "6c8b9aefe4f5d47b4895e251e6d214ac1a6a45960705215abe400614f8879adc",
+    "take": [
+     "FireflySynth2.clap"
+    ]
+   },
+   "windows-x86_64": {
+    "url": "https://github.com/sjoerdvankreel/firefly-synth-2/releases/download/v2.1.8/FireflySynth2-windows-clap-Release.zip",
+    "size": 12696775,
+    "sha256": "33b4312a54a53812404a8aa0092a75c79c8adda03bcf41beff52c68d1a5eccf7",
+    "take": [
+     "FireflySynth2.clap"
+    ]
+   },
+   "linux-x86_64": {
+    "url": "https://github.com/sjoerdvankreel/firefly-synth-2/releases/download/v2.1.8/FireflySynth2-linux-clap-Release.zip",
+    "size": 13303820,
+    "sha256": "9f02f7aa286702d957bc40711b36a5ebc1af9e4ef8b93e8688739191abe6ec2a",
+    "take": [
+     "FireflySynth2.clap"
+    ]
+   }
+  }
+ },
+ {
+  "id": "js80p",
+  "name": "JS80P",
+  "by": "attilammagyar",
+  "about": "Versatile synthesizer that everything in it can modulate",
+  "licence": "GPL-3.0-or-later",
+  "source": "https://github.com/attilammagyar/js80p/tree/v4.1.1",
+  "version": "4.1.1",
+  "kind": "synthesizer",
+  "files": {
+   "macos": {
+    "url": "https://github.com/attilammagyar/js80p/releases/download/v4.1.1/js80p-4_1_1-macos-universal-vst3_bundle-signed.pkg",
+    "size": 5847995,
+    "sha256": "4606bf0844fb4e63fcb2e1ebe0791255954c83b261704643a8f5a6b3a5e8bb54",
+    "take": [
+     "js80p.vst3"
+    ]
+   },
+   "windows-x86_64": {
+    "url": "https://github.com/attilammagyar/js80p/releases/download/v4.1.1/js80p-4_1_1-windows-x86_64-sse2-vst3_single.zip",
+    "size": 5214683,
+    "sha256": "f09cecb0fe4473883c29fc07591dac9e492ec12f889135b71ec30305f711ae12",
+    "take": [
+     "js80p.vst3"
+    ]
+   },
+   "linux-x86_64": {
+    "url": "https://github.com/attilammagyar/js80p/releases/download/v4.1.1/js80p-4_1_1-linux-x86_64-sse2-vst3_single.zip",
+    "size": 4572286,
+    "sha256": "c7466a8d8e69404652b09183feb192623625ff73e7db1991e8513f7149771af7",
+    "take": [
+     "js80p.vst3"
+    ]
+   }
+  }
+ },
+ {
+  "id": "resonant-grand",
+  "name": "Resonant Grand",
+  "by": "cyrcule",
+  "about": "Grand piano computed from its strings and soundboard",
+  "licence": "MIT",
+  "source": "https://github.com/cyrcule/ResonantGand/tree/v12.1.0",
+  "version": "12.1.0",
+  "kind": "piano",
+  "files": {
+   "macos": {
+    "url": "https://github.com/cyrcule/ResonantGand/releases/download/v12.1.0/Resonant-Grand-v12-macOS.zip",
+    "size": 45313443,
+    "sha256": "c223ca5f8dd15c235faa97cdba5432f3f7a1a492b845ef339a86cd077bf19978",
+    "take": [
+     "Resonant Grand.clap"
+    ]
+   },
+   "windows-x86_64": {
+    "url": "https://github.com/cyrcule/ResonantGand/releases/download/v12.1.0/Resonant-Grand-v12-Windows.zip",
+    "size": 15684048,
+    "sha256": "8390559b4f346d7f5e291558584878da01eb0aaabf3197f5c19385cc3e5728dc",
+    "take": [
+     "Resonant Grand.clap"
+    ]
+   }
+  }
+ },
+ {
+  "id": "unsampled-piano",
+  "name": "Unsampled Piano",
+  "by": "mgth",
+  "about": "Piano whose every note is computed, none sampled",
+  "licence": "GPL-3.0-or-later",
+  "source": "https://github.com/mgth/unsampled-piano/tree/v0.2.1",
+  "version": "0.2.1",
+  "kind": "piano",
+  "files": {
+   "macos": {
+    "url": "https://github.com/mgth/unsampled-piano/releases/download/v0.2.1/unsampled-piano-macos-universal.zip",
+    "size": 12394302,
+    "sha256": "185741b8b4829d2ff458e6fa75413c3d93ffe2fc6de742766c05048dff419114",
+    "take": [
+     "Unsampled Piano.clap"
+    ]
+   },
+   "windows-x86_64": {
+    "url": "https://github.com/mgth/unsampled-piano/releases/download/v0.2.1/unsampled-piano-windows-x86_64.zip",
+    "size": 6563990,
+    "sha256": "87569b676b116bfcc4121061fd230d41f0c5176c519c4128c7f4280fae41f30e",
+    "take": [
+     "Unsampled Piano.clap"
+    ]
+   },
+   "linux-x86_64": {
+    "url": "https://github.com/mgth/unsampled-piano/releases/download/v0.2.1/unsampled-piano-linux-x86_64.zip",
+    "size": 7530908,
+    "sha256": "951e2d33e16dfdb2f4c58085b3bc142299fda1cf61ec4b50a44daddbf7ae14fa",
+    "take": [
+     "Unsampled Piano.clap"
+    ]
+   }
+  }
+ },
+ {
+  "id": "overtonium",
+  "name": "Overtonium",
+  "by": "benjamindehli",
+  "about": "Additive synthesizer laid out as a mixer of 32 partials",
+  "licence": "AGPL-3.0-only",
+  "source": "https://github.com/benjamindehli/overtonium/tree/v1.20.0",
+  "version": "1.20.0",
+  "kind": "synthesizer",
+  "files": {
+   "macos": {
+    "url": "https://github.com/benjamindehli/overtonium/releases/download/v1.20.0/Overtonium-v1.20.0-macOS.zip",
+    "size": 26086371,
+    "sha256": "4f140f2fd09a3c7c040b0731316d995992715d67a1565871ad7f313c243659d7",
+    "take": [
+     "Overtonium.clap"
+    ]
+   },
+   "windows-x86_64": {
+    "url": "https://github.com/benjamindehli/overtonium/releases/download/v1.20.0/Overtonium-v1.20.0-Windows.zip",
+    "size": 12289220,
+    "sha256": "e61f5b01a47c07dc7330afc79d3bd9b1791c3e446252973265f84d2cdd61a602",
+    "take": [
+     "Overtonium.clap"
+    ]
+   },
+   "linux-x86_64": {
+    "url": "https://github.com/benjamindehli/overtonium/releases/download/v1.20.0/Overtonium-v1.20.0-Linux.zip",
+    "size": 15013643,
+    "sha256": "a463ab677d33798c9f6043e28752b9253890326faf55a501b7a9f28de3f0cddf",
+    "take": [
+     "Overtonium.clap"
+    ]
+   }
+  }
+ },
+ {
+  "id": "niner",
+  "name": "Niner",
+  "by": "hyperfocusdsp",
+  "about": "Kick drum synthesizer in three layers",
+  "licence": "GPL-3.0-or-later AND OFL-1.1",
+  "source": "https://github.com/hyperfocusdsp/niner/tree/v1.0.1",
+  "version": "1.0.1",
+  "kind": "synthesizer",
+  "files": {
+   "macos-arm64": {
+    "url": "https://github.com/hyperfocusdsp/niner/releases/download/v1.0.1/niner-macos-arm64.tar.gz",
+    "size": 23276528,
+    "sha256": "689715d3ef2737f95aad1d4285d56dba2970145387d359ef8a67b006ac214e60",
+    "take": [
+     "niner.clap"
+    ]
+   },
+   "macos-x86_64": {
+    "url": "https://github.com/hyperfocusdsp/niner/releases/download/v1.0.1/niner-macos-x86_64.tar.gz",
+    "size": 24025465,
+    "sha256": "ebb7993da7a23fce126dab796bb577ea37e679400001cd3071ebede1a1c97df1",
+    "take": [
+     "niner.clap"
+    ]
+   },
+   "windows-x86_64": {
+    "url": "https://github.com/hyperfocusdsp/niner/releases/download/v1.0.1/niner-windows-x86_64.zip",
+    "size": 22861704,
+    "sha256": "b2a9b9ee2dd91e740b590d20d1b6d4094b9fd118fd88c546b420c7db0714a11e",
+    "take": [
+     "niner.clap"
+    ]
+   },
+   "linux-x86_64": {
+    "url": "https://github.com/hyperfocusdsp/niner/releases/download/v1.0.1/niner-linux-x86_64.tar.gz",
+    "size": 27891413,
+    "sha256": "75f15ba37ad99bf35322c63b831a208f07c1946290e86e9f0c2b424d4c48b0fb",
+    "take": [
+     "niner.clap"
+    ]
+   }
+  }
+ },
+ {
+  "id": "donald-d500",
+  "name": "Donald D500",
+  "by": "Michi71",
+  "about": "Synthesizer of short attacks and long pads, as of the late eighties",
+  "licence": "AGPL-3.0-or-later AND MIT AND OFL-1.1 AND Apache-2.0",
+  "source": "https://github.com/Michi71/Donald_D500/tree/v0.6.6",
+  "version": "0.6.6",
+  "kind": "synthesizer",
+  "files": {
+   "macos": {
+    "url": "https://github.com/Michi71/Donald_D500/releases/download/v0.6.6/DonaldD500-0.6.6-macOS.zip",
+    "size": 87005874,
+    "sha256": "0ddef9f91ae08e9f787e50274026120664725dc74ecb18bd97d336ca70e8811f",
+    "take": [
+     "Donald D500.clap"
+    ]
+   },
+   "windows-x86_64": {
+    "url": "https://github.com/Michi71/Donald_D500/releases/download/v0.6.6/DonaldD500-0.6.6-Windows.zip",
+    "size": 22077982,
+    "sha256": "3b8d1144f105df00bdfa6467a7ca22e8094cf5e2219fc1818653ce07ed493718",
+    "take": [
+     "Donald D500.clap"
+    ]
+   },
+   "linux-x86_64": {
+    "url": "https://github.com/Michi71/Donald_D500/releases/download/v0.6.6/DonaldD500-0.6.6-Linux.zip",
+    "size": 33850718,
+    "sha256": "7d6a2d9a0195f6a0a0d2781c21134d58e0dd471952bb4f4482825349c5c17535",
+    "take": [
+     "Donald D500.clap"
+    ]
+   }
+  }
+ },
+ {
+  "id": "room-reverb",
+  "name": "Room Reverb",
+  "by": "cvde",
+  "about": "Room and hall reverb with many presets",
+  "licence": "GPL-3.0-or-later AND AGPL-3.0-only AND GPL-2.0-or-later AND Apache-2.0",
+  "source": "https://github.com/cvde/RoomReverb/tree/v1.4.1",
+  "version": "1.4.1",
+  "kind": "reverb",
+  "files": {
+   "macos": {
+    "url": "https://github.com/cvde/RoomReverb/releases/download/v1.4.1/RoomReverb-1.4.1-Mac-Plugin-Files.zip",
+    "size": 14553253,
+    "sha256": "ebf52d96d39b4e52a69ce3c87dbb443a54c434623dcaa0f51788322776da754e",
+    "take": [
+     "RoomReverb.clap"
+    ]
+   },
+   "windows-x86_64": {
+    "url": "https://github.com/cvde/RoomReverb/releases/download/v1.4.1/RoomReverb-1.4.1-Windows-Plugin-Files.zip",
+    "size": 8243434,
+    "sha256": "a912f32036a648c45f65a927f959e571d10bb454fa01222f2b269b381d589d3d",
+    "take": [
+     "RoomReverb.clap"
+    ]
+   },
+   "linux-x86_64": {
+    "url": "https://github.com/cvde/RoomReverb/releases/download/v1.4.1/RoomReverb-1.4.1-Linux-Plugin-Files.zip",
+    "size": 6828455,
+    "sha256": "7824c06f9b7e98c8dcd0b94ec8972b10fc19d79a81bb64793ea326f0786c7e9a",
+    "take": [
+     "RoomReverb.clap"
+    ]
+   }
+  }
+ },
+ {
+  "id": "rev-246",
+  "name": "REV-246",
+  "by": "tehguitarist",
+  "about": "Reverb after an early digital studio unit",
+  "licence": "AGPL-3.0-only",
+  "source": "https://github.com/tehguitarist/REV-246/tree/plugin-v1.0.3",
+  "version": "1.0.3",
+  "kind": "reverb",
+  "files": {
+   "macos": {
+    "url": "https://github.com/tehguitarist/REV-246/releases/download/plugin-v1.0.3/REV246-macOS-Universal-v1.0.3.zip",
+    "size": 20307216,
+    "sha256": "11c5f641ad907835644c56da9c86fb5434b76e6c07b236a7940e3f1e8a96dbe8",
+    "take": [
+     "REV-246.vst3"
+    ]
+   },
+   "windows-x86_64": {
+    "url": "https://github.com/tehguitarist/REV-246/releases/download/plugin-v1.0.3/REV246-Windows-v1.0.3.zip",
+    "size": 6721682,
+    "sha256": "68bfed343f0f5ae69ac77ddec6612707a4e839b5f8cd2700d4129b0ddbc51249",
+    "take": [
+     "REV-246.vst3"
+    ]
+   },
+   "linux-x86_64": {
+    "url": "https://github.com/tehguitarist/REV-246/releases/download/plugin-v1.0.3/REV246-Linux-v1.0.3.zip",
+    "size": 11535974,
+    "sha256": "b479d289c4ffb5f9e57b442fb06e9ff81a6587f246a1ec3dec6a8b248f8889c3",
+    "take": [
+     "REV-246.vst3"
+    ]
+   }
+  }
+ },
+ {
+  "id": "rs-algorithmic-verb",
+  "name": "RS Algorithmic Verb",
+  "by": "reillypascal",
+  "about": "Several reverbs of the past in one",
+  "licence": "GPL-3.0-only AND AGPL-3.0-only",
+  "source": "https://github.com/reillypascal/RSAlgorithmicVerb/tree/v0.5.5",
+  "version": "0.5.5",
+  "kind": "reverb",
+  "files": {
+   "macos": {
+    "url": "https://github.com/reillypascal/RSAlgorithmicVerb/releases/download/v0.5.5/RSAlgorithmicVerb-v0.5.5-macOS.zip",
+    "size": 12638320,
+    "sha256": "ed18948fd51537b49c09ad8caa03bf2ea98bfaf673ccf95cbfe7102f8892a1de",
+    "take": [
+     "RSAlgorithmicVerb.vst3"
+    ]
+   },
+   "windows-x86_64": {
+    "url": "https://github.com/reillypascal/RSAlgorithmicVerb/releases/download/v0.5.5/RSAlgorithmicVerb-v0.5.5-Windows.zip",
+    "size": 2715682,
+    "sha256": "71374af2c7038d795c452782ccd0e4a5a224c2d05b216a29bc19c0f0c2808216",
+    "take": [
+     "RSAlgorithmicVerb.vst3"
+    ]
+   },
+   "linux-x86_64": {
+    "url": "https://github.com/reillypascal/RSAlgorithmicVerb/releases/download/v0.5.5/RSAlgorithmicVerb-v0.5.5-Linux.zip",
+    "size": 2105359,
+    "sha256": "b6c53dbee900aa4f0c9082ada4ce57dd1ba4048a35ff91a1acb1f1fbfa1a368e",
+    "take": [
+     "RSAlgorithmicVerb.vst3"
+    ]
+   }
+  }
+ },
+ {
+  "id": "fogpad",
+  "name": "FogPad",
+  "by": "igorski",
+  "about": "Reverb whose reflections can be frozen, filtered and pitched",
+  "licence": "MIT AND BSD-3-Clause",
+  "source": "https://github.com/igorski/fogpad/tree/1.0.3",
+  "version": "1.0.3",
+  "kind": "reverb",
+  "files": {
+   "macos": {
+    "url": "https://github.com/igorski/fogpad/releases/download/1.0.3/fogpad.1.0.3_macos.zip",
+    "size": 9472202,
+    "sha256": "206bfe64ea8b26067f3d550d24ba6e93f5550c1f588e92c2b3d3128c8ba1dc0a",
+    "take": [
+     "fogpad.vst3"
+    ]
+   },
+   "windows-x86_64": {
+    "url": "https://github.com/igorski/fogpad/releases/download/1.0.3/fogpad.1.0.3_windows.zip",
+    "size": 2428873,
+    "sha256": "3c1bb2f8ca87966a3047a73c2bab4ea9af629af0d7356103bd6ff940de2da45c",
+    "take": [
+     "fogpad.vst3"
+    ]
+   }
+  }
+ },
+ {
+  "id": "rechoir",
+  "name": "Rechoir",
+  "by": "igorski",
+  "about": "Delay whose repeats sing in harmony with the sound",
+  "licence": "MIT AND BSD-3-Clause",
+  "source": "https://github.com/igorski/rechoir/tree/1.0.0",
+  "version": "1.0.0",
+  "kind": "delay",
+  "files": {
+   "macos": {
+    "url": "https://github.com/igorski/rechoir/releases/download/1.0.0/rechoir.1.0.0_macos.zip",
+    "size": 9704639,
+    "sha256": "7a1df5f354177c9abd9f2871a306e6b961df310c901dc199d535d5924ad2ff13",
+    "take": [
+     "Rechoir.vst3"
+    ]
+   },
+   "windows-x86_64": {
+    "url": "https://github.com/igorski/rechoir/releases/download/1.0.0/rechoir.1.0.0_windows.zip",
+    "size": 1938058,
+    "sha256": "00146de375ee86e3b3fa07d12f2c43c3e4ea87d684340d886e84c859234c95e4",
+    "take": [
+     "Rechoir.vst3"
+    ]
+   }
+  }
+ },
+ {
+  "id": "homecorrupter",
+  "name": "HomeCorrupter",
+  "by": "igorski",
+  "about": "Lowers the rate, the bits and the speed while it plays",
+  "licence": "MIT AND BSD-3-Clause",
+  "source": "https://github.com/igorski/homecorrupter/tree/1.2.0",
+  "version": "1.2.0",
+  "kind": "distortion",
+  "files": {
+   "macos": {
+    "url": "https://github.com/igorski/homecorrupter/releases/download/1.2.0/homecorrupter.1.2.0_macos.zip",
+    "size": 7731462,
+    "sha256": "3eeadf2e351fb6e8df4e276ac2d590a0da96cd176f612e4aa0bc1a0a51b4910b",
+    "take": [
+     "homecorrupter.vst3"
+    ]
+   },
+   "windows-x86_64": {
+    "url": "https://github.com/igorski/homecorrupter/releases/download/1.2.0/homecorrupter.1.2.0_windows.zip",
+    "size": 2352030,
+    "sha256": "358cd3c09ebc37fea8979aae649cdbfbe066696a080d63efdd2cf6dd10d6d6ab",
+    "take": [
+     "homecorrupter.vst3"
+    ]
+   }
+  }
+ },
+ {
+  "id": "bitdos",
+  "name": "BitDOS",
+  "by": "astriiddev",
+  "about": "Turns single bits of the sound over, for harsh machines",
+  "licence": "AGPL-3.0-only AND OFL-1.1",
+  "source": "https://github.com/astriiddev/BitDOS-VST/tree/1.2",
+  "version": "1.2",
+  "kind": "distortion",
+  "files": {
+   "macos": {
+    "url": "https://github.com/astriiddev/BitDOS-VST/releases/download/1.2/BitDOS_macOS.pkg",
+    "size": 21068608,
+    "sha256": "9c7f9c38645505aedb0ffe65a5869d34f59ded8f7965f46317602ea85afb4983",
+    "take": [
+     "BitDOS.vst3"
+    ]
+   },
+   "windows-x86_64": {
+    "url": "https://github.com/astriiddev/BitDOS-VST/releases/download/1.2/BitDOS_win_x86_64.7z",
+    "size": 10155098,
+    "sha256": "6032437b460a037f7b51434b2a75b6618745ea0b12581447483789fffe65e709",
+    "take": [
+     "BitDOS.vst3"
+    ]
+   },
+   "linux-x86_64": {
+    "url": "https://github.com/astriiddev/BitDOS-VST/releases/download/1.2/BitDOS_linux_x86_64.7z",
+    "size": 23320647,
+    "sha256": "c507589990978f661f63faed5d8f157b0e18ff8a915b2477b98e12796718559e",
+    "take": [
+     "BitDOS.vst3"
+    ]
+   }
+  }
+ },
+ {
+  "id": "crrshrr",
+  "name": "crrshrr",
+  "by": "erroreyes",
+  "about": "Simple bit crusher",
+  "licence": "GPL-3.0-or-later",
+  "source": "https://github.com/erroreyes/crrshrr/tree/alpha",
+  "version": "2024-06-04",
+  "kind": "distortion",
+  "files": {
+   "macos": {
+    "url": "https://github.com/erroreyes/crrshrr/releases/download/alpha/crrshrr-2024-06-04-210639-macos-universal.zip",
+    "size": 15022878,
+    "sha256": "a4691eb8939d53d7561eb28889048caa6ec55799e69c9f2898056dec3ccdffa5",
+    "take": [
+     "crrshrr.clap"
+    ]
+   },
+   "windows-x86_64": {
+    "url": "https://github.com/erroreyes/crrshrr/releases/download/alpha/crrshrr-2024-06-04-210631-windows.zip",
+    "size": 6875411,
+    "sha256": "9a395befc6bd9daef05b0b2f7bacc85a835ee8dd8b12087372cacf05e2f660c9",
+    "take": [
+     "crrshrr.clap"
+    ]
+   },
+   "linux-x86_64": {
+    "url": "https://github.com/erroreyes/crrshrr/releases/download/alpha/crrshrr-2024-06-04-210639-ubuntu-20.04.zip",
+    "size": 8235829,
+    "sha256": "498200f75ac42c951ba28807cc3de518c733cd3df6b9d913d0a90e642a4a197a",
+    "take": [
+     "crrshrr.clap"
+    ]
+   }
+  }
+ },
+ {
+  "id": "dm-sd1",
+  "name": "dm-SD1",
+  "by": "davemollen",
+  "about": "Overdrive pedal",
+  "licence": "GPL-3.0-only",
+  "source": "https://github.com/davemollen/dm-SD1/tree/v0.1.1",
+  "version": "0.1.1",
+  "kind": "distortion",
+  "files": {
+   "macos": {
+    "url": "https://github.com/davemollen/dm-SD1/releases/download/v0.1.1/dm-SD1-macos.zip",
+    "size": 21338676,
+    "sha256": "e5e238eef29d4616b583532a7f852d7d7e687e153823689916e439aae72bc76e",
+    "take": [
+     "dm-SD1.clap"
+    ]
+   },
+   "windows-x86_64": {
+    "url": "https://github.com/davemollen/dm-SD1/releases/download/v0.1.1/dm-SD1-windows.zip",
+    "size": 7371283,
+    "sha256": "84ec74444a2b46f905635729822158db7c30da70d964de0e952fea8b59995a4b",
+    "take": [
+     "dm-SD1.clap"
+    ]
+   },
+   "linux-x86_64": {
+    "url": "https://github.com/davemollen/dm-SD1/releases/download/v0.1.1/dm-SD1-ubuntu.zip",
+    "size": 8001488,
+    "sha256": "270f611bb46c9182a16d4cb3d4f520088c41abe0a0c2269a1adda329cd18c6e4",
+    "take": [
+     "dm-SD1.clap"
+    ]
+   }
+  }
+ },
+ {
+  "id": "unravel",
+  "name": "Unravel",
+  "by": "themightyzq",
+  "about": "Parts the tones of a sound from its noise",
+  "licence": "GPL-3.0-or-later AND AGPL-3.0-only AND OFL-1.1 AND CC0-1.0",
+  "source": "https://github.com/themightyzq/unravel-vst/tree/v1.7.0",
+  "version": "1.7.0",
+  "kind": "utility",
+  "files": {
+   "macos": {
+    "url": "https://github.com/themightyzq/unravel-vst/releases/download/v1.7.0/Unravel-macOS.zip",
+    "size": 25353903,
+    "sha256": "3621cd21b8fde0c1ecd9f60cbd0c51fff1e4ba01db529cdef94c60b2fb4efd48",
+    "take": [
+     "Unravel.vst3"
+    ]
+   },
+   "windows-x86_64": {
+    "url": "https://github.com/themightyzq/unravel-vst/releases/download/v1.7.0/Unravel-Windows.zip",
+    "size": 5251664,
+    "sha256": "3ae90a45c0e2b3e29ce152115630da89da6c85b2f4a7dcd87794a4687ec8ae43",
+    "take": [
+     "Unravel.vst3"
+    ]
+   },
+   "linux-x86_64": {
+    "url": "https://github.com/themightyzq/unravel-vst/releases/download/v1.7.0/Unravel-Linux.zip",
+    "size": 5203717,
+    "sha256": "954daa66435797ba0e6fceea265a123ad06151a8f6b46e9bacc9be4b577843c7",
+    "take": [
+     "Unravel.vst3"
+    ]
+   }
+  }
+ },
+ {
+  "id": "perceptomap",
+  "name": "PerceptoMap",
+  "by": "hqrrr",
+  "about": "Shows a sound as the ear hears it, over time",
+  "licence": "AGPL-3.0-only",
+  "source": "https://github.com/hqrrr/PerceptoMap/tree/v0.18.2",
+  "version": "0.18.2",
+  "kind": "analyzer",
+  "files": {
+   "macos-arm64": {
+    "url": "https://github.com/hqrrr/PerceptoMap/releases/download/v0.18.2/PerceptoMap_vst3_v0.18.2_macOS_arm.zip",
+    "size": 1501920,
+    "sha256": "23ec4e9e0b9492dfdfbd984dd99db8414e05c37e363abdaae42cdcf52f9517be",
+    "take": [
+     "PerceptoMap.vst3"
+    ]
+   },
+   "macos-x86_64": {
+    "url": "https://github.com/hqrrr/PerceptoMap/releases/download/v0.18.2/PerceptoMap_vst3_v0.18.2_macOS_x64.zip",
+    "size": 1692724,
+    "sha256": "5dd18d1100f17c55d03b645e4a95549ab488bcd2dbba029eb5d5348214951261",
+    "take": [
+     "PerceptoMap.vst3"
+    ]
+   },
+   "windows-x86_64": {
+    "url": "https://github.com/hqrrr/PerceptoMap/releases/download/v0.18.2/PerceptoMap_vst3_v0.18.2_windows_x64.zip",
+    "size": 2717837,
+    "sha256": "3b8ad6f0def5da7dc54fe66777e80c86e9ddd70c1c509351afed7d3acd223d81",
+    "take": [
+     "PerceptoMap.vst3"
+    ]
+   },
+   "linux-x86_64": {
+    "url": "https://github.com/hqrrr/PerceptoMap/releases/download/v0.18.2/PerceptoMap_vst3_v0.18.2_linux_x64.zip",
+    "size": 2104447,
+    "sha256": "7fb9cf86e8f1a812d0f860295cde6a2ce7750f40b3e63477a18ac5478f420db9",
+    "take": [
+     "PerceptoMap.vst3"
+    ]
+   }
+  }
+ },
+ {
+  "id": "neuroforge",
+  "name": "Neuroforge",
+  "by": "TimbraSuite",
+  "about": "Growling basses for drum and bass and dubstep",
+  "licence": "AGPL-3.0-only AND Apache-2.0",
+  "source": "https://github.com/TimbraSuite/Neuroforge/tree/v0.3.2-beta",
+  "version": "0.3.2-beta",
+  "kind": "synthesizer",
+  "files": {
+   "macos": {
+    "url": "https://github.com/TimbraSuite/Neuroforge/releases/download/v0.3.2-beta/Neuroforge-0.3.2-beta-macos.zip",
+    "size": 27314651,
+    "sha256": "092597174c8eb6914d85387106f45a6e480bef431d5b0a740607de312ffdad34",
+    "take": [
+     "Neuroforge.clap"
+    ]
+   },
+   "windows-x86_64": {
+    "url": "https://github.com/TimbraSuite/Neuroforge/releases/download/v0.3.2-beta/Neuroforge-0.3.2-beta-win64.zip",
+    "size": 14066393,
+    "sha256": "384e27d90ad95b02ae0a955099d3f2f36d23a85b4d69508b1888d2b61ef300df",
+    "take": [
+     "Neuroforge.clap"
+    ]
+   },
+   "linux-x86_64": {
+    "url": "https://github.com/TimbraSuite/Neuroforge/releases/download/v0.3.2-beta/Neuroforge-0.3.2-beta-linux-x86_64.zip",
+    "size": 11611757,
+    "sha256": "d432c48f419e921cc90c27e4a0a2e22f4748a15875d1adc612fbc16bff40d0bb",
+    "take": [
+     "Neuroforge.clap"
+    ]
+   }
+  }
  }
 ]

@@ -55,21 +55,29 @@ Spectral Suite asks its author's site for a newer version by itself when its win
 | [4K EQ 2](https://github.com/dusk-audio/dusk-audio-plugins/tree/4k-eq-2-v1.0.6) 1.0.6 | Four-band console equalizer with two voicings and saturation | Dusk Audio (marc-korte) | GPL-3.0-or-later |
 | [Aeolus](https://github.com/Archie3d/aeolus_plugin/tree/v0.3.0) 0.3.0 | A pipe organ with four divisions, built up from harmonics | Arthur Benilov, after Fons Adriaensen | GPL-3.0-or-later AND AGPL-3.0-only AND CC-BY-4.0 AND OFL-1.1 |
 | [Airwindows Consolidated](https://github.com/baconpaul/airwin2rack/tree/3117e4a) 2026-12-23 | More than 500 small effects behind one window | Chris Johnson (Airwindows) and Paul Walker | AGPL-3.0-only AND MIT AND OFL-1.1 |
+| [BitDOS](https://github.com/astriiddev/BitDOS-VST/tree/1.2) 1.2 | Turns single bits of the sound over, for harsh machines | astriiddev | AGPL-3.0-only AND OFL-1.1 |
 | [Chorus Ex Machina](https://github.com/peastman/ChorusExMachina/tree/v1.3) 1.3 | A choir that sings the words you write | Peter Eastman | GPL-3.0-or-later |
 | [CloudReverb](https://github.com/xunil-cloud/CloudReverb/tree/v0.5) 0.5 | Huge, endless reverbs and modulated echoes | xunil-cloud (BensonC), after Valdemar Erlingsson | GPL-3.0-only AND AGPL-3.0-only AND MIT AND BSD-3-Clause AND BSD-2-Clause AND OFL-1.1 |
+| [crrshrr](https://github.com/erroreyes/crrshrr/tree/alpha) 2024-06-04 | Simple bit crusher | erroreyes | GPL-3.0-or-later |
 | [Dexed](https://github.com/asb2m10/dexed/tree/v1.1.1) 1.1.1 | Six-operator FM synthesizer that reads sysex voice banks | Pascal Gauthier, Raph Levien and contributors | GPL-3.0-or-later AND AGPL-3.0-only |
 | [dm-Repeat](https://github.com/davemollen/dm-Repeat/tree/v0.1.1) 0.1.1 | Delay with 1 to 24 repeats that can speed up or slow down | Dave Mollen | GPL-3.0-only |
 | [dm-Reverb](https://github.com/davemollen/dm-Reverb/tree/v0.1.7) 0.1.7 | Reverb with shimmer, reverse and tails that do not end | Dave Mollen | GPL-3.0-only |
+| [dm-SD1](https://github.com/davemollen/dm-SD1/tree/v0.1.1) 0.1.1 | Overdrive pedal | davemollen | GPL-3.0-only |
 | [dm-SpaceEcho](https://github.com/davemollen/dm-SpaceEcho/tree/v0.1.7) 0.1.7 | Tape echo for left and right, with a reverb behind it | Dave Mollen | GPL-3.0-only |
 | [dm-Stutter](https://github.com/davemollen/dm-Stutter/tree/v0.1.5) 0.1.5 | Repeats short pieces of the sound, by chance or by hand | Dave Mollen | GPL-3.0-only |
 | [dm-Vibrato](https://github.com/davemollen/dm-Vibrato/tree/v0.1.0) 0.1.0 | Vibrato with eight wave shapes, or moving by chance | Dave Mollen | GPL-3.0-only |
 | [dm-Whammy](https://github.com/davemollen/dm-Whammy/tree/v0.1.1) 0.1.1 | Shifts pitch up or down, with the dry sound beside it | Dave Mollen | GPL-3.0-only |
+| [Donald D500](https://github.com/Michi71/Donald_D500/tree/v0.6.6) 0.6.6 | Synthesizer of short attacks and long pads, as of the late eighties | Michi71 | AGPL-3.0-or-later AND MIT AND OFL-1.1 AND Apache-2.0 |
 | [Dragonfly Reverb](https://github.com/michaelwillis/dragonfly-reverb/tree/3.2.10) 3.2.10 | Three natural reverbs: hall, room and plate | Michael Willis and Rob van den Berg | GPL-3.0-or-later AND ISC AND BSD-3-Clause AND Bitstream-Vera |
 | [DuskVerb 2](https://github.com/dusk-audio/dusk-audio-plugins/tree/duskverb-2-v1.1.0) 1.1.0 | Reverb with rooms, halls, plates, springs and shimmer | Dusk Audio (marc-korte) | GPL-3.0-or-later |
 | [Dussek](https://github.com/ccoors/dussek/tree/v0.5.1) 0.5.1 | Grand and upright pianos, harpsichords, harps, all modelled | Christian Friedrich Coors | AGPL-3.0-or-later AND CC-BY-4.0 AND CC-BY-SA-4.0 |
+| [Firefly Synth 2](https://github.com/sjoerdvankreel/firefly-synth-2/tree/v2.1.8) 2.1.8 | Semi-modular synthesizer with its own effects | sjoerdvankreel | MIT AND AGPL-3.0-only |
+| [FogPad](https://github.com/igorski/fogpad/tree/1.0.3) 1.0.3 | Reverb whose reflections can be frozen, filtered and pitched | igorski | MIT AND BSD-3-Clause |
 | [GATE-12](https://github.com/tiagolr/gate12/tree/v1.3.3) 1.3.3 | Draws volume gates in song time with twelve patterns | Tilr (TiagoLr) | GPL-3.0-only AND AGPL-3.0-only AND Ubuntu-font-1.0 |
+| [HomeCorrupter](https://github.com/igorski/homecorrupter/tree/1.2.0) 1.2.0 | Lowers the rate, the bits and the speed while it plays | igorski | MIT AND BSD-3-Clause |
 | [HyperCut](https://github.com/hexamorphical/hypercut/tree/v0.4) 0.4 | Cuts beats up as they play: stutters, rolls and gates | hexamorphical, eventual-recluse, Remy Muller, Nick Collins | GPL-3.0-only |
 | [JC303](https://github.com/midilab/jc303/tree/v0.14.1) 0.14.1 | Acid bass line synthesizer with step sequencer | midilab, after Robin Schmidt | GPL-3.0-only AND AGPL-3.0-only AND MIT AND OFL-1.1 |
+| [JS80P](https://github.com/attilammagyar/js80p/tree/v4.1.1) 4.1.1 | Versatile synthesizer that everything in it can modulate | attilammagyar | GPL-3.0-or-later |
 | [lamb](https://github.com/magnetophon/lamb-rs/tree/v2.1.0) 2.1.0 | A soft limiter and compressor that looks ahead | Bart Brouns (magnetophon) | AGPL-3.0-only |
 | [Maim](https://github.com/ArdenButterfield/Maim/tree/v1.1.1) 1.1.1 | Real MP3 and Opus encoders, broken on purpose | Arden Butterfield (Wildergarden) | GPL-3.0-only |
 | [Mango](https://github.com/odoare/Mango/tree/v0.2.3) 0.2.3 | Step sequencer that switches glitch effects on and off | Olivier Doaré (FX-Mechanics) | AGPL-3.0-only |
@@ -79,16 +87,25 @@ Spectral Suite asks its author's site for a newer version by itself when its win
 | [MONSTR](https://github.com/jd-13/MONSTR-Stereo-Imaging/tree/v2.1.3) 2.1.3 | Multiband stereo width control for up to six bands | Jack Devlin (White Elephant Audio) | GPL-3.0-only AND OFL-1.1 |
 | [Multi-Comp](https://github.com/dusk-audio/dusk-audio-plugins/tree/multi-comp-v1.3.11) 1.3.11 | Compressor with seven vintage and modern modes and multiband | Dusk Audio (marc-korte) | GPL-3.0-or-later AND AGPL-3.0-only |
 | [Multi-Q](https://github.com/dusk-audio/dusk-audio-plugins/tree/multi-q-v0.10.11) 0.10.11 | Equalizer: clean with dynamic bands, console or tube style | Dusk Audio (marc-korte) | GPL-3.0-or-later AND AGPL-3.0-only |
+| [Neuroforge](https://github.com/TimbraSuite/Neuroforge/tree/v0.3.2-beta) 0.3.2-beta | Growling basses for drum and bass and dubstep | TimbraSuite | AGPL-3.0-only AND Apache-2.0 |
 | [NIH-plug effects](https://github.com/robbert-vdh/nih-plug/tree/latest-builds) 2026-09-03 | Eight effects: spectral compressor, limiter and glitch | Robbert van der Helm | GPL-3.0-or-later AND ISC |
+| [Niner](https://github.com/hyperfocusdsp/niner/tree/v1.0.1) 1.0.1 | Kick drum synthesizer in three layers | hyperfocusdsp | GPL-3.0-or-later AND OFL-1.1 |
 | [NoAmp Low Rider DI](https://github.com/tehguitarist/NoAmp-Low-Rider-DI/tree/v1.0.4) 1.0.4 | Bass preamp and DI pedal in three versions | Leigh Pierce (tehguitarist) | AGPL-3.0-only |
 | [OB-Xf](https://github.com/surge-synthesizer/OB-Xf/tree/v1.1.2) 1.1.2 | Warm two-oscillator analogue-style polyphonic synthesizer | Vadim Filatov (2DaT) and the Surge Synth Team | GPL-3.0-or-later AND AGPL-3.0-only |
 | [Obsidian B7000](https://github.com/tehguitarist/Obsidian-B7000/tree/v1.0.4) 1.0.4 | Bass overdrive with clean blend and four-band equalizer | Leigh Pierce (tehguitarist) | AGPL-3.0-only |
 | [Odin 2](https://github.com/TheWaveWarden/odin2/tree/v2.4.2) 2.4.2 | Modular-style synthesizer with three oscillators and filters | TheWaveWarden | GPL-3.0-only |
 | [OpenWurli](https://github.com/hal0zer0/openwurli/tree/v0.10.0) 0.10.0 | A reed electric piano, modelled part by part | hal0zer0 (Josh Price) | GPL-3.0-or-later |
+| [Overtonium](https://github.com/benjamindehli/overtonium/tree/v1.20.0) 1.20.0 | Additive synthesizer laid out as a mixer of 32 partials | benjamindehli | AGPL-3.0-only |
 | [PeakEater](https://github.com/vvvar/PeakEater/tree/v0.8.2) 0.8.2 | A clipper with six curves that shows what it cuts off | Vladyslav Voinov (T-Audio) | GPL-3.0-only |
+| [PerceptoMap](https://github.com/hqrrr/PerceptoMap/tree/v0.18.2) 0.18.2 | Shows a sound as the ear hears it, over time | hqrrr | AGPL-3.0-only |
 | [QDelay](https://github.com/tiagolr/qdelay/tree/v1.2.3) 1.2.3 | Dual delay with tape, diffusion and pitch modes | Tilr (TiagoLr) | GPL-3.0-only AND AGPL-3.0-only AND Ubuntu-font-1.0 |
+| [Rechoir](https://github.com/igorski/rechoir/tree/1.0.0) 1.0.0 | Delay whose repeats sing in harmony with the sound | igorski | MIT AND BSD-3-Clause |
 | [REEV-R](https://github.com/tiagolr/reevr/tree/v1.4.0) 1.4.0 | Convolution reverb with drawable time envelope | Tilr (TiagoLr) | GPL-3.0-only AND AGPL-3.0-only AND Ubuntu-font-1.0 |
+| [Resonant Grand](https://github.com/cyrcule/ResonantGand/tree/v12.1.0) 12.1.0 | Grand piano computed from its strings and soundboard | cyrcule | MIT |
+| [REV-246](https://github.com/tehguitarist/REV-246/tree/plugin-v1.0.3) 1.0.3 | Reverb after an early digital studio unit | tehguitarist | AGPL-3.0-only |
 | [RipplerX](https://github.com/tiagolr/ripplerx/tree/v1.5.20) 1.5.20 | Struck strings, bars, plates, drums and tubes, modelled | Tilr (TiagoLr) | GPL-3.0-only AND AGPL-3.0-only |
+| [Room Reverb](https://github.com/cvde/RoomReverb/tree/v1.4.1) 1.4.1 | Room and hall reverb with many presets | cvde | GPL-3.0-or-later AND AGPL-3.0-only AND GPL-2.0-or-later AND Apache-2.0 |
+| [RS Algorithmic Verb](https://github.com/reillypascal/RSAlgorithmicVerb/tree/v0.5.5) 0.5.5 | Several reverbs of the past in one | reillypascal | GPL-3.0-only AND AGPL-3.0-only |
 | [Sirial](https://github.com/tiagolr/sirial/tree/v1.1.1) 1.1.1 | Multi-tap delay with up to sixteen drawn taps | Tilr (TiagoLr) | GPL-3.0-only AND AGPL-3.0-only AND OFL-1.1 |
 | [Six Sines](https://github.com/baconpaul/six-sines/tree/v1.2.1) 1.2.1 | Six sine oscillators with audio-rate modulation | Paul Walker and contributors | GPL-3.0-or-later AND AGPL-3.0-only AND MIT AND OFL-1.1 |
 | [Spectral Dédé](https://github.com/odoare/SpectralDede/tree/v0.2.1) 0.2.1 | Delays and reverb for the parts of the spectrum you draw | Olivier Doaré (FX-Mechanics) | AGPL-3.0-only |
@@ -103,6 +120,8 @@ Spectral Suite asks its author's site for a newer version by itself when its win
 | [Tommy](https://github.com/tehguitarist/Tommy/tree/v1.4.3) 1.4.3 | Mild overdrive that keeps the guitar's own tone | Leigh Pierce (tehguitarist) | AGPL-3.0-only |
 | [Ultramaster KR-106](https://github.com/kayrockscreenprinting/ultramaster_kr106/tree/v2.5.13) 2.5.13 | Six-voice polyphonic synth with arpeggiator and chorus | Karl LaRocca (Kayrock) and David Mansfield | GPL-3.0-only AND AGPL-3.0-only |
 | [Unracked](https://github.com/stevelittlefish/unracked-vst/tree/v1.0.3) 1.0.3 | Grains, macro oscillators and resonant body modules | Little Fish Audio (Stephen Brown), after Émilie Gillet | GPL-3.0-or-later |
+| [Unravel](https://github.com/themightyzq/unravel-vst/tree/v1.7.0) 1.7.0 | Parts the tones of a sound from its noise | themightyzq | GPL-3.0-or-later AND AGPL-3.0-only AND OFL-1.1 AND CC0-1.0 |
+| [Unsampled Piano](https://github.com/mgth/unsampled-piano/tree/v0.2.1) 0.2.1 | Piano whose every note is computed, none sampled | mgth | GPL-3.0-or-later |
 | [Valentine](https://github.com/tote-bag-labs/valentine/tree/v1.0.1) 1.0.1 | A compressor for making things loud and dirty | Jose Diaz Rohena (Tote Bag Labs) | GPL-3.0-only |
 | [Vitalium Verb](https://github.com/BillyDM/vitalium-verb/tree/v1.3.0) 1.3.0 | Lush, light reverb ported from a wavetable synthesizer | Billy Messenger, after the reverb by Matt Tytel | GPL-3.0-only AND ISC AND MIT AND OFL-1.1 AND Apache-2.0 |
 | [WetChorus](https://github.com/yonie/WetChorus/tree/v1.1.1) 1.1.1 | Chorus and vibrato after a guitar amplifier of the 1970s | Ronald Klarenbeek (Yonie) | MIT AND BSD-3-Clause |

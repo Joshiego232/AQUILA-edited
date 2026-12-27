@@ -1,0 +1,46 @@
+MIT License
+
+Copyright (c) 2026 Nefoxya
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------------
+THIRD_PARTY.md
+------------------------------------------------------------------------------
+
+# Third-party components · Сторонние компоненты
+
+[English](README.md) · [Русский](README.ru.md)
+
+| Component / Компонент | Source revision / Ревизия | License / Лицензия |
+| --- | --- | --- |
+| [Steinberg VST3 pluginterfaces](https://github.com/steinbergmedia/vst3_pluginterfaces/tree/4f547e8e102b47de4a8b8aaf343c73b700786372) | `4f547e8e102b47de4a8b8aaf343c73b700786372` | [MIT](plugins/vendor/pluginterfaces/LICENSE.txt) |
+| [CLAP 1.2.11](https://github.com/free-audio/clap/tree/e0657772aac32bb40ab383d9bc2e342ee77aab6a) | `e0657772aac32bb40ab383d9bc2e342ee77aab6a` | [MIT](plugins/vendor/clap/LICENSE) |
+
+## English
+
+[plugins/vendor](plugins/vendor) contains the subset of headers included directly or transitively by the plug-ins and test host. Retain the upstream copyright and license texts when updating the headers. The [archive script](plugins/archive.py) ships both notices with each distribution.
+
+[NumPy](https://numpy.org/) is a build dependency for the model generator and acoustic checks. The macOS cross-build uses [Zig 0.14.1](https://pypi.org/project/ziglang/0.14.1/) and [apple-codesign 0.29.0](https://github.com/indygreg/apple-platform-rs/releases). The macOS archive includes the licenses for Zig, libc++, libc++abi and libunwind from the local toolchain. See the [build guide](docs/en/build.md) for paths.
+
+## Русский
+
+В [plugins/vendor](plugins/vendor) находятся заголовки, которые прямо или косвенно подключают плагины и тестовый хост. При обновлении заголовков сохраняйте исходные уведомления об авторских правах и тексты лицензий. [Сценарий упаковки](plugins/archive.py) добавляет обе лицензии в каждый дистрибутив.
+
+[NumPy](https://numpy.org/) нужен при сборке для генерации модели и акустических проверок. Кросс-сборка macOS использует [Zig 0.14.1](https://pypi.org/project/ziglang/0.14.1/) и [apple-codesign 0.29.0](https://github.com/indygreg/apple-platform-rs/releases). В архив macOS входят лицензии Zig, libc++, libc++abi и libunwind из локального набора инструментов. Пути указаны в [руководстве по сборке](docs/ru/build.md).
