@@ -2598,7 +2598,25 @@ fn name_audio_streams() {
     }
 }
 
+/// MixCompare, one of the plug-ins that come with AQUILA, would otherwise put a crash handler of its own in place of
+/// AQUILA's guard and end the whole program at any plug-in's crash. It leaves that alone where this variable is set.
+const GUARD_STAYS: &std::ffi::CStr = c"MIXCOMPARE_NO_CRASH_HANDLER";
+
+fn keep_the_guard() {
+    // SAFETY: called first in `run`, before any other thread exists.
+    #[cfg(not(windows))]
+    unsafe { libc::setenv(GUARD_STAYS.as_ptr(), c"1".as_ptr(), 0) };
+    // The C library keeps a copy of its own there, which plug-ins read and Rust's `set_var` does not reach.
+    #[cfg(windows)]
+    {
+        unsafe extern "C" { fn _putenv_s(name: *const std::ffi::c_char, value: *const std::ffi::c_char) -> std::ffi::c_int; }
+        // SAFETY: as above.
+        unsafe { _putenv_s(GUARD_STAYS.as_ptr(), c"1".as_ptr()) };
+    }
+}
+
 pub fn run() {
+    keep_the_guard();
     #[cfg(target_os = "linux")]
     name_audio_streams();
     #[cfg(windows)]
@@ -2925,6 +2943,12 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_plug_in_is_let_to_replace_the_guard() {
+        keep_the_guard();
+        assert_eq!(std::env::var(GUARD_STAYS.to_str().unwrap()).as_deref(), Ok("1"));
+    }
 
     #[test]
     fn minimize_and_restore_preserve_snapped_workspace() {
