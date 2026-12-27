@@ -4447,7 +4447,7 @@ impl App {
         // armed, so the microphone is not held (and shown in use) the rest of the time.
         crate::device::want_inputs(self.state.session.project.mixer.iter().any(|m| m.audio_in >= 0 && (m.monitored() || m.armed)));
         let monitoring = self.state.session.project.mixer.iter().any(|m| m.monitored()) && crate::device::input_source().is_some();
-        let listen = self.editors.editor_open() || monitoring || crate::input_monitor::monitor().on();
+        let listen = self.editors.editor_open() || monitoring || crate::input_monitor::monitor().on() || self.on_stage;
         if listen {
             self.sync_live();
         }

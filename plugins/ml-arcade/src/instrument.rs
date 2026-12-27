@@ -65,6 +65,8 @@ pub struct Instance {
     active: Option<HostedSynth>,
     pending: Option<Patch>,
     message: Option<String>,
+    /// The rate it was activated at: a patch that comes after that starts at once.
+    rate: Option<u32>,
     offline: bool,
     midi_routed: bool,
     bend_range: u32,
@@ -78,6 +80,7 @@ impl Instance {
             active: None,
             pending: None,
             message: None,
+            rate: None,
             offline: false,
             midi_routed: false,
             bend_range: 2,
@@ -128,6 +131,18 @@ impl Instance {
         self.active = Some(synth);
         self.pending = None;
         self.message = None;
+    }
+
+    /// Starts the synth of the patch that waits, with its settings.
+    fn start_pending(&mut self, rate: u32) {
+        if let Some(patch) = &self.pending
+            && let Some(synth) = crate::find(&patch.synth_id)
+        {
+            match self.prepare(synth, Some(patch), rate) {
+                Ok(prepared) => self.install(prepared),
+                Err(message) => self.message = Some(message),
+            }
+        }
     }
 
     fn child(&self) -> Option<MutexGuard<'_, dyn Plugin + 'static>> {
@@ -286,17 +301,11 @@ impl Plugin for Instance {
     }
 
     fn activate(&mut self, rate: u32) -> bool {
+        self.rate = Some(rate);
         if let Some(mut child) = self.child() {
             return child.activate(rate);
         }
-        if let Some(patch) = &self.pending
-            && let Some(synth) = crate::find(&patch.synth_id)
-        {
-            match self.prepare(synth, Some(patch), rate) {
-                Ok(prepared) => self.install(prepared),
-                Err(message) => self.message = Some(message),
-            }
-        }
+        self.start_pending(rate);
         true
     }
 
@@ -393,6 +402,10 @@ impl Plugin for Instance {
         }
         self.pending = Some(patch);
         self.message = None;
+        // The host activates an instance before it gives it its state.
+        if let Some(rate) = self.rate {
+            self.start_pending(rate);
+        }
         true
     }
 

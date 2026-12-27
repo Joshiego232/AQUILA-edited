@@ -40,7 +40,9 @@ pub enum Act {
     Singer(u8),
     Ears(u8),
     Key(i8),
+    /// Which microphone: the list, and one of it.
     Microphone,
+    Input(u8),
     /// The words: their menu, from the clipboard, from a file, into a file, gone.
     Words,
     Paste,
@@ -65,6 +67,8 @@ pub(crate) struct Stage {
     /// The mixer insert of whoever sings here.
     insert: Option<u16>,
     microphone: Option<crate::capture::Input>,
+    /// The microphone's own stream, until a track records from it.
+    stream: Option<crate::capture::InputStream>,
     tune: u8,
     echo: u8,
     singer: u8,
@@ -135,6 +139,7 @@ pub(crate) fn act(app: &mut App, act: Act) {
         Act::Singer(v) => { if let Some(stage) = stage(app) { stage.singer = v.min(2); } singer(app); }
         Act::Key(delta) => { crate::practice::step_key(delta); sound(app); }
         Act::Microphone => microphones(app),
+        Act::Input(k) => { if let Some((_, input)) = inputs().into_iter().nth(k.into()) { listen_to(app, input); } }
         Act::Words => words_menu(app),
         Act::Paste => {
             let text = crate::dialog::text::clipboard_text().unwrap_or_default();
@@ -323,28 +328,67 @@ fn title(s: &State) -> String {
     name.trim_end_matches(" - Vocals").trim_end_matches(".lmn").to_owned()
 }
 
-/// The track of whoever sings here: made when there is none yet, with its microphone.
+/// Every microphone there is, as it is called: one channel at a time, then pairs.
+fn inputs() -> Vec<(String, crate::capture::Input)> {
+    let mut all = Vec::new();
+    for (name, asio, channels) in crate::one_click::devices() {
+        let mut of = crate::capture::Input::of(&name, asio, channels);
+        of.sort_by_key(|input| input.stereo);
+        all.extend(of.into_iter().map(|input| (if channels > 1 { format!("{name}  ·  {}", input.label()) } else { name.clone() }, input)));
+    }
+    all
+}
+
+/// Opens the microphone: the one of the track that is there from before, the one that recorded last, or the first.
 fn open_voice(app: &mut App) {
     if app.state.stage.is_none() || app.audio_rec.is_some() { return; }
-    let there = app.state.stage.as_ref().and_then(|stage| stage.insert).filter(|n| crate::mixer::track(&app.state, *n).is_some());
     let name = Language::current().text("Karaoke voice");
-    let found = there.or_else(|| (1..=crate::mixer::inserts(&app.state)).find(|n| crate::mixer::name(&app.state, *n) == name));
-    let insert = match found {
-        Some(insert) => insert,
-        None => { let Some(insert) = crate::new_tracks::record_track(app, Some(name)) else { return }; insert }
-    };
-    if let Some(track) = crate::mixer::track_mut(&mut app.state, insert) { track.recording.monitor = os_model::InputMonitoring::Off; }
-    let input = app.state.mixer.recording.inputs.get(&insert).cloned().or_else(crate::capture::last_input)
-        .filter(|input| crate::one_click::devices().iter().any(|(name, asio, _)| *name == input.device && *asio == input.asio))
-        .or_else(|| crate::one_click::devices().into_iter().find_map(|(name, asio, channels)| crate::capture::Input::of(&name, asio, channels).into_iter().find(|input| !input.stereo)));
+    let insert = (1..=crate::mixer::inserts(&app.state)).find(|n| crate::mixer::name(&app.state, *n) == name);
+    if let Some(stage) = stage(app) { stage.insert = insert; }
+    let all = inputs();
+    let input = insert.and_then(|insert| app.state.mixer.recording.inputs.get(&insert).cloned()).or_else(crate::capture::last_input)
+        .filter(|input| all.iter().any(|(_, there)| there == input))
+        .or_else(|| all.into_iter().next().map(|(_, input)| input));
     let Some(input) = input else { return say(app, "Connect a microphone to sing") };
-    if let Some(stage) = stage(app) { (stage.insert, stage.microphone) = (Some(insert), Some(input.clone())); }
+    listen_to(app, input);
+}
+
+fn listen_to(app: &mut App, input: crate::capture::Input) {
+    if app.audio_rec.is_some() { return; }
+    crate::capture::set_last_input(&input);
+    app.on_stage = true;
     if crate::audio_cfg::short(Some(BLOCK)) { app.transport.reopen(); }
+    if let Some(stage) = stage(app) { (stage.microphone, stage.stream) = (Some(input.clone()), None); }
+    if let Some(insert) = app.state.stage.as_ref().and_then(|stage| stage.insert) {
+        arm(app, insert, &input);
+    } else if !input.asio && !crate::transport::is_headless() {
+        // Nothing is recorded yet, so no track is needed: the song stays as it is until somebody sings.
+        match crate::capture::open_input(&input.device) {
+            Ok(stream) => { if let Some(stage) = stage(app) { stage.stream = Some(stream); } }
+            Err(reason) => say(app, reason),
+        }
+    }
+    let _ = app.sync_input_monitor();
+    live_voice::voice().start(&input, output(app).1, sound_of(&app.state));
+    dress(app);
+}
+
+/// The track takes over the microphone.
+fn arm(app: &mut App, insert: u16, input: &crate::capture::Input) {
+    if let Some(track) = crate::mixer::track_mut(&mut app.state, insert) { track.recording.monitor = os_model::InputMonitoring::Off; }
     let said = app.set_mixer_input(insert, Some(input.clone()));
     // It only says what it did when that went well.
     app.state.message = said.filter(|said| !said.contains(" ready: "));
-    app.on_stage = true;
-    live_voice::voice().start(&input, output(app).1, sound_of(&app.state));
+    app.state.rec.armed = false;
+}
+
+/// The track of whoever sings here, made for the first take.
+fn make_track(app: &mut App) {
+    let Some(input) = app.state.stage.as_ref().filter(|stage| stage.insert.is_none()).and_then(|stage| stage.microphone.clone()) else { return };
+    let Some(insert) = crate::new_tracks::record_track(app, Some(Language::current().text("Karaoke voice"))) else { return };
+    // Its own stream goes first: the voice would come twice.
+    if let Some(stage) = stage(app) { (stage.insert, stage.stream) = (Some(insert), None); }
+    arm(app, insert, &input);
     dress(app);
 }
 
@@ -403,7 +447,8 @@ fn singer(app: &mut App) {
 fn sing(app: &mut App) {
     if app.transport.state() != Moves::Stopped { return app.act(Action::Stop); }
     if app.audio_rec.is_some() || app.state.stage.as_ref().is_none_or(|stage| stage.splitting) || crate::new_tracks::empty(&app.state) { return; }
-    if app.state.stage.as_ref().is_some_and(|stage| stage.insert.is_none()) { open_voice(app); }
+    if app.state.stage.as_ref().is_some_and(|stage| stage.microphone.is_none()) { open_voice(app); }
+    make_track(app);
     begin(app, true);
 }
 
@@ -441,9 +486,13 @@ fn listen(app: &mut App) {
 }
 
 fn microphones(app: &mut App) {
-    let Some(insert) = app.state.stage.as_ref().and_then(|stage| stage.insert) else { return open_voice(app) };
     let at = app.hits.iter().rev().find(|hit| hit.action == Action::Stage(Act::Microphone)).map_or((0.0, 0.0), |hit| (hit.rect.x, hit.rect.bottom() + 6.0));
-    app.state.playlist.popup = Some(crate::mixer_recording::input_menu(&app.state, insert, at.0, at.1));
+    let now = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone());
+    let items: Vec<PItem> = (0u8..).zip(inputs()).map(|(k, (name, input))| {
+        PItem::new(name, Cmd::Press(Box::new(Action::Stage(Act::Input(k))))).mark(crate::playlist::Mark::Radio(now.as_ref() == Some(&input)))
+    }).collect();
+    if items.is_empty() { return say(app, "Connect a microphone to sing"); }
+    app.state.playlist.popup = Some(Popup { x: at.0, y: at.1, items, sub: None, scroll: [0; 2], cascade: Vec::new() });
 }
 
 // The words.
@@ -570,16 +619,15 @@ pub(crate) fn tick(app: &mut App) {
     }
     let heard = app.state.stage.as_ref().and_then(|stage| stage.listening.as_ref()).and_then(|heard| heard.try_recv().ok());
     if let Some(heard) = heard { listened(app, heard); }
-    // Another microphone was chosen.
-    let chosen = app.state.stage.as_ref().and_then(|stage| stage.insert.map(|insert| (app.state.mixer.recording.inputs.get(&insert).cloned(), stage.microphone.clone())));
+    // Headphones were plugged in, or pulled out.
     let now = output(app);
-    let moved = app.on_stage && !now.0.is_empty() && app.state.stage.as_ref().is_some_and(|stage| stage.output != now);
-    if let Some((Some(chosen), there)) = chosen && (Some(&chosen) != there.as_ref() || moved) && app.audio_rec.is_none() {
+    if app.on_stage && !now.0.is_empty() && app.audio_rec.is_none() && app.state.stage.as_ref().is_some_and(|stage| stage.output != now) {
+        let input = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone());
         if let Some(stage) = stage(app) {
-            if moved && stage.output.0 != now.0 { stage.ears = ears(&now.0); }
-            (stage.microphone, stage.output) = (Some(chosen.clone()), now.clone());
+            if stage.output.0 != now.0 { stage.ears = ears(&now.0); }
+            stage.output = now.clone();
         }
-        live_voice::voice().start(&chosen, now.1, sound_of(&app.state));
+        if let Some(input) = input { live_voice::voice().start(&input, now.1, sound_of(&app.state)); }
     }
     let playing = app.transport.state() == Moves::Playing;
     let (at, told) = (app.transport.tick(), live_voice::voice().told());
@@ -663,6 +711,9 @@ const PINK: Color = Color::rgb(0xff6fae);
 pub(crate) fn shown(s: &State) -> bool { s.stage.is_some() && s.native_view.is_none() }
 
 /// Paints the stage over the whole window.
+/// How much of the bottom the controls take; the program's notes stand above it.
+pub(crate) const FOOT: f32 = 148.0;
+
 pub(crate) fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) {
     let Some(stage) = s.stage.as_deref() else { return };
     let language = Language::current();
@@ -673,7 +724,7 @@ pub(crate) fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) {
     head(ui, s, stage, w);
     let at = f.visual_tick;
     let empty = crate::new_tracks::empty(s);
-    let feet = h - 148.0;
+    let feet = h - FOOT;
     if empty || stage.splitting {
         let middle = Rect::new(0.0, 96.0, w, feet - 96.0);
         if empty {
@@ -915,14 +966,19 @@ fn choices(ui: &mut Ui, x: f32, y: f32, each: f32, name: &str, labels: &[&str], 
     let r = Rect::new(x, y, each * labels.len() as f32, 38.0);
     ui.c.text_center(Font::new(13), Rect::new(r.x, r.y - 24.0, r.w, 18.0), LIGHT.with_alpha(150), language.text(name));
     ui.c.fill_rrect(r, 19.0, LIGHT.with_alpha(20));
+    // As wide as each other, unless a word needs more than its share.
+    let needs: Vec<f32> = labels.iter().map(|label| ui.c.text_width(Font::new(14).bold(), language.text(label)) + 28.0).collect();
+    let share = if needs.iter().any(|need| *need > each) { r.w / needs.iter().sum::<f32>() } else { 0.0 };
+    let mut left = r.x;
     for (k, label) in labels.iter().enumerate() {
-        let cell = Rect::new(r.x + k as f32 * each, r.y, each, r.h);
+        let cell = Rect::new(left, r.y, if share > 0.0 { needs[k] * share } else { each }, r.h);
+        left = cell.right();
         let hot = ui.hit(cell, Action::Stage(act(k)), language.text(label).to_owned());
         let on = k == now;
         if on || hot { ui.c.fill_rrect(cell.inset(3.0), 16.0, LIGHT.with_alpha(if on { 235 } else { 34 })); }
         // Some languages need more letters for it.
         let text = language.text(label);
-        let size = (10..=14).rev().find(|size| ui.c.text_width(Font::new(*size).bold(), text) <= cell.w - 10.0).unwrap_or(10);
+        let size = (10..=14).rev().find(|size| ui.c.text_width(Font::new(*size).bold(), text) <= cell.w - 14.0).unwrap_or(10);
         ui.c.text_center(Font::new(size).bold(), cell, if on { DEEP[1] } else { LIGHT }, text);
     }
 }

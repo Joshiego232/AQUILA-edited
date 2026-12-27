@@ -75,7 +75,7 @@ says that they were. Without a window (`--serve`) the client saves directly.
 | `proposals` | | The proposals waiting |
 | `accept`, `discard` | `proposal` | The commands' `results`; nothing |
 | `undo`, `redo` | | The `step` undone or redone (`null`: none) |
-| `save` | `path` (else the project's file) | `saved` or `asked`, with the path |
+| `save` | `path` (else the project's file) | `saved` or `asked`, with the path. With `saved`, `message` says how it went: it names the plugins that did not give their settings, and what the file has for them |
 | `midi_target` | `channel` (`null`: none) | Nothing. Without a window, the channel the MIDI inputs' notes play (with one, its selected channel decides) |
 
 Errors use JSON-RPC's codes (-32700 parse error, -32600 invalid request, -32601 no such method, -32602 invalid

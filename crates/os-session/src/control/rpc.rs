@@ -232,7 +232,7 @@ pub fn rpc_in(ses: &mut Session, c: &mut Client, m: &str, params: &Value, select
                 if result.is_err() {
                     return Err(failed(msg));
                 }
-                Ok(json!({ "saved": path.display().to_string() }))
+                Ok(json!({ "saved": path.display().to_string(), "message": msg }))
             } else {
                 asks.save = Some((c.name.clone(), path.clone()));
                 Ok(json!({ "asked": path.display().to_string() }))

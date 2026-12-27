@@ -112,19 +112,9 @@ pub fn plugin_ref(d: &Descriptor, state: Vec<u8>) -> PluginRef {
 /// plugin holding the plugin's identity and current state. A channel or slot the file already held as a wrapped
 /// plugin keeps the wrapper records Lemon Studio does not edit. A copy in another format that stands in for the plugin
 /// the file names, and that the user has not edited, leaves the file's wrapper as it is ([`untouched_stand_in`]).
-pub fn store_hosted(proj: &mut Project, plugins: &Plugins) {
-    if let Err(error) = store_hosted_strict(proj, plugins) {
-        eprintln!("AQUILA could not capture plugin states: {error}");
-    }
-}
-
-pub fn store_hosted_strict(proj: &mut Project, plugins: &Plugins) -> Result<(), String> {
-    let mut copy=proj.clone();
-    store_hosted_inner(&mut copy,plugins,false, |_| true)?;
-    *proj=copy;
-    Ok(())
-}
-
+///
+/// A plugin that does not give its state costs no other its own: it keeps the settings `proj` has for it, or is written
+/// without any. Returns what to say of each such plugin.
 pub fn store_for_save(proj: &mut Project, plugins: &Plugins) -> Result<Vec<String>, String> {
     let mut copy = proj.clone();
     let warnings = store_hosted_inner(&mut copy, plugins, true, |_| true)?;
@@ -179,7 +169,7 @@ fn store_hosted_inner(proj: &mut Project, plugins: &Plugins, recover: bool, incl
                     .and_then(|m|m.slots[k as usize].as_ref()).and_then(wrapped_slot),
             };
             let identity = plugin_ref(&d, Vec::new());
-            let previous = previous.filter(|r| r.format==identity.format && r.name==identity.name && r.id.eq_ignore_ascii_case(&identity.id) && !r.state.is_empty());
+            let previous = previous.filter(|r| is_same_plugin(&d, r) && !r.state.is_empty());
             let location = fx_of(key).map_or_else(|| format!("channel {}",key+1), |(t,k)|format!("mixer insert {t}, slot {}",k+1));
             if let Some(previous) = previous {
                 warnings.push(format!("{} ({location}): previous saved settings retained; current changes could not be captured", d.name));
@@ -207,6 +197,12 @@ fn store_hosted_inner(proj: &mut Project, plugins: &Plugins, recover: bool, incl
     Ok(warnings)
 }
 
+/// Whether wrapped plugin `r` of the project is hosted plugin `d`, so that the settings it holds are `d`'s: by its id or
+/// its name, as `find` gave them to `d` when the project opened. (The window writes a CLAP plugin's id, `plugin_ref` here
+/// does not.)
+fn is_same_plugin(d: &Descriptor, r: &PluginRef) -> bool {
+    switched_format(d, r).is_none() && (crate::plugins::same_uid(&d.id, r.class_id()) || same_plugin_name(d, &r.name))
+}
 
 /// Whether the built-in effect `d` hosted under `key` plays a slot that `proj` stores as the FL effect it recreates
 /// (`plugins::FL_RECREATIONS`): the slot stays that effect, with the state `App::store_builtin_states` gave it.
@@ -354,9 +350,11 @@ pub fn switched_format(d: &Descriptor, r: &PluginRef) -> Option<String> {
 
 /// The native plugin of `list` that a project names by its file id (event 201 = the plugin's folder name, which is
 /// also the native descriptor's id; spec: plugins/fruity-abi.md "Opened projects"). Case does not count: files
-/// store ids such as `Fruity slicer` for the `Fruity Slicer` folder.
+/// store ids such as `Fruity slicer` for the `Fruity Slicer` folder. AQUILA's own native plugins go by their name (ML
+/// Patch has another id).
 pub fn find_native(list: &[Available], file_id: &str) -> Option<usize> {
-    list.iter().position(|a| a.desc.format == Format::Native && a.desc.id.eq_ignore_ascii_case(file_id))
+    let named = |d: &Descriptor| d.id.eq_ignore_ascii_case(file_id) || (d.name == file_id && is_builtin(d));
+    list.iter().position(|a| a.desc.format == Format::Native && named(&a.desc))
 }
 
 /// A hint-bar list of plugin names: sorted, each once, at most `max` named.
@@ -518,9 +516,17 @@ pub fn slot_title(s: &SlotPlugin) -> String {
     }
 }
 
-/// `App::host_native` in the session; `scanning`: a plugin scan is running.
-pub fn host_native(ses: &mut crate::session::Session, scanning: bool) {
+/// The native plugins of an opened project play again: AQUILA's own (ML MIDI Out, ML Arcade, ML Patch) always, FL
+/// Studio's with the experimental native host on (Settings > Plugins).
+pub fn sync_native(ses: &mut crate::session::Session, scanning: bool) {
+    host_native(ses, scanning, !crate::native::enabled());
+}
+
+/// `App::host_native` in the session; `scanning`: a plugin scan is running; `own_only`: just AQUILA's own native plugins,
+/// FL Studio's staying as the project has them.
+pub fn host_native(ses: &mut crate::session::Session, scanning: bool, own_only: bool) {
     use crate::plugins::fx_key;
+    let wanted = |list: &[Available], name: &str| !own_only || find_native(list, name).is_some_and(|i| is_builtin(&list[i].desc));
     let pending = ses.pending_plugin.map(|(r, _)| r);
     let mut added = (false, false);
     let (mut hosted, mut kept, mut missing, mut failed) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -534,7 +540,7 @@ pub fn host_native(ses: &mut crate::session::Session, scanning: bool) {
                 return None;
             }
             let name = ch.plugin.as_deref().filter(|n| ch.kind == ChannelKind::Plugin && !n.is_empty() && *n != WRAPPER)?;
-            Some((r, name.to_string(), ch.plugin_state.clone()))
+            wanted(&ses.plugins.available, name).then(|| (r, name.to_string(), ch.plugin_state.clone()))
         })
         .collect();
     for (row, name, state) in rows {
@@ -574,6 +580,7 @@ pub fn host_native(ses: &mut crate::session::Session, scanning: bool) {
         .filter(|&(t, k, s)| {
             let key = fx_key(t, k);
             !s.name.is_empty() && s.name != WRAPPER && s.name != crate::container::CONTAINER && !ses.plugins.hosted.contains_key(&key) && !ses.plugins.native_failed.contains(&key)
+                && wanted(&ses.plugins.effects, &s.name)
         })
         .map(|(t, k, s)| (t, k, s.name.clone(), s.state.clone()))
         .collect();
@@ -880,9 +887,12 @@ mod tests {
 /// Whether the native instance under `key`, just started from `file_state`, gives those bytes back as its own
 /// state. If not, the instance is marked so a save keeps the file's bytes (spec: plugins/fruity-abi.md "Saved
 /// state": the instance would lose the file's data otherwise). No file state = the plugin starts at its defaults
-/// and its own state is what the file gets.
+/// and its own state is what the file gets. AQUILA's own read all of theirs: what they hold is what a save writes.
 pub fn native_round_trips(s: &mut crate::session::Session, key: usize, file_state: Option<&[u8]>) -> bool {
     let Some(file) = file_state.filter(|s| !s.is_empty()) else { return true };
+    if s.plugins.descriptor(key).is_some_and(|d| is_builtin(&d)) {
+        return true;
+    }
     let same = s.plugins.state(key).is_some_and(|s| s == file);
     if !same {
         if let Some(h) = s.plugins.hosted.get_mut(&key) {

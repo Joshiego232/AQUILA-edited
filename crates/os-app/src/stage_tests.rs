@@ -155,6 +155,14 @@ fn pasted_words_find_the_singer_and_a_file_brings_its_own_times() {
 fn the_stage_leaves_an_ordinary_song_with_a_track_for_the_voice() {
     let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, mut canvas, _dir) = on_stage();
+    // Until somebody sings the song is as it was; the voice is heard all the same.
+    assert!(app.state.stage.as_ref().unwrap().insert.is_none() && live_voice::voice().on());
+    let before = (pl::track_count(&app.state), crate::mixer::inserts(&app.state));
+    app.act(Action::Stage(Act::Open));
+    tick(&mut app);
+    assert_eq!((pl::track_count(&app.state), crate::mixer::inserts(&app.state)), before);
+    app.act(Action::Stage(Act::Open));
+    make_track(&mut app);
     let insert = app.state.stage.as_ref().unwrap().insert.expect("a track for the voice");
     assert!(live_voice::voice().on() && app.state.mixer.recording.armed.contains(&insert));
     let effects = |app: &App| crate::mixer::track(&app.state, insert).unwrap().slots.iter().flatten().count();
@@ -217,9 +225,8 @@ fn pictures() {
     let (mut app, _, _dir) = on_stage();
     app.state.project.channels[0].name = Some("Tomorrow evening".into());
     if let Some(stage) = app.state.stage.as_mut() && let Some(input) = stage.microphone.as_mut() { input.device = "USB microphone".into(); }
-    if let Some(insert) = app.state.stage.as_ref().and_then(|stage| stage.insert) && let Some(input) = app.state.mixer.recording.inputs.get_mut(&insert) { input.device = "USB microphone".into(); }
     save(&mut app, "stage-2-no-words.png");
-    crate::dialog::text::clipboard_set("I was waiting\nStay a little longer and tell me what you saw tonight\nTomorrow evening\nI will be here\n");
+    crate::dialog::text::clipboard_set("I was waiting\nStay a little longer and tell me what you saw tonight\nThe river is singing\nI will be here\n");
     app.act(Action::Stage(Act::Paste));
     let ppq = f64::from(app.state.project.ppq);
     app.transport.pretend_at(5.0 * 2.0 * ppq, true);
@@ -234,6 +241,7 @@ fn pictures() {
         }
         stage.now = Told { sung: 65.2, tuned: 65.0, level: 0.4, delay: 0.009 };
     }
+    app.state.message = None;
     app.tick();
     if let Some(stage) = app.state.stage.as_mut() { stage.now = Told { sung: 65.2, tuned: 65.0, level: 0.4, delay: 0.009 }; }
     save(&mut app, "stage-3-sings.png");

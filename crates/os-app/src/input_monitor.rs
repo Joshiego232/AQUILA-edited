@@ -125,7 +125,7 @@ impl crate::app::App {
             self.sync_live();
         }
         self.transport
-            .listen(self.editors.editor_open() || monitor().on());
+            .listen(self.editors.editor_open() || monitor().on() || self.on_stage);
         Ok(())
     }
 }

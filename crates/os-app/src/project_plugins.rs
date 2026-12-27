@@ -1709,6 +1709,17 @@ mod tests {
         panic!("the song is still loading");
     }
 
+    /// What a client of the session is answered.
+    fn ask(s: &mut crate::session::Session, method: &str, params: serde_json::Value) -> serde_json::Value {
+        use crate::control::{rpc, Level};
+        let mut client = rpc::Client { name: "Test".into(), level: Level::Edit, saves: true, token: None };
+        let line = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string();
+        let answer = rpc::rpc_line_in(s, &mut client, &line, 0, &mut rpc::Asks::default()).unwrap();
+        let mut answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+        assert!(answer.get("error").is_none(), "{method}: {answer}");
+        answer["result"].take()
+    }
+
     fn open_in_a_window(path: &std::path::Path) -> App {
         let mut a = App::new(None);
         a.plugins = Plugins::builtins();
@@ -1785,6 +1796,158 @@ mod tests {
         let knobs = turn_knobs(&again.plugins, row, 0.5);
         crate::project_io::save(&mut again, &song).0.unwrap();
         assert_kept(&open_served(&song).plugins, row, &knobs, "after another save");
+    }
+
+    /// A plugin that does not give its settings costs no other its own in a save without a window. The answer names it; it
+    /// keeps what the file held for it, whoever wrote that file, or opens at its starting sound if that was nothing.
+    #[test]
+    fn a_plugin_that_refuses_its_settings_costs_no_other_its_own() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("Song.lmn");
+        let save = |s: &mut crate::session::Session| ask(s, "save", json!({"path": song}))["message"].as_str().unwrap().to_string();
+        let read = || crate::project_io::read(&song).unwrap().1;
+        let only = |said: &str, what: &str, names: &[&str]| {
+            let named: Vec<String> = linked().into_iter().chain(["ML Tape".to_string()]).filter(|n| said.contains(n.as_str())).collect();
+            assert!(said.starts_with("Saved") && said.contains(what) && named == names, "{said}");
+        };
+
+        let mut made = served();
+        let row = made.project.channels.len();
+        for name in linked() {
+            ask(&mut made, "apply", json!({"command": {"op": "add_channel", "plugin": name}}));
+        }
+        let track = made.project.mixer[1].id.0;
+        ask(&mut made, "apply", json!({"command": {"op": "add_effect", "track": track, "plugin": "ML Tape"}}));
+        serve(&mut made);
+        let keys = linked().iter().position(|n| n == "ML Keys").unwrap();
+        let tape = fx_key(made.project.mixer[1].index, 0);
+        let saved_tape = |p: &Project| wrapped_slot(p.mixer[1].slots[0].as_ref().unwrap()).unwrap().state;
+
+        // Refused by one never saved before: it opens at its starting sound, the others as they were left.
+        let start = made.plugins.param_infos(row + keys).into_iter().map(|p| (p.id, made.plugins.param_value(row + keys, p.id).unwrap()));
+        let start: std::collections::BTreeMap<u32, f64> = start.collect();
+        let first = turn_knobs(&made.plugins, row, 0.3);
+        made.plugins.state_fail.insert(row + keys);
+        only(&save(&mut made), "defaults", &["ML Keys"]);
+        let mut kept = first.clone();
+        kept[keys] = first[keys].map(|(id, _)| (id, start[&id]));
+        assert_kept(&open_served(&song).plugins, row, &kept, "beside one that refused");
+        assert_eq!(Some(saved_tape(&read())), made.plugins.state(tape), "an effect's too");
+
+        // Given again: saved whole.
+        made.plugins.state_fail.clear();
+        only(&save(&mut made), "Song.lmn", &[]);
+        assert_kept(&open_served(&song).plugins, row, &first, "once it gave them again");
+
+        // Refused again, by the effect too: both keep what the file held.
+        let before = read();
+        let second = turn_knobs(&made.plugins, row, 0.8);
+        made.plugins.state_fail.extend([row + keys, tape]);
+        only(&save(&mut made), "previous saved settings retained", &["ML Keys", "ML Tape"]);
+        let mut kept = second.clone();
+        kept[keys] = first[keys];
+        assert_kept(&open_served(&song).plugins, row, &kept, "beside two that refused");
+        assert_eq!(read().mixer[1].slots[0], before.mixer[1].slots[0]);
+
+        // And what the window saved, which names each plugin by its id too.
+        let mut window = open_in_a_window(&song);
+        let third = turn_knobs(&window.plugins, row, 0.5);
+        window.save_to(song.clone());
+        let before = read();
+        let mut again = open_served(&song);
+        let fourth = turn_knobs(&again.plugins, row, 0.2);
+        again.plugins.state_fail.extend([row + keys, tape]);
+        only(&save(&mut again), "previous saved settings retained", &["ML Keys", "ML Tape"]);
+        let mut kept = fourth.clone();
+        kept[keys] = third[keys];
+        assert_kept(&open_served(&song).plugins, row, &kept, "after the window's save");
+        assert_eq!(read().channels[row + keys].plugin_state, before.channels[row + keys].plugin_state);
+        assert_eq!(read().mixer[1].slots[0], before.mixer[1].slots[0]);
+    }
+
+    /// AQUILA's own plugins in FL's native format (ML MIDI Out, ML Arcade, ML Patch) play again as they were left when a
+    /// song opens without a window, with FL Studio's native plugins switched off.
+    #[test]
+    fn own_native_plugins_play_again_without_a_window() {
+        use serde_json::json;
+        assert!(!os_native::enabled());
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("Song.lmn");
+
+        // A stand-in for one of the synths ML Arcade plays, which come with a release.
+        let synth = &ml_arcade::catalogue()[0];
+        let mut stand_in = native_stand_in(&synth.upstream_name, os_host::Kind::Instrument, true);
+        stand_in.desc = Descriptor { format: Format::Vst3, id: synth.vst3_component().unwrap().into(), vendor: "swtdr34mz".into(), ..stand_in.desc };
+        stand_in.lib = std::sync::Arc::new(NativeStandInLib(stand_in.desc.clone(), true));
+        let patch = ml_arcade::Patch { synth_id: synth.id.clone(), child_uid: stand_in.desc.uid(), state: vec![4, 2] }.write().unwrap();
+        let playing = |plugins: &Plugins, row: usize| {
+            let status = plugins.hosted[&row].plugin.lock().unwrap().host_extension().unwrap();
+            status.downcast::<ml_arcade::instrument::Status>().unwrap().playing
+        };
+
+        let mut made = served();
+        made.plugins.available.push(stand_in.clone());
+        serve(&mut made);
+        let row = made.project.channels.len();
+        let track = made.project.mixer[1].id.0;
+        let added = ask(&mut made, "apply", json!({"commands": [
+            {"op": "add_channel", "plugin": "ML MIDI Out"},
+            {"op": "add_channel", "plugin": "ML Arcade"},
+            {"op": "add_effect", "track": track, "plugin": "ML Patch"},
+        ]}));
+        serve(&mut made);
+        let (midi, arcade, rack) = (&added["results"][0]["channel"], &added["results"][1]["channel"], &added["results"][2]["slot"]);
+        ask(&mut made, "apply", json!({"commands": [
+            {"op": "set_param", "owner": midi, "param": 0, "value": 5.0 / 15.0},
+            {"op": "set_plugin_state", "owner": arcade, "state": patch},
+            {"op": "set_param", "owner": rack, "param": 0, "value": 0.3},
+        ]}));
+        serve(&mut made);
+        ask(&mut made, "save", json!({"path": song}));
+
+        let fx = fx_key(made.project.mixer[1].index, 0);
+        let check = |plugins: &Plugins, channel: f64, how: &str| {
+            for (key, name) in [(row, "ML MIDI Out"), (row + 1, "ML Arcade"), (fx, "ML Patch")] {
+                assert_eq!(plugins.descriptor(key).map(|d| d.name).as_deref(), Some(name), "hosted {how}");
+            }
+            assert_eq!((plugins.param_value(row, 0), plugins.param_value(fx, 0)), (Some(channel / 15.0), Some(0.3)), "{how}");
+            assert_eq!(plugins.state(row + 1).as_ref(), Some(&patch), "{how}");
+            assert!(playing(plugins, row + 1), "ML Arcade's synth plays {how}");
+        };
+        let open = |s: &mut crate::session::Session| {
+            s.plugins.available.push(stand_in.clone());
+            crate::project_io::open_headless(s, &song).unwrap();
+        };
+        let mut again = served();
+        open(&mut again);
+        serve(&mut again);
+        check(&again.plugins, 5.0, "without a window");
+        assert!(!crate::project_io::unsaved(&again, &os_session::lemon_state::Looks::none()), "opening it is no change to save");
+        let (channels, slot) = (&again.project.channels, again.project.mixer[1].slots[0].as_ref().unwrap());
+        for (owner, name) in [(channels[row].id, "ML MIDI Out"), (channels[row + 1].id, "ML Arcade"), (slot.id, "ML Patch")] {
+            assert_eq!(ask(&mut again, "params", json!({"owner": owner.0}))["plugin"], name);
+        }
+
+        // Changed there and saved again, it opens the same in the window.
+        let midi = again.project.channels[row].id.0;
+        ask(&mut again, "apply", json!({"command": {"op": "set_param", "owner": midi, "param": 0, "value": 9.0 / 15.0}}));
+        serve(&mut again);
+        ask(&mut again, "save", json!({"path": song}));
+        let mut window = App::new(None);
+        window.plugins = Plugins::builtins();
+        window.plugins.available.push(stand_in.clone());
+        window.open(song.clone());
+        window.sync_effects();
+        window.sync_native();
+        check(&window.plugins, 9.0, "in the window");
+
+        // With FL Studio's native plugins on they are hosted beside those, not looked for among them.
+        let mut native = served();
+        open(&mut native);
+        os_session::project_plugins::host_native(&mut native, false, false);
+        check(&native.plugins, 9.0, "with native plugins on");
+        assert!(native.plugins.native_failed.is_empty());
     }
 
     /// A song saved before a session without a window knew these instruments holds their names alone: it opens with them

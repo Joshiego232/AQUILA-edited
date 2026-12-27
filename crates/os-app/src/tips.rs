@@ -136,6 +136,9 @@ fn hide(app: &mut App) {
     }
 }
 
+/// What a note leaves free under it: on the stage the controls stand there.
+fn under(s: &State) -> f32 { if crate::stage::shown(s) { crate::stage::FOOT } else { 0.0 } }
+
 /// A new message of the program becomes a note; the one in sight leaves in time.
 fn message(app: &mut App, now: Instant) {
     let said = app.state.message.as_ref().filter(|m| !m.trim().is_empty()).map(|m| (m.as_ptr() as usize, m.len()));
@@ -150,7 +153,7 @@ fn message(app: &mut App, now: Instant) {
             let time = Duration::from_millis(1800 + 35 * text.chars().count().min(160) as u64 + if grave { 2500 } else { 0 } + extra);
             app.tips.note = Some(Note { text, grave, file, until: now + time, rect: Cell::new(Rect::default()) });
             let (w, h) = app.state.screen;
-            app.damage_rect(Rect::new(w / 2.0 - 360.0, h - 150.0, 720.0, 150.0));
+            app.damage_rect(Rect::new(w / 2.0 - 360.0, h - 150.0 - under(&app.state), 720.0, 150.0));
         } else {
             app.tips.pending_file = None;
         }
@@ -201,7 +204,7 @@ pub(crate) fn paint(ui: &mut Ui, tips: &Tips, s: &State) {
         let btn_gap = if btn_label.is_some() { 14.0 } else { 0.0 };
         let w = text.iter().map(|line| ui.c.text_width(font, line)).fold(0.0, f32::max).ceil() + 32.0 + sign + btn_gap + btn_w;
         let h = (text.len() as f32 * 17.0 + 17.0).max(if btn_label.is_some() { 38.0 } else { 0.0 });
-        let r = Rect::new(((s.screen.0 - w) / 2.0).round(), s.screen.1 - h - 26.0, w, h);
+        let r = Rect::new(((s.screen.0 - w) / 2.0).round(), s.screen.1 - h - 26.0 - under(s), w, h);
         note.rect.set(r);
         let radius = 11.0;
         for (grow, drop, alpha) in [(12.0, 8.0, 10), (7.0, 5.0, 16), (3.0, 3.0, 26)] {
