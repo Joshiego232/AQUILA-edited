@@ -483,6 +483,7 @@ const CHUNK: usize = 512;
 pub struct MatchFilter {
     phase: Phase,
     latency: u32,
+    length: usize,
     /// One a side; they add no delay of their own.
     sides: [Native; 2],
     dry: [f32; CHUNK],
@@ -496,6 +497,7 @@ impl MatchFilter {
         Self {
             phase,
             latency,
+            length: taps.len(),
             sides,
             dry: [0.0; CHUNK],
         }
@@ -526,45 +528,74 @@ impl MatchFilter {
     }
 }
 
-/// What a project keeps for the Match page: the curve and phase, and the reference as a path only.
+/// What bringing a measured mix near its reference takes, at 100 %. A project keeps this, and of the reference only
+/// where its file is.
 #[derive(Clone, Debug, PartialEq)]
-pub struct MatchState {
-    pub reference_path: String,
+pub struct MatchResult {
+    pub mix: Measurement,
     pub curve: MatchCurve,
-    pub phase: Phase,
+    pub side_gain: f64,
+    pub loudness_db: f64,
 }
 
-impl MatchState {
+impl MatchResult {
+    pub fn between(mix: &Measurement, reference: &Measurement) -> Self {
+        let apart = reference.loudness_lufs - mix.loudness_lufs;
+        Self {
+            mix: mix.clone(),
+            curve: MatchCurve::between(mix, reference),
+            side_gain: width_side_gain(mix, reference),
+            loudness_db: if apart.is_finite() { apart.clamp(-18.0, 18.0) } else { 0.0 },
+        }
+    }
+
     pub fn to_json(&self) -> String {
         serde_json::json!({
-            "reference_path": &self.reference_path,
-            "phase": self.phase.as_str(),
             "curve_db": &self.curve.gain_db,
+            "side_gain": self.side_gain,
+            "loudness_db": self.loudness_db,
+            "mix_db": self.mix.bands.map(|b| b.level_db),
+            "mix_width": self.mix.bands.map(|b| b.width),
+            "mix_lufs": self.mix.loudness_lufs,
+            "mix_crest_db": self.mix.crest_db,
         })
         .to_string()
     }
 
     pub fn from_json(text: &str) -> Option<Self> {
         let value: serde_json::Value = serde_json::from_str(text).ok()?;
-        let reference_path = value.get("reference_path")?.as_str()?.to_string();
-        let phase = Phase::from_name(value.get("phase")?.as_str()?)?;
-        let gains = value.get("curve_db")?.as_array()?;
-        if gains.len() != BAND_COUNT {
-            return None;
-        }
-        let mut gain_db = [0.0f64; BAND_COUNT];
-        for (slot, item) in gain_db.iter_mut().zip(gains) {
-            let gain = item.as_f64()?;
-            if !gain.is_finite() || gain.abs() > MAX_GAIN_DB + 1e-9 {
-                return None;
-            }
-            *slot = gain;
-        }
+        let number = |name: &str, most: f64| value.get(name)?.as_f64().filter(|x| x.abs() <= most + 1e-9);
+        let bands = |name: &str, most: f64| -> Option<[f64; BAND_COUNT]> {
+            let found = value.get(name)?.as_array()?;
+            let found: Option<Vec<f64>> = found.iter().map(|x| x.as_f64().filter(|x| x.abs() <= most + 1e-9)).collect();
+            found?.try_into().ok()
+        };
+        let (level, width) = (bands("mix_db", 300.0)?, bands("mix_width", 1.0)?);
         Some(Self {
-            reference_path,
-            curve: MatchCurve { gain_db },
-            phase,
+            mix: Measurement {
+                bands: std::array::from_fn(|b| Band { center_hz: BAND_CENTERS_HZ[b], level_db: level[b], width: width[b] }),
+                loudness_lufs: number("mix_lufs", 200.0)?,
+                crest_db: number("mix_crest_db", 300.0)?,
+            },
+            curve: MatchCurve { gain_db: bands("curve_db", MAX_GAIN_DB)? },
+            side_gain: number("side_gain", MAX_SIDE_GAIN)?.max(0.0),
+            loudness_db: number("loudness_db", 18.0)?,
         })
+    }
+
+    /// How much louder the mix gets by `curve` and wider sides alone, by the weights that loudness is measured with
+    /// (BS.1770).
+    fn louder_by(&self, curve: &MatchCurve, side_gain: f64) -> f64 {
+        let (mut before, mut after) = (0.0, 0.0);
+        for (band, gain) in self.mix.bands.iter().zip(curve.gain_db) {
+            let hz = band.center_hz;
+            let shelf = 4.0 / (1.0 + (1_500.0 / hz).powi(4));
+            let low = 20.0 * (hz * hz / (hz * hz + 38.0 * 38.0)).log10();
+            let power = 10f64.powf((band.level_db + shelf + low) / 10.0);
+            before += power;
+            after += power * 10f64.powf(gain / 10.0) * (1.0 + band.width * (side_gain * side_gain - 1.0));
+        }
+        if before > 0.0 && after > 0.0 { 10.0 * (after / before).log10() } else { 0.0 }
     }
 }
 
@@ -600,258 +631,189 @@ impl MatchCurve {
     }
 }
 
-/// The side gain that moves the mix's overall width to the reference's, within 12 dB either way.
+const MAX_SIDE_GAIN: f64 = 2.0;
+
+/// The gain of the sides that makes the mix as wide as the reference, within 6 dB either way.
 pub fn width_side_gain(mix: &Measurement, reference: &Measurement) -> f64 {
-    let mut mix_side = 0.0;
-    let mut mix_mid = 0.0;
-    let mut ref_side = 0.0;
-    let mut ref_mid = 0.0;
-    for b in 0..BAND_COUNT {
-        let m_total = 10f64.powf(mix.bands[b].level_db / 10.0);
-        let r_total = 10f64.powf(reference.bands[b].level_db / 10.0);
-        let m_width = mix.bands[b].width.clamp(0.0, 1.0);
-        let r_width = reference.bands[b].width.clamp(0.0, 1.0);
-        mix_side += m_total * m_width;
-        mix_mid += m_total * (1.0 - m_width);
-        ref_side += r_total * r_width;
-        ref_mid += r_total * (1.0 - r_width);
-    }
-    let mix_width = if mix_side + mix_mid > 0.0 {
-        mix_side / (mix_side + mix_mid)
-    } else {
-        0.0
+    // Side energy over mid energy, over all bands.
+    let wide = |m: &Measurement| {
+        let (mut side, mut mid) = (0.0, 0.0);
+        for band in &m.bands {
+            let power = 10f64.powf(band.level_db / 10.0);
+            side += power * band.width.clamp(0.0, 1.0);
+            mid += power * (1.0 - band.width.clamp(0.0, 1.0));
+        }
+        side / mid.max(1e-30)
     };
-    let ref_width = if ref_side + ref_mid > 0.0 {
-        ref_side / (ref_side + ref_mid)
-    } else {
-        0.0
-    };
-    if mix_width <= 0.0 {
-        return if ref_width <= 0.0 { 1.0 } else { 4.0 };
-    }
-    if ref_width <= 0.0 {
-        return 0.0;
-    }
-    let gain = (ref_width * (1.0 - mix_width)) / (mix_width * (1.0 - ref_width));
-    gain.clamp(0.0, 4.0)
+    let (mix, reference) = (wide(mix), wide(reference));
+    // A mono mix has no sides to raise.
+    if mix < 1e-6 { 1.0 } else { (reference / mix).sqrt().clamp(1.0 / MAX_SIDE_GAIN, MAX_SIDE_GAIN) }
 }
 
 /// A true-peak ceiling at -1 dBFS.
 pub const TRUE_PEAK_CEILING: f64 = 0.891_250_938_043_352_8;
 
-/// Looks ahead with a four-phase interpolated peak estimate and smooth gain release at a -1 dBFS ceiling.
+const TAPS: usize = 24;
+
+/// Holds the true peak under a ceiling. It looks 3 ms ahead and spreads each turn of its gain over that time, so that
+/// a loud hit is rounded and not cut. The peak between two samples is read as in the engine's peak guard.
 pub struct TruePeakLimiter {
-    fir: [[f32; 24]; 3],
-    history: [[f32; 2]; 48],
-    cursor: usize,
-    minimum_gain: f32,
-    hold: usize,
+    fir: [[f32; TAPS]; 3],
+    /// The last samples twice over, so that a window of them is always in one piece.
+    history: [[f32; 2]; 2 * TAPS],
+    look: usize,
     release: f32,
+    clock: usize,
+    late: Vec<[f32; 2]>,
+    /// The gains needed so far that a later one has not made needless, with their time: the first is the lowest.
+    needs: Vec<(usize, f32)>,
+    first: usize,
+    count: usize,
+    held: f32,
+    turn: Vec<f32>,
+    sum: f64,
 }
 
 impl TruePeakLimiter {
-    pub const LATENCY: u32 = 23;
-
     pub fn new(sample_rate: u32) -> Self {
-        let fir = std::array::from_fn::<_, 3, _>(|phase| {
-            let center = (24f64 / 2.0 - 1.0) + (phase + 1) as f64 / 4.0;
-            let mut taps = std::array::from_fn::<_, 24, _>(|k| {
+        let fir = std::array::from_fn(|phase| {
+            let center = (TAPS / 2 - 1) as f64 + (phase + 1) as f64 / 4.0;
+            let taps: [f64; TAPS] = std::array::from_fn(|k| {
                 let x = k as f64 - center;
-                let w = std::f64::consts::PI * x / (24.0 * 0.5);
-                let window = 0.42 + 0.5 * w.cos() + 0.08 * (2.0 * w).cos();
-                let y = std::f64::consts::PI * x;
-                (window * y.sin() / y) as f32
+                let (w, y) = (std::f64::consts::PI * x / (TAPS as f64 * 0.5), std::f64::consts::PI * x);
+                (0.42 + 0.5 * w.cos() + 0.08 * (2.0 * w).cos()) * y.sin() / y
             });
-            let sum: f32 = taps.iter().sum();
-            for tap in &mut taps {
-                *tap /= sum;
-            }
-            taps
+            let sum: f64 = taps.iter().sum();
+            taps.map(|tap| (tap / sum) as f32)
         });
-        let mut limiter = Self {
+        let look = (sample_rate as usize * 3 / 1000).max(8);
+        Self {
             fir,
-            history: [[0.0; 2]; 48],
-            cursor: 0,
-            minimum_gain: 1.0,
-            hold: 0,
-            release: 0.0,
-        };
-        limiter.set_rate(sample_rate);
-        limiter
+            history: [[0.0; 2]; 2 * TAPS],
+            look,
+            release: 1.0 - (-1.0 / (sample_rate.max(1) as f32 * 0.08)).exp(),
+            clock: 0,
+            late: vec![[0.0; 2]; look + TAPS - 1],
+            needs: vec![(0, 1.0); look + TAPS + 1],
+            first: 0,
+            count: 0,
+            held: 1.0,
+            turn: vec![1.0; look],
+            sum: look as f64,
+        }
     }
 
-    fn set_rate(&mut self, sample_rate: u32) {
-        self.release = (-1.0 / (sample_rate.max(1) as f32 * 0.02)).exp();
-        self.reset();
+    pub fn latency(&self) -> u32 {
+        self.late.len() as u32
     }
 
     pub fn reset(&mut self) {
         self.history.fill([0.0; 2]);
-        self.cursor = 0;
-        self.minimum_gain = 1.0;
-        self.hold = 0;
+        self.late.fill([0.0; 2]);
+        self.turn.fill(1.0);
+        self.sum = self.look as f64;
+        (self.clock, self.first, self.count, self.held) = (0, 0, 0, 1.0);
     }
 
-    #[inline]
+    fn peak(&mut self, input: [f32; 2]) -> f32 {
+        let at = self.clock % TAPS;
+        self.history[at] = input;
+        self.history[at + TAPS] = input;
+        let window = &self.history[at + 1..at + 1 + TAPS];
+        self.fir.iter().fold(input[0].abs().max(input[1].abs()), |peak, taps| {
+            let [l, r] = window.iter().zip(taps).fold([0.0f32; 2], |[l, r], ([x, y], h)| [x.mul_add(*h, l), y.mul_add(*h, r)]);
+            peak.max(l.abs()).max(r.abs())
+        })
+    }
+
     fn frame(&mut self, input: [f32; 2], ceiling: f32) -> [f32; 2] {
         let input = input.map(|x| if x.is_finite() { x } else { 0.0 });
-        self.history[self.cursor] = input;
-        self.history[self.cursor + 24] = input;
-        self.cursor = (self.cursor + 1) % 24;
-        let window = &self.history[self.cursor..self.cursor + 24];
-        let mut peak = input[0].abs().max(input[1].abs());
-        for taps in &self.fir {
-            let [l, r] = window.iter().zip(taps).fold([0.0f32; 2], |[l, r], ([x, y], h)| {
-                [x.mul_add(*h, l), y.mul_add(*h, r)]
-            });
-            peak = peak.max(l.abs()).max(r.abs());
+        let peak = self.peak(input);
+        let need = if peak > ceiling { ceiling / peak } else { 1.0 };
+        let size = self.needs.len();
+        while self.count > 0 && self.needs[(self.first + self.count - 1) % size].1 >= need {
+            self.count -= 1;
         }
-        let available = ceiling.max(0.0) * 0.98;
-        let gain = if peak > available { available / peak } else { 1.0 };
-        if gain <= self.minimum_gain {
-            self.minimum_gain = gain;
-            self.hold = 24;
-        } else if self.hold > 0 {
-            self.hold -= 1;
-        } else {
-            self.minimum_gain = (1.0 + (self.minimum_gain - 1.0) * self.release).min(gain);
+        self.needs[(self.first + self.count) % size] = (self.clock, need);
+        self.count += 1;
+        if self.needs[self.first].0 + self.look + TAPS <= self.clock {
+            self.first = (self.first + 1) % size;
+            self.count -= 1;
         }
-        window[0].map(|x| x * self.minimum_gain)
+        let lowest = self.needs[self.first].1;
+        self.held = if lowest < self.held { lowest } else { self.held + (lowest - self.held) * self.release };
+        let at = self.clock % self.look;
+        self.sum += f64::from(self.held) - f64::from(self.turn[at]);
+        self.turn[at] = self.held;
+        let gain = (self.sum / self.look as f64) as f32;
+        let at = self.clock % self.late.len();
+        self.clock += 1;
+        std::mem::replace(&mut self.late[at], input).map(|x| x * gain)
     }
 
-    /// Processes stereo audio in place with no allocation.
-    pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
-        let frames = left.len().min(right.len());
-        let ceiling = TRUE_PEAK_CEILING as f32;
-        for i in 0..frames {
-            let [l, r] = self.frame([left[i], right[i]], ceiling);
-            left[i] = l;
-            right[i] = r;
+    /// Processes stereo audio in place with no allocation; under an infinite ceiling it only delays it.
+    pub fn process(&mut self, left: &mut [f32], right: &mut [f32], ceiling: f32) {
+        for (l, r) in left.iter_mut().zip(right) {
+            [*l, *r] = self.frame([*l, *r], ceiling);
         }
     }
 }
 
-/// The whole match for a block: chosen curve, width, loudness gain, true-peak limiter and true latency.
+/// A match as it is played: the curve, the width, the loudness and the ceiling. Its delay is the same whatever is
+/// switched on, so that only the choice of the phase moves the song in time.
 pub struct MatchProcessor {
-    active: bool,
     filter: Option<MatchFilter>,
     side_gain: f32,
     gain: f32,
-    limiter: Option<TruePeakLimiter>,
-    latency: u32,
+    ceiling: f32,
+    limiter: TruePeakLimiter,
 }
 
 impl MatchProcessor {
-    pub fn new(
-        mix: &Measurement,
-        reference: &Measurement,
-        settings: &MatchSettings,
-        sample_rate: u32,
-    ) -> Self {
-        let curve = MatchCurve::between(mix, reference);
-        Self::from_curve(&curve, mix, reference, settings, sample_rate)
-    }
-
-    pub fn from_curve(
-        curve: &MatchCurve,
-        mix: &Measurement,
-        reference: &Measurement,
-        settings: &MatchSettings,
-        sample_rate: u32,
-    ) -> Self {
+    pub fn new(result: &MatchResult, settings: &MatchSettings, sample_rate: u32) -> Self {
         let amount = f64::from(settings.amount_percent.clamp(0, 100)) / 100.0;
-        let active = amount > 0.0 && (settings.balance || settings.width || settings.loudness);
-        if !active {
-            return Self {
-                active: false,
-                filter: None,
-                side_gain: 1.0,
-                gain: 1.0,
-                limiter: None,
-                latency: 0,
-            };
-        }
-        let filter = if settings.balance {
-            let scaled = curve.scaled(settings.amount_percent);
-            Some(MatchFilter::new(&scaled, sample_rate, settings.phase))
-        } else {
-            None
-        };
-        let side_gain = if settings.width {
-            let full = width_side_gain(mix, reference);
-            (1.0 + (full - 1.0) * amount) as f32
-        } else {
-            1.0
-        };
-        let (gain, limiter) = if settings.loudness {
-            let diff_db = if mix.loudness_lufs.is_finite() && reference.loudness_lufs.is_finite() {
-                (reference.loudness_lufs - mix.loudness_lufs).clamp(-18.0, 18.0)
-            } else {
-                0.0
-            };
-            let gain_db = diff_db * amount;
-            (
-                10f64.powf(gain_db / 20.0) as f32,
-                Some(TruePeakLimiter::new(sample_rate)),
-            )
-        } else {
-            (1.0, None)
-        };
-        let filter_latency = filter.as_ref().map_or(0, MatchFilter::latency_samples);
-        let limiter_latency = limiter.as_ref().map_or(0, |_| TruePeakLimiter::LATENCY);
+        let curve = if settings.balance { result.curve.scaled(settings.amount_percent) } else { MatchCurve::flat() };
+        let side_gain = if settings.width { 1.0 + (result.side_gain - 1.0) * amount } else { 1.0 };
+        let loud = settings.loudness && amount > 0.0;
         Self {
-            active: true,
-            filter,
-            side_gain,
-            gain,
-            limiter,
-            latency: filter_latency + limiter_latency,
+            filter: (curve != MatchCurve::flat() || settings.phase == Phase::Linear)
+                .then(|| MatchFilter::new(&curve, sample_rate, settings.phase)),
+            side_gain: side_gain as f32,
+            gain: if loud { 10f64.powf((result.loudness_db * amount - result.louder_by(&curve, side_gain)) / 20.0) as f32 } else { 1.0 },
+            // A little room for what lies between the four places where the peak is read.
+            ceiling: if loud { TRUE_PEAK_CEILING as f32 * 0.98 } else { f32::INFINITY },
+            limiter: TruePeakLimiter::new(sample_rate),
         }
     }
 
     pub fn latency_samples(&self) -> u32 {
-        self.latency
+        self.filter.as_ref().map_or(0, MatchFilter::latency_samples) + self.limiter.latency()
+    }
+
+    /// How long it has to hear a song before it plays it whole.
+    pub fn warm_up(&self) -> usize {
+        self.filter.as_ref().map_or(0, |filter| filter.length) + self.limiter.latency() as usize
     }
 
     pub fn reset(&mut self) {
         if let Some(filter) = &mut self.filter {
             filter.reset();
         }
-        if let Some(limiter) = &mut self.limiter {
-            limiter.reset();
-        }
+        self.limiter.reset();
     }
 
     /// Processes stereo audio in place with no allocation.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
-        if !self.active {
-            return;
-        }
         if let Some(filter) = &mut self.filter {
             filter.process(left, right);
         }
-        if self.side_gain != 1.0 {
-            let frames = left.len().min(right.len());
-            let gain = f64::from(self.side_gain);
-            for i in 0..frames {
-                let l = f64::from(left[i]);
-                let r = f64::from(right[i]);
-                let mid = (l + r) * 0.5;
-                let side = (l - r) * 0.5 * gain;
-                left[i] = (mid + side) as f32;
-                right[i] = (mid - side) as f32;
+        if self.side_gain != 1.0 || self.gain != 1.0 {
+            for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+                let (mid, side) = ((*l + *r) * 0.5 * self.gain, (*l - *r) * 0.5 * self.side_gain * self.gain);
+                (*l, *r) = (mid + side, mid - side);
             }
         }
-        if self.gain != 1.0 {
-            let frames = left.len().min(right.len());
-            for i in 0..frames {
-                left[i] *= self.gain;
-                right[i] *= self.gain;
-            }
-        }
-        if let Some(limiter) = &mut self.limiter {
-            limiter.process(left, right);
-        }
+        self.limiter.process(left, right, self.ceiling);
     }
 }
 
@@ -1250,26 +1212,19 @@ mod tests {
     }
 
     #[test]
-    fn the_project_keeps_the_curve_and_only_the_reference_path() {
-        let state = MatchState {
-            reference_path: "/music/reference.wav".into(),
-            curve: test_curve(),
-            phase: Phase::Linear,
-        };
-        let saved = state.to_json();
-        assert!(saved.contains("/music/reference.wav"));
-        assert!(saved.len() < 2_048);
-        assert!(!saved.contains("samples"));
-        let loaded = MatchState::from_json(&saved).unwrap();
-        assert_eq!(loaded, state);
-        assert!(MatchState::from_json("{}").is_none());
-        let wrong_phase = saved.replace("\"linear\"", "\"unknown\"");
-        assert!(MatchState::from_json(&wrong_phase).is_none());
-        let mut filter = MatchFilter::new(&loaded.curve, RATE, loaded.phase);
-        let mut l = vec![0.1f32; 128];
-        let mut r = vec![0.1f32; 128];
-        filter.process(&mut l, &mut r);
-        assert!(l.iter().all(|x| x.is_finite()));
+    fn the_project_keeps_the_match_and_no_sound() {
+        let mut mix = shaped_measurement(-31.5, 0.25);
+        mix.bands[3].level_db = -200.0;
+        let mut reference = shaped_measurement(-20.0, 0.4);
+        reference.loudness_lufs = -9.0;
+        reference.bands[band_index(4_000.0)].level_db = -14.0;
+        let result = MatchResult::between(&mix, &reference);
+        let saved = result.to_json();
+        assert!(saved.len() < 2_048, "{}", saved.len());
+        assert_eq!(MatchResult::from_json(&saved).unwrap(), result);
+        for broken in ["{}", "null", &saved.replace("\"side_gain\":", "\"side_gain\":9"), &saved.replace("\"curve_db\":[", "\"curve_db\":[1.0,")] {
+            assert!(MatchResult::from_json(broken).is_none(), "{broken}");
+        }
     }
 
     use crate::test_support::no_alloc;
@@ -1312,10 +1267,7 @@ mod tests {
             let mut s = settings(amount);
             s.width = false;
             s.loudness = false;
-            let mut processor = MatchProcessor::new(&mix, &reference, &s, RATE);
-            if amount == 0 {
-                assert_eq!(processor.latency_samples(), 0);
-            }
+            let mut processor = MatchProcessor::new(&MatchResult::between(&mix, &reference), &s, RATE);
             let mut l = vec![0.0f32; 16_384];
             l[0] = 1.0;
             let mut r = l.clone();
@@ -1340,45 +1292,39 @@ mod tests {
             .collect();
         let mut s = settings(0);
         s.phase = Phase::Linear;
-        let mut p = MatchProcessor::new(&mix, &reference, &s, RATE);
+        let mut p = MatchProcessor::new(&MatchResult::between(&mix, &reference), &s, RATE);
         let (mut l, mut r) = (input.clone(), input.clone());
         p.process(&mut l, &mut r);
-        assert_eq!(l, input);
-        assert_eq!(r, input);
+        let late = p.latency_samples() as usize;
+        assert!(late > 500);
+        assert!(input.iter().zip(&l[late..]).all(|(a, b)| (a - b).abs() < 1e-6));
+        assert!(input.iter().zip(&r[late..]).all(|(a, b)| (a - b).abs() < 1e-6));
     }
 
     #[test]
     fn width_gain_and_switch_follow_the_reference_width() {
         let mix = shaped_measurement(-20.0, 0.333_333_333);
         let reference = shaped_measurement(-20.0, 0.5);
+        // Half as much side energy as mid energy, to be as much as that.
         let gain = width_side_gain(&mix, &reference);
-        assert!((gain - 2.0).abs() < 1e-5, "{gain}");
+        assert!((gain - 2f64.sqrt()).abs() < 1e-5, "{gain}");
         let mono = shaped_measurement(-20.0, 0.0);
-        let stereo = shaped_measurement(-20.0, 0.5);
-        assert_eq!(width_side_gain(&mono, &stereo), 4.0);
-        assert_eq!(width_side_gain(&stereo, &mono), 0.0);
-        let mut s = settings(100);
-        s.balance = false;
-        s.loudness = false;
-        let mut full = MatchProcessor::new(&mix, &reference, &s, RATE);
-        let (mut l, mut r) = (vec![0.3f32], vec![0.1f32]);
-        full.process(&mut l, &mut r);
-        assert!((l[0] - 0.4).abs() < 1e-5 && r[0].abs() < 1e-5, "{l:?} {r:?}");
-        let mut half_settings = s;
-        half_settings.amount_percent = 50;
-        let mut half = MatchProcessor::new(&mix, &reference, &half_settings, RATE);
-        let (mut l, mut r) = (vec![0.3f32], vec![0.1f32]);
-        half.process(&mut l, &mut r);
-        assert!((l[0] - 0.35).abs() < 1e-5 && (r[0] - 0.05).abs() < 1e-5, "{l:?} {r:?}");
-        // With all three switches off the signal is untouched.
-        let mut quiet = settings(100);
-        quiet.balance = false;
-        quiet.width = false;
-        quiet.loudness = false;
-        let mut off = MatchProcessor::new(&mix, &reference, &quiet, RATE);
-        let (mut l, mut r) = (vec![0.3f32], vec![0.1f32]);
-        off.process(&mut l, &mut r);
-        assert_eq!((l[0], r[0]), (0.3, 0.1));
+        assert_eq!(width_side_gain(&mono, &reference), 1.0);
+        assert_eq!(width_side_gain(&reference, &mono), 0.5);
+        assert_eq!(width_side_gain(&shaped_measurement(-20.0, 0.01), &reference), 2.0);
+        // One mid and one side, late by the limiter: only the side gets the gain, and with all switches off neither.
+        let play = |balance, width, loudness, amount_percent| {
+            let s = MatchSettings { amount_percent, balance, width, loudness, phase: Phase::Minimum };
+            let mut p = MatchProcessor::new(&MatchResult::between(&mix, &reference), &s, RATE);
+            let (mut l, mut r) = (vec![0.0f32; 1_024], vec![0.0f32; 1_024]);
+            (l[0], r[0]) = (0.3, 0.1);
+            p.process(&mut l, &mut r);
+            let late = p.latency_samples() as usize;
+            ((l[late] + r[late]) / 2.0, (l[late] - r[late]) / 2.0)
+        };
+        for (played, side) in [(play(false, true, false, 100), 0.1 * 2f32.sqrt()), (play(false, true, false, 50), 0.05 + 0.05 * 2f32.sqrt()), (play(false, false, false, 100), 0.1)] {
+            assert!((played.0 - 0.2).abs() < 1e-6 && (played.1 - side).abs() < 1e-6, "{played:?} for {side}");
+        }
     }
 
     #[test]
@@ -1390,7 +1336,7 @@ mod tests {
         let mut s = settings(100);
         s.balance = false;
         s.width = false;
-        let mut full = MatchProcessor::new(&mix, &reference, &s, RATE);
+        let mut full = MatchProcessor::new(&MatchResult::between(&mix, &reference), &s, RATE);
         let input: Vec<f32> = (0..4_800)
             .map(|i| (std::f64::consts::TAU * 1_000.0 * i as f64 / RATE as f64).sin() as f32 * 0.2)
             .collect();
@@ -1400,7 +1346,7 @@ mod tests {
         let rms = (tail.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>() / tail.len() as f64).sqrt();
         let expected = 0.2 / 2f64.sqrt() * 10f64.powf(6.0 / 20.0);
         assert!((20.0 * (rms / expected).log10()).abs() < 0.05, "{rms} {expected}");
-        let mut half = MatchProcessor::new(&mix, &reference, &settings(50), RATE);
+        let mut half = MatchProcessor::new(&MatchResult::between(&mix, &reference), &settings(50), RATE);
         let (mut l, mut r) = (input.clone(), input.clone());
         half.process(&mut l, &mut r);
         let tail = &l[1_000..];
@@ -1408,7 +1354,7 @@ mod tests {
         let expected_half = 0.2 / 2f64.sqrt() * 10f64.powf(3.0 / 20.0);
         assert!((20.0 * (rms_half / expected_half).log10()).abs() < 0.05);
 
-        let mut loud = MatchProcessor::new(&mix, &reference, &s, RATE);
+        let mut loud = MatchProcessor::new(&MatchResult::between(&mix, &reference), &s, RATE);
         let hot: Vec<f32> = (0..RATE as usize / 2)
             .map(|i| (std::f64::consts::TAU * 1_000.0 * i as f64 / RATE as f64).sin() as f32 * 0.8)
             .collect();
@@ -1424,62 +1370,69 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_limiter_keeps_true_peak_at_or_below_minus_one_db_and_reports_its_delay() {
-        let mut limiter = TruePeakLimiter::new(RATE);
-        let n = 24_000;
-        let mut l: Vec<f32> = (0..n)
-            .map(|i| if i % 4 < 2 { 1.1 } else { -1.1 })
-            .collect();
-        let mut r: Vec<f32> = l.iter().map(|x| -x).collect();
-        limiter.process(&mut l, &mut r);
+    fn true_peak_db(l: &[f32], r: &[f32]) -> f64 {
         let mut meter = EbuR128::new(2, RATE, Mode::TRUE_PEAK).unwrap();
-        let interleaved: Vec<f32> = l.iter().zip(&r).flat_map(|(&a, &b)| [a, b]).collect();
-        meter.add_frames_f32(&interleaved).unwrap();
-        for channel in 0..2 {
-            let db = 20.0 * meter.true_peak(channel).unwrap().log10();
-            assert!(db <= -1.0, "true peak {db:+.2} dB");
-        }
-        let mut limiter = TruePeakLimiter::new(RATE);
-        let mut l = vec![0.0f32; 128];
-        l[10] = 0.01;
-        let mut r = l.clone();
-        limiter.process(&mut l, &mut r);
-        assert!(l[..10 + TruePeakLimiter::LATENCY as usize].iter().all(|x| x.abs() < 1e-6));
-        assert!((l[10 + TruePeakLimiter::LATENCY as usize] - 0.01).abs() < 1e-4);
+        meter.add_frames_planar_f32(&[l, r]).unwrap();
+        20.0 * meter.true_peak(0).unwrap().max(meter.true_peak(1).unwrap()).log10()
     }
 
     #[test]
-    fn latency_includes_the_loudness_limiter_and_playing_does_not_allocate() {
-        let mix = flat_measurement(-30.0);
-        let reference = flat_measurement(-30.0);
-        let mut s = settings(100);
-        s.balance = false;
-        s.width = false;
-        let mut loud = MatchProcessor::new(&mix, &reference, &s, RATE);
-        assert_eq!(loud.latency_samples(), TruePeakLimiter::LATENCY);
-        let mut off = settings(100);
-        off.balance = false;
-        off.width = false;
-        off.loudness = false;
-        let mut noloud = MatchProcessor::new(&mix, &reference, &off, RATE);
-        assert_eq!(noloud.latency_samples(), 0);
-        s.balance = true;
-        s.loudness = false;
-        s.phase = Phase::Linear;
-        let linear = MatchProcessor::new(&mix, &reference, &s, RATE);
-        let linear_latency = linear.latency_samples();
-        assert!(linear_latency > 0);
-        s.loudness = true;
-        let both = MatchProcessor::new(&mix, &reference, &s, RATE);
-        assert_eq!(both.latency_samples(), linear_latency + TruePeakLimiter::LATENCY);
+    fn the_limiter_keeps_the_true_peak_under_its_ceiling_and_tells_its_delay() {
+        let ceiling = TRUE_PEAK_CEILING as f32 * 0.98;
+        let (noise_l, noise_r) = noise(1.0, RATE, 77);
+        let square: Vec<f32> = (0..24_000).map(|i| if i % 4 < 2 { 1.1 } else { -1.1 }).collect();
+        let hits: Vec<f32> = noise_l.iter().enumerate().map(|(i, x)| if i % 5_000 < 40 { x * 30.0 } else { *x }).collect();
+        for (l, r) in [(square.clone(), square.iter().map(|x| -x).collect()), (hits, noise_r)] {
+            let (mut l, mut r): (Vec<f32>, Vec<f32>) = (l, r);
+            let mut limiter = TruePeakLimiter::new(RATE);
+            no_alloc(|| limiter.process(&mut l, &mut r, ceiling));
+            let db = true_peak_db(&l, &r);
+            assert!(db <= -1.0, "true peak {db:+.2} dB");
+        }
+        // What stays below passes as it is, only late.
+        let mut limiter = TruePeakLimiter::new(RATE);
+        let (mut l, mut r) = (noise_l.clone(), noise_l.clone());
+        limiter.process(&mut l, &mut r, ceiling);
+        assert_eq!(l[limiter.latency() as usize..], noise_l[..noise_l.len() - limiter.latency() as usize]);
+    }
 
-        let mut s = settings(100);
-        s.phase = Phase::Minimum;
-        let mut processor = MatchProcessor::new(&mix, &reference, &s, RATE);
+    /// A low note 6 dB over the ceiling stays a note: what the limiter adds to it lies 40 dB below.
+    #[test]
+    fn the_limiter_holds_a_loud_low_note_without_roughness() {
+        let (mut l, mut r) = tone(100.0, 1.75, 1.0, RATE);
+        TruePeakLimiter::new(RATE).process(&mut l, &mut r, 0.873);
+        let part = |hz: f64| {
+            let (mut re, mut im) = (0.0, 0.0);
+            for (i, x) in l[24_000..].iter().enumerate() {
+                let (sin, cos) = (std::f64::consts::TAU * hz * i as f64 / RATE as f64).sin_cos();
+                re += f64::from(*x) * cos;
+                im += f64::from(*x) * sin;
+            }
+            re.hypot(im)
+        };
+        let note = part(100.0);
+        for over in 2..12 {
+            let db = 20.0 * (part(100.0 * f64::from(over)) / note).log10();
+            assert!(db < -40.0, "harmonic {over}: {db:.1} dB");
+        }
+    }
+
+    #[test]
+    fn the_delay_changes_with_the_phase_alone_and_playing_does_not_allocate() {
+        let result = MatchResult::between(&shaped_measurement(-30.0, 0.2), &shaped_measurement(-20.0, 0.4));
+        let limiter = TruePeakLimiter::new(RATE).latency();
+        for phase in [Phase::Minimum, Phase::Linear] {
+            let late: Vec<u32> = (0..16)
+                .map(|k| {
+                    let s = MatchSettings { amount_percent: if k & 8 > 0 { 0 } else { 100 }, balance: k & 1 > 0, width: k & 2 > 0, loudness: k & 4 > 0, phase };
+                    MatchProcessor::new(&result, &s, RATE).latency_samples()
+                })
+                .collect();
+            assert!(late.iter().all(|x| *x == late[0]), "{phase:?}: {late:?}");
+            assert_eq!(late[0] > limiter, phase == Phase::Linear);
+        }
+        let mut processor = MatchProcessor::new(&result, &settings(100), RATE);
         let (mut l, mut r) = (vec![0.1f32; 1024], vec![-0.1f32; 1024]);
-        no_alloc(|| {
-            processor.process(&mut l, &mut r);
-        });
+        no_alloc(|| processor.process(&mut l, &mut r));
     }
 }

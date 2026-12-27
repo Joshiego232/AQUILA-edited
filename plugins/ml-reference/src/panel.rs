@@ -17,7 +17,7 @@ use os_ui::kit::lemon::{self, plug};
 use os_ui::kit::State;
 use os_ui::{Canvas, Color, Font, Rect};
 
-use crate::matching::{BAND_CENTERS_HZ, BAND_COUNT};
+use crate::matching::{MatchResult, Measurement};
 use crate::SharedRef;
 
 pub(crate) fn tr(source: &str) -> String {
@@ -270,6 +270,10 @@ fn match_clear() -> Rect {
     Rect::new(156.0, 264.0, 72.0, 28.0)
 }
 
+fn match_measure() -> Rect {
+    Rect::new(236.0, 264.0, 156.0, 28.0)
+}
+
 fn draw_tabs(c: &mut Canvas, page: u8, mouse: Option<(f32, f32)>) {
     for (name, index, r) in [
         ("Compare", 0u8, tab_compare()),
@@ -312,7 +316,7 @@ fn curve_y(db: f64, plot: Rect) -> f32 {
     plot.cy() - db.clamp(-6.0, 6.0) as f32 * scale
 }
 
-fn draw_graph(c: &mut Canvas, info: &crate::MatchInfo) {
+fn draw_graph(c: &mut Canvas, reference: Option<&Measurement>, held: Option<&MatchResult>) {
     let well = Rect::new(16.0, 16.0, 392.0, 196.0);
     lemon::plug_well(c, well, 6.0);
     let plot = Rect::new(well.x + 12.0, well.y + 26.0, well.w - 24.0, well.h - 36.0);
@@ -332,29 +336,13 @@ fn draw_graph(c: &mut Canvas, info: &crate::MatchInfo) {
         1.0,
         Color::rgb(0x3a3a40),
     );
-    if let Some(mix) = &info.mix {
-        let line: Vec<(f32, f32)> = (0..BAND_COUNT)
-            .map(|b| {
-                (
-                    plot_x(BAND_CENTERS_HZ[b], plot),
-                    level_y(mix.bands[b].level_db, plot),
-                )
-            })
-            .collect();
-        c.polyline(&line, 1.6, Color::rgb(0x67d9c0));
-    }
-    if let Some(reference) = &info.reference {
-        let line: Vec<(f32, f32)> = (0..BAND_COUNT)
-            .map(|b| {
-                (
-                    plot_x(BAND_CENTERS_HZ[b], plot),
-                    level_y(reference.bands[b].level_db, plot),
-                )
-            })
-            .collect();
-        c.polyline(&line, 1.6, Color::rgb(0x8cbeff));
-    }
-    if let Some(curve) = &info.curve {
+    let mut spectrum = |song: Option<&Measurement>, color| {
+        let line: Vec<(f32, f32)> = song.iter().flat_map(|song| song.bands).map(|b| (plot_x(b.center_hz, plot), level_y(b.level_db, plot))).collect();
+        c.polyline(&line, 1.6, color);
+    };
+    spectrum(held.map(|held| &held.mix), Color::rgb(0x67d9c0));
+    spectrum(reference, Color::rgb(0x8cbeff));
+    if let Some(curve) = held.map(|held| &held.curve) {
         let line: Vec<(f32, f32)> = (0..=80)
             .map(|i| {
                 let hz = 30.0 * (20_000.0f64 / 30.0).powf(i as f64 / 80.0);
@@ -388,8 +376,8 @@ fn draw_match_page(
     c.begin_frame(None);
     c.clear(plug::BG);
     let mut hits = Vec::new();
-    let info = shared.info.lock().unwrap().clone();
-    draw_graph(c, &info);
+    let (reference, held) = (shared.reference.lock().unwrap().clone(), shared.held.lock().unwrap().clone());
+    draw_graph(c, reference.as_ref(), held.as_ref());
 
     let mouse = view.mouse;
     let hover = |r: Rect| view.pressed.is_none() && mouse.is_some_and(|(x, y)| r.contains(x, y));
@@ -437,6 +425,7 @@ fn draw_match_page(
         ("balance", "Balance", 174.0),
         ("width", "Width", 202.0),
         ("loudness", "Loudness", 230.0),
+        ("match", "Level match", 330.0),
     ] {
         let r = Rect::new(444.0, y, 180.0, 24.0);
         let on = model.plain(id) > 0.5;
@@ -497,6 +486,14 @@ fn draw_match_page(
     let clear = match_clear();
     text_button(c, load, &tr("Load / relink…"), false, hover(load));
     text_button(c, clear, &tr("Clear"), false, hover(clear));
+    let measuring = shared.measuring.load(Ordering::Relaxed);
+    let label = if measuring {
+        format!("{}  {} s", tr("Stop"), shared.seconds.load(Ordering::Relaxed))
+    } else {
+        tr(if held.is_some() { "Measure again" } else { "Measure my mix" })
+    };
+    let measure = match_measure();
+    text_button(c, measure, &label, measuring || reference.is_some() && held.is_none(), hover(measure));
 
     let path = shared.path.lock().unwrap().clone();
     let name = Path::new(&path)
@@ -515,21 +512,21 @@ fn draw_match_page(
         &name,
     );
 
-    let status = if shared.invalid_range.load(Ordering::Relaxed) {
-        tr("Start is past the end of this reference. Reduce Start.")
-    } else {
+    let notice = shared.notice.lock().unwrap().clone();
+    let status = if measuring {
+        tr("Play the loudest part of your song.")
+    } else if !notice.is_empty() {
+        tr(&notice)
+    } else if reference.is_none() {
         tr(&shared.message.lock().unwrap().clone())
+    } else if held.is_none() {
+        tr("Measure your mix while its loudest part plays.")
+    } else {
+        String::new()
     };
-    c.text_clip(
-        Font::new(11),
-        16.0,
-        344.0,
-        612.0,
-        plug::DIM,
-        &status,
-    );
-    if let Some(latency) = info.latency.checked_sub(0).filter(|_| info.curve.is_some()) {
-        let text = format!("{} {} {}", tr("Latency"), latency, tr("samples"));
+    c.text_clip(Font::new(11), 16.0, 344.0, 412.0, plug::DIM, &status);
+    if held.is_some() {
+        let text = format!("{} {} {}", tr("Latency"), shared.latency.load(Ordering::Relaxed), tr("samples"));
         c.text_clip(Font::new(10), 444.0, 304.0, 180.0, plug::FAINT, &text);
     }
     draw_tabs(c, 1, mouse);
@@ -626,7 +623,11 @@ impl Extension for Panel {
             c,
             16.,
             369.,
-            &tr("Monitoring only: offline exports always keep your mix. Files stay linked."),
+            &tr(if self.shared.held.lock().unwrap().is_some() {
+                "Exports include the match, never the reference."
+            } else {
+                "Monitoring only: offline exports always keep your mix. Files stay linked."
+            }),
         );
         draw_tabs(c, 0, None);
     }
@@ -678,6 +679,10 @@ impl Extension for Panel {
             }
             if match_clear().contains(x, y) {
                 self.shared.request(String::new(), true);
+                return true;
+            }
+            if match_measure().contains(x, y) {
+                self.shared.measure();
                 return true;
             }
             return false;
@@ -785,6 +790,11 @@ mod tests {
         assert!(!panel.shared.listen.load(Ordering::Relaxed));
         assert!(panel.click(310.0, 238.0, None)); // Reference
         assert!(panel.shared.listen.load(Ordering::Relaxed));
+        // Measuring listens to the mix, and a second press ends it.
+        assert!(panel.click(300.0, 278.0, None));
+        assert!(panel.shared.measuring.load(Ordering::Relaxed) && !panel.shared.listen.load(Ordering::Relaxed));
+        assert!(panel.click(300.0, 278.0, None));
+        assert!(!panel.shared.measuring.load(Ordering::Relaxed));
         // The Compare tab comes back to the old page.
         assert!(panel.click(50.0, 400.0, None));
         assert_eq!(panel.shared.page.load(Ordering::Relaxed), 0);

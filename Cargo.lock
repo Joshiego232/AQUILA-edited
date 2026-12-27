@@ -3242,7 +3242,6 @@ dependencies = [
 name = "ml-mix-core"
 version = "0.0.1"
 dependencies = [
- "ebur128",
  "lemon-small-fx",
  "nih_plug",
  "os-clap",
@@ -3252,7 +3251,6 @@ dependencies = [
  "os-plugkit",
  "os-theme",
  "os-ui",
- "rfd",
  "serde_json",
 ]
 
@@ -3393,7 +3391,6 @@ version = "0.0.1"
 dependencies = [
  "ebur128",
  "lemon-small-fx",
- "ml-mix-core",
  "ml-space-core",
  "nih_plug",
  "os-dsp",

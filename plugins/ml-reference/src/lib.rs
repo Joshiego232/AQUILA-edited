@@ -21,13 +21,10 @@ use std::{
         atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicU8, Ordering},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use matching::{
-    Band, BAND_CENTERS_HZ, MatchCurve, MatchProcessor, MatchSettings, MatchState, Measurement,
-    Phase,
-};
+use matching::{MatchProcessor, MatchResult, MatchSettings, Measurement, Phase};
 
 #[cfg(not(test))]
 static EXPORTING: AtomicBool = AtomicBool::new(false);
@@ -42,7 +39,7 @@ fn exporting() -> bool {
     EXPORTING.load(Ordering::Relaxed)
 }
 
-/// Tests side by side don't hear of each other's renders.
+// Tests side by side don't hear of each other's renders.
 #[cfg(test)]
 thread_local! {static EXPORTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };}
 
@@ -56,9 +53,12 @@ fn exporting() -> bool {
     EXPORTING.get()
 }
 
-/// About four seconds at 48 kHz, one second at 192 kHz.
-const CAPTURE_FRAMES: usize = 192_000;
-const MIN_CAPTURE_SECONDS: f64 = 0.5;
+/// What is kept of the song on its way to being measured: more than a second at any rate.
+const CAPTURE_FRAMES: usize = 1 << 18;
+/// The most of a song that is measured, and what is enough of it once the song stops.
+const MOST_SECONDS: usize = 60;
+const ENOUGH_SECONDS: usize = 3;
+const CHUNK: usize = 256;
 
 struct Track {
     sample: Option<Arc<os_engine::sample::Sample>>,
@@ -66,31 +66,34 @@ struct Track {
     revision: u64,
 }
 
-struct ProcessorBox {
-    processor: Option<MatchProcessor>,
+/// The match as it is played, and the song without it, as late as with it.
+struct Voice {
+    after: MatchProcessor,
+    before: MatchProcessor,
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct MatchInfo {
-    pub(crate) reference: Option<Measurement>,
-    pub(crate) mix: Option<Measurement>,
-    pub(crate) curve: Option<MatchCurve>,
-    pub(crate) width_gain: f64,
-    pub(crate) loudness_gain_db: f64,
-    pub(crate) after_loudness: Option<f64>,
-    pub(crate) latency: u32,
-}
+/// None: the song passes as it is.
+struct ProcessorBox(Option<Voice>);
 
-impl Default for MatchInfo {
-    fn default() -> Self {
-        Self {
-            reference: None,
-            mix: None,
-            curve: None,
-            width_gain: 1.0,
-            loudness_gain_db: 0.0,
-            after_loudness: None,
-            latency: 0,
+impl ProcessorBox {
+    fn latency(&self) -> u32 {
+        self.0.as_ref().map_or(0, |voice| voice.after.latency_samples())
+    }
+
+    /// `sides` through the match. `before`: how much of the song without it is heard instead, at the block's start and
+    /// by how much more with each frame; `spare` holds that one meanwhile.
+    fn play(&mut self, sides: [&mut [f32]; 2], spare: [&mut [f32]; 2], before: Option<(f32, f32)>) {
+        let Some(voice) = &mut self.0 else { return };
+        let ([left, right], [spare_left, spare_right]) = (sides, spare);
+        let Some((from, step)) = before else { return voice.after.process(left, right) };
+        spare_left.copy_from_slice(left);
+        spare_right.copy_from_slice(right);
+        voice.after.process(left, right);
+        voice.before.process(spare_left, spare_right);
+        for (side, spare) in [(left, spare_left), (right, spare_right)] {
+            for (i, (x, b)) in side.iter_mut().zip(spare).enumerate() {
+                *x += (*b - *x) * (from + step * i as f32).clamp(0.0, 1.0);
+            }
         }
     }
 }
@@ -114,10 +117,23 @@ pub(crate) struct SharedRef {
     capture_left: Box<[AtomicU32]>,
     capture_right: Box<[AtomicU32]>,
     capture_written: AtomicU64,
-    pub(crate) info: Mutex<MatchInfo>,
-    saved_state: Mutex<Option<MatchState>>,
-    monitor_before_gain: AtomicU32,
-    monitor_after_gain: AtomicU32,
+    /// The reference as measured, the mix as measured, and the match between them: there is one only after the mix has
+    /// been measured at the user's word, and it stays as it is until the next time.
+    pub(crate) reference: Mutex<Option<Measurement>>,
+    mix: Mutex<Option<Measurement>>,
+    pub(crate) held: Mutex<Option<MatchResult>>,
+    held_revision: AtomicU64,
+    /// Another reference was chosen: what is known of the mix is matched to it.
+    rematch: AtomicBool,
+    pub(crate) measuring: AtomicBool,
+    /// How often it was asked for, and where in what is captured the last time began.
+    asked: AtomicU64,
+    measure_from: AtomicU64,
+    pub(crate) seconds: AtomicU32,
+    /// Why the mix could not be measured.
+    pub(crate) notice: Mutex<String>,
+    pub(crate) latency: AtomicU32,
+    built: Mutex<Option<(MatchSettings, bool, u64, u32)>>,
     pending_proc: AtomicPtr<ProcessorBox>,
     retired_proc: AtomicPtr<ProcessorBox>,
 }
@@ -146,39 +162,121 @@ impl SharedRef {
             capture_left,
             capture_right,
             capture_written: AtomicU64::new(0),
-            info: Mutex::new(MatchInfo::default()),
-            saved_state: Mutex::new(None),
-            monitor_before_gain: AtomicU32::new(1.0f32.to_bits()),
-            monitor_after_gain: AtomicU32::new(1.0f32.to_bits()),
+            reference: Mutex::new(None),
+            mix: Mutex::new(None),
+            held: Mutex::new(None),
+            held_revision: AtomicU64::new(0),
+            rematch: AtomicBool::new(false),
+            measuring: AtomicBool::new(false),
+            asked: AtomicU64::new(0),
+            measure_from: AtomicU64::new(0),
+            seconds: AtomicU32::new(0),
+            notice: Mutex::new(String::new()),
+            latency: AtomicU32::new(0),
+            built: Mutex::new(None),
             pending_proc: AtomicPtr::new(std::ptr::null_mut()),
             retired_proc: AtomicPtr::new(std::ptr::null_mut()),
         }
     }
 
     pub(crate) fn request(&self, path: String, undo: bool) {
-        let mut old = self.path.lock().unwrap();
         if undo {
-            let patch = serde_json::json!({"fields":{"reference_path":serde_json::to_string(&*old).unwrap()}}).to_string();
-            let mut q = self.edits.lock().unwrap();
-            if q.len() >= 128 {
-                q.remove(0);
-            }
-            q.push(patch);
-        }
-        if let Ok(mut saved) = self.saved_state.lock() {
-            if saved
-                .as_ref()
-                .is_some_and(|state| state.reference_path != path)
-            {
-                *saved = None;
+            self.remember();
+            self.rematch.store(true, Ordering::Release);
+            if path.is_empty() {
+                *self.mix.lock().unwrap() = None;
             }
         }
-        *old = path;
+        *self.path.lock().unwrap() = path;
         self.listen.store(false, Ordering::Release);
         self.bypass.store(false, Ordering::Release);
         self.ready.store(false, Ordering::Release);
         self.revision.fetch_add(1, Ordering::AcqRel);
         *self.message.lock().unwrap() = "Loading reference…".into();
+    }
+
+    /// The reference and the match as they are now, for one step of undo.
+    fn remember(&self) {
+        let patch = serde_json::json!({ "fields": self.fields() }).to_string();
+        let mut edits = self.edits.lock().unwrap();
+        if edits.len() >= 128 {
+            edits.remove(0);
+        }
+        edits.push(patch);
+    }
+
+    fn fields(&self) -> BTreeMap<String, String> {
+        let held = self.held.lock().unwrap().as_ref().map(MatchResult::to_json);
+        BTreeMap::from([
+            ("reference_path".into(), serde_json::to_string(&*self.path.lock().unwrap()).unwrap()),
+            ("match_state".into(), serde_json::to_string(&held).unwrap()),
+        ])
+    }
+
+    fn hold(&self, result: Option<MatchResult>) {
+        let mut held = self.held.lock().unwrap();
+        if *held != result {
+            *held = result;
+            self.held_revision.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    /// Listens to the mix from now on; it ends by itself once the song stops, or at a second call.
+    pub(crate) fn measure(&self) {
+        if self.measuring.load(Ordering::Acquire) {
+            return self.measuring.store(false, Ordering::Release);
+        }
+        self.notice.lock().unwrap().clear();
+        self.listen.store(false, Ordering::Release);
+        self.seconds.store(0, Ordering::Release);
+        self.measure_from.store(self.capture_written.load(Ordering::Acquire), Ordering::Release);
+        self.measuring.store(true, Ordering::Release);
+        self.asked.fetch_add(1, Ordering::AcqRel);
+    }
+
+    fn measured(&self, left: &[f32], right: &[f32], rate: u32) {
+        match matching::measure(left, right, rate) {
+            Ok(mix) => {
+                let result = self.reference.lock().unwrap().as_ref().map(|reference| MatchResult::between(&mix, reference));
+                *self.mix.lock().unwrap() = Some(mix);
+                if result.is_some() {
+                    self.remember();
+                    self.hold(result);
+                }
+            }
+            Err(e) => *self.notice.lock().unwrap() = e.to_string(),
+        }
+    }
+
+    /// Builds the match for the settings as they are now, unless it is there already. It allocates: never on the audio
+    /// thread of a song that plays.
+    fn refresh(&self, fx: &FxParams) {
+        let rate = self.rate.load(Ordering::Acquire);
+        let on = |k: usize| fx.v(k) != 0;
+        let settings = MatchSettings {
+            amount_percent: fx.v(4),
+            balance: on(5),
+            width: on(6),
+            loudness: on(7),
+            phase: if on(8) { Phase::Linear } else { Phase::Minimum },
+        };
+        let mut built = self.built.lock().unwrap();
+        let held = self.held.lock().unwrap();
+        let key = (settings, on(3), self.held_revision.load(Ordering::Acquire), rate);
+        if *built == Some(key) || !(8_000..=192_000).contains(&rate) {
+            return;
+        }
+        let next = ProcessorBox(held.as_ref().map(|held| Voice {
+            after: MatchProcessor::new(held, &settings, rate),
+            // With Level match it is as loud as the match, so that louder is not taken for better.
+            before: MatchProcessor::new(held, &MatchSettings { balance: false, width: false, loudness: settings.loudness && on(3), ..settings }, rate),
+        }));
+        self.latency.store(next.latency(), Ordering::Release);
+        *built = Some(key);
+        let old = self.pending_proc.swap(Box::into_raw(Box::new(next)), Ordering::AcqRel);
+        if !old.is_null() {
+            drop(unsafe { Box::from_raw(old) });
+        }
     }
 
     #[cfg(test)]
@@ -195,15 +293,6 @@ impl SharedRef {
         }
     }
 
-    fn publish_proc(&self, processor: Option<MatchProcessor>) {
-        let next = Box::into_raw(Box::new(ProcessorBox { processor }));
-        let old = self.pending_proc.swap(next, Ordering::AcqRel);
-        if !old.is_null() {
-            unsafe {
-                drop(Box::from_raw(old));
-            }
-        }
-    }
 }
 
 impl Drop for SharedRef {
@@ -226,80 +315,28 @@ unsafe impl Params for RefParams {
     }
     fn serialize_fields(&self) -> BTreeMap<String, String> {
         let mut f = self.fx.serialize_fields();
-        let path = self.shared.path.lock().unwrap().clone();
-        f.insert(
-            "reference_path".into(),
-            serde_json::to_string(&path).unwrap(),
-        );
-        let curve = {
-            let info = self.shared.info.lock().unwrap();
-            info.curve
-        }
-        .or_else(|| {
-            self.shared
-                .saved_state
-                .lock()
-                .unwrap()
-                .as_ref()
-                .map(|state| state.curve)
-        })
-        .unwrap_or_else(MatchCurve::flat);
-        let phase = if self.fx.v(8) == 0 {
-            Phase::Minimum
-        } else {
-            Phase::Linear
-        };
-        let state = MatchState {
-            reference_path: path,
-            curve,
-            phase,
-        };
-        f.insert(
-            "match_state".into(),
-            serde_json::to_string(&state.to_json()).unwrap(),
-        );
+        f.extend(self.shared.fields());
         f
     }
     fn deserialize_fields(&self, f: &BTreeMap<String, String>) {
         self.fx.deserialize_fields(f);
-        let saved = f
+        // The match of a project is played as it was saved, whatever has become of the reference's file.
+        let held = f
             .get("match_state")
-            .and_then(|s| serde_json::from_str::<String>(s).ok())
-            .and_then(|json| MatchState::from_json(&json));
-        let path_from_state = saved.as_ref().map(|state| state.reference_path.clone());
-        if let Some(state) = saved {
-            let phase = match state.phase {
-                Phase::Minimum => 0,
-                Phase::Linear => 1,
-            };
-            if self.fx.v(8) != phase {
-                self.fx
-                    .live
-                    .set(self.fx.p[8].as_ptr(), if phase == 0 { 0.0 } else { 1.0 });
-            }
-            *self.shared.saved_state.lock().unwrap() = Some(state);
-        }
+            .and_then(|s| serde_json::from_str::<Option<String>>(s).ok().flatten())
+            .and_then(|json| MatchResult::from_json(&json));
+        *self.shared.mix.lock().unwrap() = held.as_ref().map(|held| held.mix.clone());
+        self.shared.rematch.store(false, Ordering::Release);
+        self.shared.hold(held);
+        self.shared.refresh(&self.fx);
         let path = f
             .get("reference_path")
             .and_then(|s| serde_json::from_str::<String>(s).ok())
-            .or(path_from_state)
             .filter(|s| s.len() < 32768)
             .unwrap_or_default();
-        if !path.is_empty() {
+        if path != *self.shared.path.lock().unwrap() {
             self.shared.request(path, false);
         }
-    }
-}
-
-fn dummy_measurement() -> Measurement {
-    Measurement {
-        bands: BAND_CENTERS_HZ.map(|center_hz| Band {
-            center_hz,
-            level_db: -200.0,
-            width: 0.0,
-        }),
-        loudness_lufs: -20.0,
-        crest_db: 0.0,
     }
 }
 
@@ -307,7 +344,13 @@ pub struct Reference {
     pub(crate) params: Arc<RefParams>,
     worker: Option<JoinHandle<()>>,
     track: Option<Box<Track>>,
-    active_proc: Option<Box<ProcessorBox>>,
+    now: Box<ProcessorBox>,
+    /// The match that takes over, and how many frames it has heard.
+    next: Option<Box<ProcessorBox>>,
+    heard: usize,
+    /// How much of the song without the match is heard.
+    before: f32,
+    scratch: Box<[[f32; CHUNK]; 4]>,
     meters: Option<[EbuR128; 2]>,
     rate: u32,
     pub(crate) offline: bool,
@@ -322,7 +365,6 @@ pub struct Reference {
     capture_pos: usize,
     capture_count: u64,
     last_reported_latency: u32,
-    active_latency: u32,
 }
 
 impl Default for Reference {
@@ -336,13 +378,8 @@ impl Default for Reference {
         let worker_fx = params.fx.clone();
         let worker = thread::spawn(move || {
             let mut seen_rev = 0u64;
-            let mut ref_meas: Option<Measurement> = None;
-            let mut mix_meas: Option<Measurement> = None;
-            let mut mix_rev = 0u64;
-            let mut ref_rev = 0u64;
-            let mut last_written = 0u64;
-            let mut last_rate = 0u32;
-            let mut last_key: Option<(MatchSettings, Option<MatchCurve>, u64, u64, u32)> = None;
+            let (mut left, mut right) = (Vec::<f32>::new(), Vec::<f32>::new());
+            let (mut asked, mut listening, mut read, mut moved) = (0u64, false, 0u64, Instant::now());
             while !worker_shared.stop.load(Ordering::Acquire) {
                 SharedRef::reclaim(&worker_shared.retired_track);
                 SharedRef::reclaim(&worker_shared.retired_proc);
@@ -388,12 +425,6 @@ impl Default for Reference {
                             Ok((sample, peak, measured, msg)) => (sample, peak, measured, msg),
                             Err(e) => (None, 0.0, None, e),
                         };
-                        if let Some(measurement) = &measured {
-                            ref_meas = Some(measurement.clone());
-                        } else {
-                            ref_meas = None;
-                        }
-                        ref_rev += 1;
                         let old = worker_shared.pending_track.swap(
                             Box::into_raw(Box::new(Track {
                                 sample: data,
@@ -407,143 +438,51 @@ impl Default for Reference {
                                 drop(Box::from_raw(old));
                             }
                         }
-                        {
-                            let mut info = worker_shared.info.lock().unwrap();
-                            info.reference = ref_meas.clone();
+                        if worker_shared.rematch.swap(false, Ordering::AcqRel) {
+                            let mix = worker_shared.mix.lock().unwrap();
+                            worker_shared.hold(mix.as_ref().zip(measured.as_ref()).map(|(mix, reference)| MatchResult::between(mix, reference)));
                         }
+                        *worker_shared.reference.lock().unwrap() = measured;
                         *worker_shared.message.lock().unwrap() = msg;
                     }
                     seen_rev = revision;
                 }
-                let rate = worker_shared.rate.load(Ordering::Acquire).clamp(8_000, 192_000);
-                if rate != last_rate {
-                    last_rate = rate;
-                    last_written = 0;
-                    last_key = None;
+                let rate = worker_shared.rate.load(Ordering::Acquire).clamp(8_000, 192_000) as usize;
+                let now_asked = worker_shared.asked.load(Ordering::Acquire);
+                if std::mem::replace(&mut asked, now_asked) != now_asked {
+                    listening = true;
+                    left.clear();
+                    right.clear();
+                    read = worker_shared.measure_from.load(Ordering::Acquire);
+                    moved = Instant::now();
                 }
-                let written = worker_shared.capture_written.load(Ordering::Acquire);
-                if written < last_written {
-                    last_written = 0;
-                }
-                let min_advance = (rate as f64 * MIN_CAPTURE_SECONDS) as u64;
-                if written >= last_written.saturating_add(min_advance)
-                    && written >= min_advance
-                {
-                    last_written = written;
-                    let len = written.min(CAPTURE_FRAMES as u64) as usize;
-                    let start = if written >= CAPTURE_FRAMES as u64 {
-                        (written % CAPTURE_FRAMES as u64) as usize
-                    } else {
-                        0
-                    };
-                    let mut left = Vec::with_capacity(len);
-                    let mut right = Vec::with_capacity(len);
-                    for i in 0..len {
-                        let slot = (start + i) % CAPTURE_FRAMES;
-                        left.push(f32::from_bits(
-                            worker_shared.capture_left[slot].load(Ordering::Relaxed),
-                        ));
-                        right.push(f32::from_bits(
-                            worker_shared.capture_right[slot].load(Ordering::Relaxed),
-                        ));
+                if listening {
+                    // Read first: what was written until it ended is taken along.
+                    let ended = !worker_shared.measuring.load(Ordering::Acquire);
+                    let written = worker_shared.capture_written.load(Ordering::Acquire);
+                    // The song's rate has changed and the count begun again; or this thread was held up for longer than
+                    // the store lasts, and what was written over is left out.
+                    read = read.min(written).max(written.saturating_sub(CAPTURE_FRAMES as u64 / 2));
+                    if written > read {
+                        moved = Instant::now();
                     }
-                    if let Ok(measured) = matching::measure(&left, &right, rate) {
-                        mix_meas = Some(measured);
-                        mix_rev += 1;
-                    }
-                }
-                let settings = MatchSettings {
-                    amount_percent: worker_fx.v(4),
-                    balance: worker_fx.v(5) != 0,
-                    width: worker_fx.v(6) != 0,
-                    loudness: worker_fx.v(7) != 0,
-                    phase: if worker_fx.v(8) == 0 {
-                        Phase::Minimum
-                    } else {
-                        Phase::Linear
-                    },
-                };
-                let fresh_curve = match (&mix_meas, &ref_meas) {
-                    (Some(mix), Some(reference)) => Some(MatchCurve::between(mix, reference)),
-                    _ => None,
-                };
-                let saved_curve = worker_shared
-                    .saved_state
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .map(|state| state.curve);
-                let effective_curve = fresh_curve.or(saved_curve);
-                let key = (settings, effective_curve, mix_rev, ref_rev, rate);
-                if last_key != Some(key) {
-                    let dummy = dummy_measurement();
-                    let (proc_mix, proc_ref) = match (&mix_meas, &ref_meas) {
-                        (Some(mix), Some(reference)) => (mix, reference),
-                        _ => (&dummy, &dummy),
-                    };
-                    let processor = effective_curve.map(|curve| {
-                        MatchProcessor::from_curve(&curve, proc_mix, proc_ref, &settings, rate)
-                    });
-                    let latency = processor.as_ref().map_or(0, MatchProcessor::latency_samples);
-                    let amount = f64::from(settings.amount_percent.clamp(0, 100)) / 100.0;
-                    let width_gain = if settings.width {
-                        let full = matching::width_side_gain(proc_mix, proc_ref);
-                        1.0 + (full - 1.0) * amount
-                    } else {
-                        1.0
-                    };
-                    let loudness_gain_db = if settings.loudness
-                        && proc_mix.loudness_lufs.is_finite()
-                        && proc_ref.loudness_lufs.is_finite()
+                    let heard = |side: &[AtomicU32], k: u64| f32::from_bits(side[k as usize % CAPTURE_FRAMES].load(Ordering::Relaxed));
+                    left.extend((read..written).map(|k| heard(&worker_shared.capture_left, k)));
+                    right.extend((read..written).map(|k| heard(&worker_shared.capture_right, k)));
+                    read = written;
+                    worker_shared.seconds.store((left.len() / rate) as u32, Ordering::Release);
+                    if left.len() >= MOST_SECONDS * rate
+                        || left.len() >= ENOUGH_SECONDS * rate && moved.elapsed() > Duration::from_millis(400)
                     {
-                        (proc_ref.loudness_lufs - proc_mix.loudness_lufs).clamp(-18.0, 18.0) * amount
-                    } else {
-                        0.0
-                    };
-                    let after_loudness = mix_meas.as_ref().map(|mix| {
-                        if settings.loudness && ref_meas.is_some() {
-                            mix.loudness_lufs
-                                + (proc_ref.loudness_lufs - proc_mix.loudness_lufs).clamp(-18.0, 18.0)
-                                    * amount
-                        } else {
-                            mix.loudness_lufs
-                        }
-                    });
-                    let (before_gain, after_gain) = match (&mix_meas, &ref_meas) {
-                        (Some(mix), Some(reference))
-                            if mix.loudness_lufs.is_finite() && reference.loudness_lufs.is_finite() =>
-                        {
-                            let before_db =
-                                (reference.loudness_lufs - mix.loudness_lufs).clamp(-18.0, 18.0);
-                            let after_lufs = after_loudness.unwrap_or(mix.loudness_lufs);
-                            let after_db =
-                                (reference.loudness_lufs - after_lufs).clamp(-18.0, 18.0);
-                            (
-                                10f64.powf(before_db / 20.0) as f32,
-                                10f64.powf(after_db / 20.0) as f32,
-                            )
-                        }
-                        _ => (1.0, 1.0),
-                    };
-                    worker_shared
-                        .monitor_before_gain
-                        .store(before_gain.to_bits(), Ordering::Release);
-                    worker_shared
-                        .monitor_after_gain
-                        .store(after_gain.to_bits(), Ordering::Release);
-                    {
-                        let mut info = worker_shared.info.lock().unwrap();
-                        info.reference = ref_meas.clone();
-                        info.mix = mix_meas.clone();
-                        info.curve = effective_curve;
-                        info.width_gain = width_gain;
-                        info.loudness_gain_db = loudness_gain_db;
-                        info.after_loudness = after_loudness;
-                        info.latency = latency;
+                        worker_shared.measuring.store(false, Ordering::Release);
                     }
-                    worker_shared.publish_proc(processor);
-                    last_key = Some(key);
+                    if ended {
+                        listening = false;
+                        worker_shared.measured(&left, &right, rate as u32);
+                        (left, right) = (Vec::new(), Vec::new());
+                    }
                 }
+                worker_shared.refresh(&worker_fx);
                 thread::sleep(Duration::from_millis(10));
             }
         });
@@ -551,7 +490,11 @@ impl Default for Reference {
             params,
             worker: Some(worker),
             track: None,
-            active_proc: None,
+            now: Box::new(ProcessorBox(None)),
+            next: None,
+            heard: 0,
+            before: 0.,
+            scratch: Box::new([[0.; CHUNK]; 4]),
             meters: None,
             rate: 48_000,
             offline: false,
@@ -566,7 +509,6 @@ impl Default for Reference {
             capture_pos: 0,
             capture_count: 0,
             last_reported_latency: 0,
-            active_latency: 0,
         }
     }
 }
@@ -577,7 +519,6 @@ impl Drop for Reference {
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
-        self.active_proc = None;
         SharedRef::reclaim(&self.params.shared.pending_proc);
         SharedRef::reclaim(&self.params.shared.retired_proc);
     }
@@ -610,6 +551,13 @@ impl Reference {
             os_dsp::resample::Quality::Table,
             &mut [0.; 32],
         );
+        // The first block has the match already, in a render as in a song that plays.
+        self.params.shared.refresh(&self.params.fx);
+        self.next = None;
+        let built = self.params.shared.pending_proc.swap(std::ptr::null_mut(), Ordering::AcqRel);
+        if !built.is_null() {
+            self.now = unsafe { Box::from_raw(built) };
+        }
         self.reset();
     }
     fn reset_measure(&mut self) {
@@ -643,54 +591,70 @@ impl Reference {
             .capture_written
             .store(count, Ordering::Release);
     }
-    pub(crate) fn audio(&mut self, l: &mut [f32], r: &mut [f32], playing: bool, pos: Option<i64>) {
-        self.capture(l, r);
+    /// The song through the match. A new one hears it for as long as its filter is and then comes in over 20 ms, so
+    /// that no knob clicks.
+    fn matched(&mut self, l: &mut [f32], r: &mut [f32], live: bool) {
         let shared = &self.params.shared;
-        if shared.retired_proc.load(Ordering::Acquire).is_null() {
-            let ptr = shared.pending_proc.swap(std::ptr::null_mut(), Ordering::AcqRel);
-            if !ptr.is_null() {
-                let next = unsafe { Box::from_raw(ptr) };
-                if let Some(old) = self.active_proc.replace(next) {
-                    shared
-                        .retired_proc
-                        .store(Box::into_raw(old), Ordering::Release);
+        if self.next.is_none() && shared.retired_proc.load(Ordering::Acquire).is_null() {
+            let built = shared.pending_proc.swap(std::ptr::null_mut(), Ordering::AcqRel);
+            if !built.is_null() {
+                self.next = Some(unsafe { Box::from_raw(built) });
+                self.heard = 0;
+            }
+        }
+        if self.now.0.is_none() && self.next.as_ref().is_none_or(|next| next.0.is_none()) {
+            if let Some(next) = self.next.take() {
+                shared.retired_proc.store(Box::into_raw(next), Ordering::Release);
+            }
+            return;
+        }
+        let want = live && shared.bypass.load(Ordering::Relaxed);
+        let step = if want { 1. } else { -1. } / (0.01 * self.rate as f32);
+        // Both are kept going while they can be compared.
+        let compared = live && (shared.page.load(Ordering::Relaxed) == 1 || want || self.before > 0.);
+        let fade = self.rate as usize / 50;
+        for (l, r) in l.chunks_mut(CHUNK).zip(r.chunks_mut(CHUNK)) {
+            let n = l.len();
+            let [next_left, next_right, a, b] = &mut *self.scratch;
+            let (next_left, next_right) = (&mut next_left[..n], &mut next_right[..n]);
+            let before = compared.then_some((self.before, step));
+            if self.next.is_some() {
+                next_left.copy_from_slice(l);
+                next_right.copy_from_slice(r);
+            }
+            self.now.play([&mut *l, &mut *r], [&mut a[..n], &mut b[..n]], before);
+            if let Some(next) = &mut self.next {
+                next.play([&mut *next_left, &mut *next_right], [&mut a[..n], &mut b[..n]], before);
+                let warm = next.0.as_ref().map_or(0, |voice| voice.after.warm_up());
+                for (side, next) in [(l, next_left), (r, next_right)] {
+                    for (i, (x, new)) in side.iter_mut().zip(next).enumerate() {
+                        let come = (self.heard + i).saturating_sub(warm) as f32 / fade as f32;
+                        *x += (*new - *x) * come.min(1.);
+                    }
+                }
+                self.heard += n;
+                if self.heard >= warm + fade && let Some(next) = self.next.take() {
+                    let old = std::mem::replace(&mut self.now, next);
+                    shared.retired_proc.store(Box::into_raw(old), Ordering::Release);
                 }
             }
+            self.before = (self.before + step * n as f32).clamp(0., 1.);
         }
-        self.active_latency = self
-            .active_proc
-            .as_ref()
-            .and_then(|boxed| boxed.processor.as_ref())
-            .map_or(0, MatchProcessor::latency_samples);
+    }
+
+    pub(crate) fn audio(&mut self, l: &mut [f32], r: &mut [f32], playing: bool, pos: Option<i64>) {
         let live = !self.offline && !exporting();
-        let page = shared.page.load(Ordering::Relaxed);
-        let listening = shared.listen.load(Ordering::Relaxed);
-        let bypass_live = live && shared.bypass.load(Ordering::Relaxed);
-        if !bypass_live {
-            if let Some(processor) = self
-                .active_proc
-                .as_mut()
-                .and_then(|boxed| boxed.processor.as_mut())
-            {
-                processor.process(l, r);
-            }
+        if !live {
+            // A render goes faster than the thread that builds, and may wait for it.
+            self.params.shared.refresh(&self.params.fx);
+        } else if playing && self.params.shared.measuring.load(Ordering::Acquire) {
+            self.capture(l, r);
         }
+        self.matched(l, r, live);
         if !live {
             return;
         }
-        if page == 1 && !listening {
-            let gain = f32::from_bits(if bypass_live {
-                shared.monitor_before_gain.load(Ordering::Relaxed)
-            } else {
-                shared.monitor_after_gain.load(Ordering::Relaxed)
-            });
-            if gain.is_finite() && (gain - 1.0).abs() > 1e-6 {
-                for i in 0..l.len().min(r.len()) {
-                    l[i] *= gain;
-                    r[i] *= gain;
-                }
-            }
-        }
+        let shared = &self.params.shared;
         if self.blend < 1e-6 && shared.retired_track.load(Ordering::Acquire).is_null() {
             let ptr = shared.pending_track.swap(std::ptr::null_mut(), Ordering::AcqRel);
             if !ptr.is_null() {
@@ -728,7 +692,7 @@ impl Reference {
             .shared
             .invalid_range
             .store(valid.is_some() && range.is_none(), Ordering::Relaxed);
-        let match_on = self.params.fx.v(3) != 0 && page != 1;
+        let match_on = self.params.fx.v(3) != 0;
         let listen = self.params.shared.listen.load(Ordering::Acquire);
         let trim = 10f32.powf(self.params.fx.v(2) as f32 / 200.);
         let limit = self
@@ -861,8 +825,8 @@ impl Plugin for Reference {
         }
         self.offline = c.process_mode == ProcessMode::Offline;
         self.prepare(c.sample_rate.round() as u32);
-        self.last_reported_latency = 0;
-        ctx.set_latency_samples(0);
+        self.last_reported_latency = self.now.latency();
+        ctx.set_latency_samples(self.last_reported_latency);
         true
     }
     fn reset(&mut self) {
@@ -872,10 +836,9 @@ impl Plugin for Reference {
         self.target = 1.;
         self.last_end = None;
         self.fallback = 0;
-        if let Some(boxed) = &mut self.active_proc {
-            if let Some(processor) = &mut boxed.processor {
-                processor.reset();
-            }
+        for voice in [Some(&mut self.now), self.next.as_mut()].into_iter().flatten().filter_map(|one| one.0.as_mut()) {
+            voice.after.reset();
+            voice.before.reset();
         }
     }
     fn process(
@@ -892,9 +855,10 @@ impl Plugin for Reference {
             let (l, r) = ch.split_at_mut(1);
             self.audio(l[0], r[0], playing, pos);
         }
-        if self.active_latency != self.last_reported_latency {
-            self.last_reported_latency = self.active_latency;
-            ctx.set_latency_samples(self.active_latency);
+        let latency = self.now.latency();
+        if latency != self.last_reported_latency {
+            self.last_reported_latency = latency;
+            ctx.set_latency_samples(latency);
         }
         ProcessStatus::KeepAlive
     }
@@ -963,6 +927,7 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lemon_small_fx::editor::Extension as _;
     use std::path::PathBuf;
     use std::sync::atomic::AtomicU64;
 
@@ -1071,132 +1036,309 @@ mod tests {
         assert!(!p.loaded());
     }
 
-    #[test]
-    fn matched_known_eq_comes_back_within_one_db_and_can_be_saved_without_audio() {
-        let (ref_l, ref_r) = noise(2.0, 17);
-        let (mut mix_l, mut mix_r) = (ref_l.clone(), ref_r.clone());
+    /// Plays `l` and `r` through it from the song's start, in blocks as a host has them.
+    fn play(p: &mut Reference, l: &[f32], r: &[f32]) -> (Vec<f32>, Vec<f32>) {
+        let (mut l, mut r) = (l.to_vec(), r.to_vec());
+        for (k, (l, r)) in l.chunks_mut(480).zip(r.chunks_mut(480)).enumerate() {
+            p.audio(l, r, true, Some(480 * k as i64));
+        }
+        (l, r)
+    }
+
+    fn load(p: &Reference, name: &str, l: &[f32], r: &[f32]) -> PathBuf {
+        let file = temp_wav(name, l, r, RATE);
+        p.params.shared.request(file.to_string_lossy().into_owned(), false);
+        wait_status(p, "Ready");
+        wait_until(|| p.params.shared.reference.lock().unwrap().is_some());
+        file
+    }
+
+    fn measure(p: &mut Reference, l: &[f32], r: &[f32]) -> MatchResult {
+        let before = p.params.shared.held_revision.load(Ordering::Acquire);
+        p.params.shared.measure();
+        play(p, l, r);
+        p.params.shared.measure();
+        wait_until(|| p.params.shared.held_revision.load(Ordering::Acquire) != before);
+        p.params.shared.held.lock().unwrap().clone().unwrap()
+    }
+
+    /// A reference, and the same song darker, narrower and quieter.
+    fn songs() -> [(Vec<f32>, Vec<f32>); 2] {
+        let (l, r) = noise(2.0, 17);
+        let (mut mix_l, mut mix_r): (Vec<f32>, Vec<f32>) =
+            l.iter().zip(&r).map(|(l, r)| ((l + r) * 0.25 + (l - r) * 0.18, (l + r) * 0.25 - (l - r) * 0.18)).unzip();
         for (f0, q, gain_db) in [(120.0, 0.7, 4.0), (4_000.0, 0.9, -3.0), (10_000.0, 1.2, 2.5)] {
             peaking(&mut mix_l, f0, q, gain_db);
             peaking(&mut mix_r, f0, q, gain_db);
         }
-        let reference_file = temp_wav("reference", &ref_l, &ref_r, RATE);
+        [(l, r), (mix_l, mix_r)]
+    }
+
+    #[test]
+    fn a_measured_mix_comes_near_the_reference_in_balance_width_and_loudness() {
+        let [(ref_l, ref_r), (mix_l, mix_r)] = songs();
         let mut p = Reference::default();
         p.prepare(RATE);
         set(&p, 4, 100);
-        p.params.shared.request(reference_file.to_string_lossy().into_owned(), false);
-        wait_status(&p, "Ready");
-        wait_until(|| p.params.shared.info.lock().unwrap().reference.is_some());
-        let mut pos = 0i64;
-        for chunk in 0..mix_l.len() / 512 {
-            let range = chunk * 512..(chunk + 1) * 512;
-            let (mut l, mut r) = (mix_l[range.clone()].to_vec(), mix_r[range.clone()].to_vec());
-            p.audio(&mut l, &mut r, true, Some(pos));
-            pos += 512;
+        load(&p, "near", &ref_l, &ref_r);
+        measure(&mut p, &mix_l, &mix_r);
+        p.prepare(RATE);
+        let (out_l, out_r) = play(&mut p, &mix_l, &mix_r);
+        let [reference, mix, matched] = [(&ref_l, &ref_r), (&mix_l, &mix_r), (&out_l, &out_r)].map(|(l, r)| matching::measure(l, r, RATE).unwrap());
+        let apart: Vec<f64> = (0..matching::BAND_COUNT)
+            .filter(|&b| (60.0..=14_000.0).contains(&matching::BAND_CENTERS_HZ[b]))
+            .map(|b| matched.bands[b].level_db - reference.bands[b].level_db)
+            .collect();
+        let mean = apart.iter().sum::<f64>() / apart.len() as f64;
+        assert!(apart.iter().all(|x| (x - mean).abs() < 1.0), "{apart:.2?}");
+        assert!((matched.loudness_lufs - reference.loudness_lufs).abs() < 0.5, "{} for {}", matched.loudness_lufs, reference.loudness_lufs);
+        assert!((mix.loudness_lufs - reference.loudness_lufs).abs() > 3.0);
+        let width = |m: &Measurement| m.bands[10..20].iter().map(|b| b.width).sum::<f64>() / 10.0;
+        assert!((width(&matched) - width(&reference)).abs() < 0.04 && width(&mix) < width(&reference) - 0.1, "{} {} {}", width(&mix), width(&matched), width(&reference));
+    }
+
+    /// Songs from before the Match page have a reference to compare with, and stay as they are.
+    #[test]
+    fn a_reference_alone_changes_nothing() {
+        let [(ref_l, ref_r), (mix_l, mix_r)] = songs();
+        let mut p = Reference::default();
+        p.prepare(RATE);
+        load(&p, "alone", &ref_l, &ref_r);
+        for page in [0, 1] {
+            p.params.shared.page.store(page, Ordering::Relaxed);
+            assert_eq!(play(&mut p, &mix_l, &mix_r), (mix_l.clone(), mix_r.clone()), "page {page}");
         }
-        wait_until(|| {
-            let info = p.params.shared.info.lock().unwrap();
-            info.mix.is_some() && info.curve.is_some() && info.latency > 0
-        });
-        let mut out_l = Vec::new();
-        let mut out_r = Vec::new();
-        let mut pos = 0i64;
-        for chunk in 0..mix_l.len() / 512 {
-            let range = chunk * 512..(chunk + 1) * 512;
-            let (mut l, mut r) = (mix_l[range.clone()].to_vec(), mix_r[range.clone()].to_vec());
-            p.audio(&mut l, &mut r, true, Some(pos));
-            out_l.extend_from_slice(&l);
-            out_r.extend_from_slice(&r);
-            pos += 512;
-        }
-        let reference = matching::measure(&ref_l, &ref_r, RATE).unwrap();
-        let matched = matching::measure(&out_l, &out_r, RATE).unwrap();
-        for band in 0..matching::BAND_COUNT {
-            let hz = matching::BAND_CENTERS_HZ[band];
-            if (60.0..=14_000.0).contains(&hz) {
-                let diff = matched.bands[band].level_db - reference.bands[band].level_db;
-                assert!(diff.abs() < 1.0, "{hz} Hz: {diff:+.2} dB");
-            }
-        }
+        assert_eq!((p.now.latency(), p.params.shared.latency.load(Ordering::Relaxed)), (0, 0));
+        assert_eq!(p.params.serialize_fields()["match_state"], "null");
+    }
+
+    #[test]
+    fn a_match_stays_while_the_song_goes_on_until_the_mix_is_measured_again() {
+        let [(ref_l, ref_r), (mix_l, mix_r)] = songs();
+        let mut p = Reference::default();
+        p.prepare(RATE);
+        load(&p, "stays", &ref_l, &ref_r);
+        let held = measure(&mut p, &mix_l, &mix_r);
+        play(&mut p, &ref_r, &mix_l);
+        thread::sleep(Duration::from_millis(60));
+        assert_eq!(p.params.shared.held.lock().unwrap().as_ref(), Some(&held));
+        assert_ne!(measure(&mut p, &ref_r, &mix_l), held);
+        // The step before is one undo away, and clearing the reference takes the match along.
+        assert_eq!(p.params.shared.edits.lock().unwrap().len(), 2);
+        p.params.shared.request(String::new(), true);
+        wait_until(|| p.params.shared.held.lock().unwrap().is_none());
+        assert!(p.params.shared.edits.lock().unwrap().last().unwrap().contains("curve_db"));
+    }
+
+    /// A project opened anew has the match from its first sample, in a render too and with the reference's file gone.
+    #[test]
+    fn a_saved_match_plays_the_same_from_the_first_sample_without_the_file() {
+        let [(ref_l, ref_r), (mix_l, mix_r)] = songs();
+        let mut p = Reference::default();
+        p.prepare(RATE);
+        set(&p, 4, 80);
+        let file = load(&p, "saved", &ref_l, &ref_r);
+        measure(&mut p, &mix_l, &mix_r);
         let fields = p.params.serialize_fields();
-        let saved = fields.get("match_state").expect("curve saved");
-        assert!(saved.contains("reference"));
-        assert!(saved.len() < 4_096);
-        let mut q = Reference::default();
-        q.params.deserialize_fields(&fields);
-        let restored = q.params.shared.saved_state.lock().unwrap().clone().unwrap();
-        assert_eq!(restored.reference_path, reference_file.to_string_lossy());
-        assert!(restored.curve.gain_db.iter().any(|g| g.abs() > 0.01));
-        assert!(q.params.shared.path.lock().unwrap().ends_with(".wav"));
+        assert!(fields.values().map(String::len).sum::<usize>() < 4_096);
+        std::fs::remove_file(&file).unwrap();
+        p.prepare(RATE);
+        let heard = play(&mut p, &mix_l, &mix_r);
+        assert_ne!(heard.0, mix_l);
+        for offline in [false, true] {
+            let mut q = Reference::default();
+            q.params.deserialize_fields(&fields);
+            set(&q, 4, 80);
+            q.offline = offline;
+            q.prepare(RATE);
+            assert!(play(&mut q, &mix_l, &mix_r) == heard, "offline {offline}");
+            wait_status(&q, "Missing");
+            assert!(q.params.shared.held.lock().unwrap().is_some());
+        }
+    }
+
+    /// Turning Amount, switching and going back to the song without the match: a pure tone stays without a click.
+    #[test]
+    fn no_control_clicks() {
+        let [(ref_l, ref_r), (mix_l, mix_r)] = songs();
+        let mut p = Reference::default();
+        p.prepare(RATE);
+        load(&p, "clicks", &ref_l, &ref_r);
+        measure(&mut p, &mix_l, &mix_r);
+        p.params.shared.page.store(1, Ordering::Relaxed);
+        p.prepare(RATE);
+        let tone: Vec<f32> = (0..96_000).map(|i| (std::f64::consts::TAU * 440.0 * i as f64 / RATE as f64).sin() as f32 * 0.2).collect();
+        let (mut l, mut r) = (tone.clone(), tone);
+        for (k, (l, r)) in l.chunks_mut(480).zip(r.chunks_mut(480)).enumerate() {
+            match k {
+                20 => set(&p, 4, 100),
+                40 => set(&p, 4, 0),
+                60 => set(&p, 5, 0),
+                80 => set(&p, 7, 0),
+                100 | 140 => p.params.shared.bypass.store(k == 100, Ordering::Relaxed),
+                120 => set(&p, 4, 100),
+                160 => p.params.shared.hold(None),
+                _ => {}
+            }
+            p.params.shared.refresh(&p.params.fx);
+            SharedRef::reclaim(&p.params.shared.retired_proc);
+            p.audio(l, r, true, Some(480 * k as i64));
+        }
+        assert!(p.next.is_none() && p.now.0.is_none(), "the last one has come and gone");
+        // A tone bends by at most this from one sample to the next; a step of a hundredth would be far over.
+        let most = 0.2 * 2.0 * (std::f32::consts::TAU * 440.0 / RATE as f32).powi(2);
+        let worst = l[2_000..].windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0, f32::max);
+        assert!(worst < 3.0 * most, "{worst} for {most}");
     }
 
     #[test]
     fn playing_does_not_allocate() {
-        let (ref_l, ref_r) = noise(1.0, 31);
-        let reference_file = temp_wav("alloc", &ref_l, &ref_r, RATE);
+        let [(ref_l, ref_r), (mix_l, mix_r)] = songs();
         let mut p = Reference::default();
         p.prepare(RATE);
-        p.params.shared.request(reference_file.to_string_lossy().into_owned(), false);
-        wait_status(&p, "Ready");
-        let mut pos = 0i64;
-        for chunk in 0..ref_l.len() / 512 {
-            let range = chunk * 512..(chunk + 1) * 512;
-            let (mut l, mut r) = (ref_l[range.clone()].to_vec(), ref_r[range.clone()].to_vec());
-            p.audio(&mut l, &mut r, true, Some(pos));
-            pos += 512;
-        }
-        wait_until(|| p.params.shared.info.lock().unwrap().curve.is_some());
-        let mut l = ref_l[..512].to_vec();
-        let mut r = ref_r[..512].to_vec();
+        load(&p, "alloc", &ref_l, &ref_r);
+        measure(&mut p, &mix_l, &mix_r);
+        p.params.shared.page.store(1, Ordering::Relaxed);
+        p.params.shared.measure();
+        let (mut l, mut r) = (mix_l[..24_000].to_vec(), mix_r[..24_000].to_vec());
         crate::test_support::no_alloc(|| {
-            p.audio(&mut l, &mut r, true, Some(pos));
+            for (k, (l, r)) in l.chunks_mut(480).zip(r.chunks_mut(480)).enumerate() {
+                p.audio(l, r, true, Some(480 * k as i64));
+            }
         });
     }
 
     #[test]
-    fn linear_phase_latency_matches_the_impulse() {
-        let (ref_l, ref_r) = noise(1.0, 23);
-        let reference_file = temp_wav("latency", &ref_l, &ref_r, RATE);
-        let mut p = Reference::default();
-        p.prepare(RATE);
-        set(&p, 4, 100);
-        set(&p, 6, 0); // Width off.
-        set(&p, 7, 1); // Loudness on, limiter active.
-        set(&p, 8, 1); // Linear phase.
-        p.params.shared.request(reference_file.to_string_lossy().into_owned(), false);
-        wait_status(&p, "Ready");
-        let mut pos = 0i64;
-        for chunk in 0..ref_l.len() / 512 {
-            let range = chunk * 512..(chunk + 1) * 512;
-            let (mut l, mut r) = (ref_l[range.clone()].to_vec(), ref_r[range.clone()].to_vec());
-            p.audio(&mut l, &mut r, true, Some(pos));
-            pos += 512;
+    fn the_delay_it_tells_is_the_delay_it_has() {
+        let [(ref_l, ref_r), (mix_l, mix_r)] = songs();
+        for phase in [0, 1] {
+            let mut p = Reference::default();
+            p.prepare(RATE);
+            load(&p, "latency", &ref_l, &ref_r);
+            set(&p, 8, phase);
+            set(&p, 6, 0);
+            measure(&mut p, &mix_l, &mix_r);
+            p.prepare(RATE);
+            let mut impulse = vec![0.0f32; 4_096];
+            impulse[0] = 0.2;
+            let (l, _) = play(&mut p, &impulse, &impulse);
+            let peak = (0..l.len()).max_by(|a, b| l[*a].abs().total_cmp(&l[*b].abs())).unwrap();
+            assert_eq!(peak as u32, p.now.latency(), "phase {phase}");
+            assert!(peak > if phase == 1 { 600 } else { 100 });
         }
-        wait_until(|| {
-            let info = p.params.shared.info.lock().unwrap();
-            info.mix.is_some() && info.curve.is_some() && info.reference.is_some()
-        });
-        // Give the worker time to rebuild with the linear phase selected above.
-        let expected = {
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            loop {
-                let latency = p.params.shared.info.lock().unwrap().latency;
-                if latency > 100 {
-                    break latency;
-                }
-                assert!(std::time::Instant::now() < until, "no linear processor");
-                thread::sleep(Duration::from_millis(10));
-            }
+    }
+
+    #[test]
+    fn reference_match_reload_missing_and_callback_safety() {
+        let mut c = Reference::default();
+        c.prepare(48000);
+        let steady = |frames: usize, amplitude: f32| -> Vec<f32> {
+            (0..frames).map(|i| (std::f64::consts::TAU * 1_000.0 * i as f64 / 48_000.0).sin() as f32 * amplitude).collect()
         };
-        let mut impulse_l = vec![0.0f32; 4_096];
-        impulse_l[0] = 0.2;
-        let mut impulse_r = impulse_l.clone();
-        p.audio(&mut impulse_l, &mut impulse_r, true, Some(0));
-        let peak = impulse_l
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
-            .map(|(i, _)| i as u32)
-            .unwrap();
-        assert_eq!(peak, expected, "reported latency {expected}");
+        let song = steady(48_000 * 4, 0.4);
+        let path = temp_wav("direct", &song, &song, 48_000);
+        let panel = panel::Panel {
+            shared: c.params.shared.clone(),
+        };
+        let before = c.params.serialize_fields();
+        panel.file_dropped(&path);
+        assert_eq!(panel.take_state_edits().len(), 1);
+        wait_load(&mut c);
+        let saved = c.params.serialize_fields();
+        assert_ne!(saved, before);
+        let input = steady(48_000, 0.1);
+        let mut l = input.clone();
+        let mut r = l.clone();
+        crate::test_support::no_alloc(|| c.audio(&mut l, &mut r, true, Some(0)));
+        assert_eq!(l, input);
+        c.params.shared.listen.store(true, Ordering::Release);
+        l.copy_from_slice(&input);
+        r.copy_from_slice(&input);
+        crate::test_support::no_alloc(|| c.audio(&mut l, &mut r, true, Some(48000)));
+        let rms = (l[4800..].iter().map(|x| f64::from(*x).powi(2)).sum::<f64>() / 43_200.0).sqrt();
+        assert!((rms - 0.1 / 2f64.sqrt()).abs() < 0.002);
+        c.offline = true;
+        l.copy_from_slice(&input);
+        r.copy_from_slice(&input);
+        crate::test_support::no_alloc(|| c.audio(&mut l, &mut r, true, Some(96000)));
+        assert_eq!(l, input);
+        c.offline = false;
+        // A render in real time has the song too, and never the reference.
+        set_exporting(true);
+        l.copy_from_slice(&input);
+        r.copy_from_slice(&input);
+        c.audio(&mut l, &mut r, true, Some(96000));
+        assert_eq!(l, input);
+        set_exporting(false);
+        c.params.deserialize_fields(&before);
+        c.params.deserialize_fields(&saved);
+        assert_eq!(c.params.serialize_fields(), saved);
+        assert!(!c.params.shared.listen.load(Ordering::Acquire));
+        assert!(panel.take_state_edits().is_empty());
+        wait_load(&mut c);
+        c.params.shared.request(
+            path.with_extension("missing")
+                .to_string_lossy()
+                .into_owned(),
+            true,
+        );
+        // The worker finds the file missing off the audio thread: wait for it (a busy CI runner takes longer than 80 ms).
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !c.status().contains("Missing file") {
+            assert!(std::time::Instant::now() < until, "the missing file was not reported");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        l.copy_from_slice(&input);
+        r.copy_from_slice(&input);
+        crate::test_support::no_alloc(|| c.audio(&mut l, &mut r, true, Some(0)));
+        assert_eq!(l, input);
+        assert!(c.status().contains("Missing file"));
+        c.params
+            .shared
+            .request(path.to_string_lossy().into_owned(), true);
+        wait_load(&mut c);
+        set(&c, 0, 12000);
+        c.params.shared.listen.store(true, Ordering::Release);
+        l.copy_from_slice(&input);
+        r.copy_from_slice(&input);
+        crate::test_support::no_alloc(|| c.audio(&mut l, &mut r, true, Some(0)));
+        assert_eq!(l, input);
+    }
+
+    fn wait_load(c: &mut Reference) {
+        wait_until(|| {
+            let (mut l, mut r) = ([0.; 64], [0.; 64]);
+            crate::test_support::no_alloc(|| c.audio(&mut l, &mut r, false, Some(0)));
+            c.loaded()
+        });
+    }
+
+    #[test]
+    fn reference_file_change_fades_old_audio_before_replacement() {
+        let mut c = Reference::default();
+        c.prepare(48000);
+        set(&c, 3, 0);
+        let song: Vec<f32> = (0..48_000 * 4).map(|i| (std::f64::consts::TAU * 1_000.0 * i as f64 / 48_000.0).sin() as f32 * 0.4).collect();
+        c.params.shared.request(
+            temp_wav("transition", &song, &song, 48_000)
+                .to_string_lossy()
+                .into_owned(),
+            false,
+        );
+        wait_load(&mut c);
+        c.params.shared.listen.store(true, Ordering::Release);
+        let mut l = [0.1; 4096];
+        let mut r = l;
+        crate::test_support::no_alloc(|| c.audio(&mut l, &mut r, true, Some(1000)));
+        c.params.shared.request(String::new(), true);
+        l.fill(0.1);
+        r.fill(0.1);
+        crate::test_support::no_alloc(|| c.audio(&mut l, &mut r, true, Some(5096)));
+        assert!(
+            l[0] > 0.3,
+            "old reference should continue through the fade: {}",
+            l[0]
+        );
+        assert_eq!(l[2048], 0.1, "finished fade must restore the exact mix");
     }
 }

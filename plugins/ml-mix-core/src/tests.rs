@@ -6,7 +6,6 @@ use super::*;
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
-    sync::atomic::Ordering,
 };
 struct Alloc;
 thread_local! {static COUNT:Cell<Option<usize>>=const{Cell::new(None)};}
@@ -209,90 +208,6 @@ fn render_dir() -> std::path::PathBuf {
     let _ = std::fs::create_dir_all(&root);
     root
 }
-fn fixture(name: &str) -> std::path::PathBuf {
-    let path = render_dir().join(format!("{name}.wav"));
-    let s = tone(48000 * 4, 48000., 1000., 0.4);
-    let data: Vec<f32> = s.iter().flat_map(|x| [*x, *x]).collect();
-    os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&path).unwrap(), 48000, &data)
-        .unwrap();
-    path
-}
-fn wait_load(c: &mut reference::Reference) {
-    for _ in 0..100 {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        let mut l = [0.; 64];
-        let mut r = l;
-        no_alloc(|| c.audio(&mut l, &mut r, false, Some(0)));
-        if c.loaded() {
-            return;
-        }
-    }
-    panic!("reference did not load");
-}
-#[test]
-fn reference_match_reload_missing_and_callback_safety() {
-    let mut c = reference::Reference::default();
-    c.prepare(48000);
-    let path = fixture("reference-direct");
-    let panel = reference::Panel {
-        shared: c.params.shared.clone(),
-    };
-    let before = c.params.serialize_fields();
-    panel.file_dropped(&path);
-    assert_eq!(panel.take_state_edits().len(), 1);
-    wait_load(&mut c);
-    let saved = c.params.serialize_fields();
-    assert_ne!(saved, before);
-    let input = tone(48000, 48000., 1000., 0.1);
-    let mut l = input.clone();
-    let mut r = l.clone();
-    no_alloc(|| c.audio(&mut l, &mut r, true, Some(0)));
-    assert_eq!(l, input);
-    c.params.shared.listen.store(true, Ordering::Release);
-    l.copy_from_slice(&input);
-    r.copy_from_slice(&input);
-    no_alloc(|| c.audio(&mut l, &mut r, true, Some(48000)));
-    assert!((rms(&l[4800..]) - 0.1 / 2f64.sqrt()).abs() < 0.002);
-    c.offline = true;
-    l.copy_from_slice(&input);
-    r.copy_from_slice(&input);
-    no_alloc(|| c.audio(&mut l, &mut r, true, Some(96000)));
-    assert_eq!(l, input);
-    c.offline = false;
-    c.params.deserialize_fields(&before);
-    c.params.deserialize_fields(&saved);
-    assert_eq!(c.params.serialize_fields(), saved);
-    assert!(!c.params.shared.listen.load(Ordering::Acquire));
-    assert!(panel.take_state_edits().is_empty());
-    wait_load(&mut c);
-    c.params.shared.request(
-        path.with_extension("missing")
-            .to_string_lossy()
-            .into_owned(),
-        true,
-    );
-    // The worker finds the file missing off the audio thread: wait for it (a busy CI runner takes longer than 80 ms).
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !c.status().contains("Missing file") {
-        assert!(std::time::Instant::now() < until, "the missing file was not reported");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    l.copy_from_slice(&input);
-    r.copy_from_slice(&input);
-    no_alloc(|| c.audio(&mut l, &mut r, true, Some(0)));
-    assert_eq!(l, input);
-    assert!(c.status().contains("Missing file"));
-    c.params
-        .shared
-        .request(path.to_string_lossy().into_owned(), true);
-    wait_load(&mut c);
-    set(&c.params.fx, 0, 12000);
-    c.params.shared.listen.store(true, Ordering::Release);
-    l.copy_from_slice(&input);
-    r.copy_from_slice(&input);
-    no_alloc(|| c.audio(&mut l, &mut r, true, Some(0)));
-    assert_eq!(l, input);
-}
 mod a {
     type Effect = super::split::Split;
     os_plugkit::linked_clap_entry!(Effect);
@@ -301,18 +216,13 @@ mod b {
     type Effect = super::shaper::Waveshaper;
     os_plugkit::linked_clap_entry!(Effect);
 }
-mod c {
-    type Effect = super::reference::Reference;
-    os_plugkit::linked_clap_entry!(Effect);
-}
 #[test]
-fn actual_host_state_latency_and_reference_offline_export() {
+fn actual_host_state_and_latency() {
     use os_engine::HostedEffect as _;
     use os_host::Plugin as _;
     for (entry, name, latency) in [
         (&a::LINKED_CLAP_ENTRY, "ML Split", 0),
         (&b::LINKED_CLAP_ENTRY, "ML Waveshaper", 32),
-        (&c::LINKED_CLAP_ENTRY, "ML Reference", 0),
     ] {
         let lib = unsafe {
             os_clap::Library::from_entry(
@@ -325,66 +235,12 @@ fn actual_host_state_latency_and_reference_offline_export() {
         let mut p = os_clap::Plugin::new(&lib, &lib.plugins[0].id).unwrap();
         assert!(p.activate(48000));
         assert_eq!(p.latency(), latency);
-        let shared = reference::TEST_SHARED.with(|s| s.borrow().clone());
-        if name == "ML Reference" {
-            let shared = shared.unwrap();
-            shared.request(
-                fixture("reference-host").to_string_lossy().into_owned(),
-                true,
-            );
-            // The worker loads the file off the audio thread: wait for it (a busy CI runner takes longer than 150 ms).
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while !shared.loaded() {
-                assert!(std::time::Instant::now() < until, "reference did not load");
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            let input = tone(48000, 48000., 500., 0.1);
-            for block in 0..3 {
-                let mut l = input.clone();
-                let mut r = l.clone();
-                p.transport_fx(&os_engine::TransportInfo {
-                    playing: true,
-                    frame: block * 48000,
-                    tempo: 120.,
-                    numerator: 4,
-                    denominator: 4,
-                    beats: block as f64 * 2.,
-                    bar_start: 0.,
-                    bar: 0,
-                    looping: None,
-                });
-                p.process_fx(48000, &mut l, &mut r);
-                shared.listen.store(true, Ordering::Release);
-                if block == 2 {
-                    assert!(
-                        l.iter()
-                            .zip(&input)
-                            .skip(4000)
-                            .any(|(a, b)| (a - b).abs() > 0.1)
-                    );
-                }
-            }
-            p.set_offline(true);
-            let mut l = input.clone();
-            let mut r = l.clone();
-            p.process_fx(48000, &mut l, &mut r);
-            assert_eq!(l, input, "offline render must never contain reference");
-            p.set_offline(false);
-            // A render in real time neither.
-            crate::reference::set_exporting(true);
-            let mut l = input.clone();
-            let mut r = l.clone();
-            p.process_fx(48000, &mut l, &mut r);
-            assert_eq!(l, input);
-            crate::reference::set_exporting(false);
-        } else {
-            let id = p.param_info(0).unwrap().id;
-            p.set_param(id, 0.7);
-            let mut l = tone(4096, 48000., 400., 0.1);
-            let mut r = l.clone();
-            p.process_fx(48000, &mut l, &mut r);
-            p.idle();
-        }
+        let id = p.param_info(0).unwrap().id;
+        p.set_param(id, 0.7);
+        let mut l = tone(4096, 48000., 400., 0.1);
+        let mut r = l.clone();
+        p.process_fx(48000, &mut l, &mut r);
+        p.idle();
         let saved = p.save_state().unwrap();
         let mut restore = os_clap::Plugin::new(&lib, &lib.plugins[0].id).unwrap();
         assert!(restore.load_state(&saved));
@@ -412,8 +268,7 @@ fn editor_renders_and_parameter_text() {
             (self.0.text)(i, self.0.settings[i].start)
         }
     }
-    let reference = reference::Reference::default();
-    for spec in [&specs::SPLIT, &specs::SHAPER, &specs::REFERENCE] {
+    for spec in [&specs::SPLIT, &specs::SHAPER] {
         for (i, p) in spec.settings.iter().enumerate() {
             for v in [p.range.0, p.start, p.range.1] {
                 assert_eq!(
@@ -428,10 +283,7 @@ fn editor_renders_and_parameter_text() {
         let p = Arc::new(FxParams::new(spec));
         let panel: Arc<dyn Extension> = match spec.name {
             "ML Split" => split::Splitter::panel(p),
-            "ML Waveshaper" => shaper::Shaper::panel(p),
-            _ => Arc::new(reference::Panel {
-                shared: reference.params.shared.clone(),
-            }),
+            _ => shaper::Shaper::panel(p),
         };
         for scale in [1., 1.5, 2.] {
             let mut canvas = Canvas::new(
@@ -459,31 +311,4 @@ fn editor_renders_and_parameter_text() {
                 .unwrap();
         }
     }
-}
-#[test]
-fn reference_file_change_fades_old_audio_before_replacement() {
-    let mut c = reference::Reference::default();
-    c.prepare(48000);
-    set(&c.params.fx, 3, 0);
-    c.params.shared.request(
-        fixture("reference-transition")
-            .to_string_lossy()
-            .into_owned(),
-        false,
-    );
-    wait_load(&mut c);
-    c.params.shared.listen.store(true, Ordering::Release);
-    let mut l = [0.1; 4096];
-    let mut r = l;
-    no_alloc(|| c.audio(&mut l, &mut r, true, Some(1000)));
-    c.params.shared.request(String::new(), true);
-    l.fill(0.1);
-    r.fill(0.1);
-    no_alloc(|| c.audio(&mut l, &mut r, true, Some(5096)));
-    assert!(
-        l[0] > 0.3,
-        "old reference should continue through the fade: {}",
-        l[0]
-    );
-    assert_eq!(l[2048], 0.1, "finished fade must restore the exact mix");
 }

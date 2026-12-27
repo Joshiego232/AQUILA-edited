@@ -452,6 +452,8 @@ mod deeper_tests {
             "Use last on Master • loudness match freezes while listening to Reference",
             "Monitoring only: offline exports always keep your mix. Files stay linked.",
             "Load a song, play your mix, then compare.", "Loading reference…",
+            "Measure my mix", "Measure again", "Play the loudest part of your song.",
+            "Measure your mix while its loudest part plays.", "Exports include the match, never the reference.",
             "Ready. Reference gain is capped using source peaks (-1 dBFS target).",
             "Missing file. Use Load / relink to locate the song.",
         ] {

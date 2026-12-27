@@ -10,9 +10,7 @@ os-plugkit = { path = "../../crates/os-plugkit" }
 os-ui = { path = "../../crates/os-ui" }
 os-dsp = { path = "../../crates/os-dsp" }
 serde_json = "1"
-rfd = "0.15"
 os-engine = { path = "../../crates/os-engine" }
-ebur128 = { version = "0.1.11", default-features = false }
 [dev-dependencies]
 os-clap = { path = "../../crates/os-clap" }
 os-host = { path = "../../crates/os-host" }
