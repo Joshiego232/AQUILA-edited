@@ -3647,13 +3647,66 @@ pub fn shift_tracks(s: &mut State, d: i32) {
         s.piano.dirty = true;
         return;
     }
-    let t = i32::from(rows.rank(s.playlist.track));
-    let u = t + d;
-    if u < 0 || u >= i32::from(TRACKS) {
-        return;
+    let row = move_track(s, rows.row(i32::from(rows.rank(s.playlist.track))), d);
+    s.playlist.track = row;
+}
+
+/// Move one playlist row up or down (`d` is -1 or 1), keeping folders and groups whole. A member moves
+/// inside its group and stays put at the group's edge; a leader moves its whole family; a loose track
+/// passes a whole family. Returns the row's new number.
+pub fn move_track(s: &mut State, t: u16, d: i32) -> u16 {
+    arr_mut(s);
+    if d == 0 || t >= TRACKS || track_info(s, t).is_none() {
+        return t;
     }
-    swap_tracks(s, rows.row(t), rows.row(u));
-    s.playlist.track = rows.row(u);
+    let end_of = |s: &State, r: u16| {
+        let mut e = r + 1;
+        while e < TRACKS && track_info(s, e).is_some_and(|x| x.grouped) {
+            e += 1;
+        }
+        e
+    };
+    let info = track_info(s, t).unwrap();
+    if info.grouped {
+        let root = group_track(s, t).unwrap_or(t);
+        let end = end_of(s, root);
+        let u = i32::from(t) + d;
+        if u <= i32::from(root) || u >= i32::from(end) {
+            return t;
+        }
+        let u = u as u16;
+        let mut order: Vec<u16> = (0..TRACKS).collect();
+        order.swap(t as usize, u as usize);
+        return apply_track_order(s, &order, t, &[], &[]);
+    }
+    let end = end_of(s, t);
+    if end > t + 1 {
+        let u = i32::from(t) + d;
+        if u < 0 || u >= i32::from(TRACKS) {
+            return t;
+        }
+        let target = if d > 0 {
+            end
+        } else {
+            group_track(s, u as u16).unwrap_or(u as u16)
+        };
+        if target >= TRACKS {
+            return t;
+        }
+        return reorder_track(s, t, target);
+    }
+    let u = i32::from(t) + d;
+    if u < 0 || u >= i32::from(TRACKS) || track_info(s, u as u16).is_none() {
+        return t;
+    }
+    let u = u as u16;
+    let u_info = track_info(s, u).unwrap();
+    if u_info.grouped || end_of(s, u) > u + 1 {
+        return reorder_track(s, t, group_track(s, u).unwrap_or(u));
+    }
+    let mut order: Vec<u16> = (0..TRACKS).collect();
+    order.swap(t as usize, u as usize);
+    apply_track_order(s, &order, t, &[], &[])
 }
 
 /// Move a track family as one block, retaining clip identity, routing and automation links.
@@ -9750,14 +9803,12 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
         }
         Cmd::TrackUp(t) if t > 0 => {
             snapshot(s);
-            swap_tracks(s, t, t - 1);
-            s.playlist.track = t - 1;
+            s.playlist.track = move_track(s, t, -1);
             None
         }
         Cmd::TrackDown(t) if t + 1 < track_count(s) => {
             snapshot(s);
-            swap_tracks(s, t, t + 1);
-            s.playlist.track = t + 1;
+            s.playlist.track = move_track(s, t, 1);
             None
         }
         Cmd::TrackUp(_) | Cmd::TrackDown(_) => None,

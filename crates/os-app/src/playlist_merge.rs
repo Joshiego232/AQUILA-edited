@@ -768,6 +768,66 @@ use crate::edit::playlist::{arr_mut};
         assert!(copy.independent_automation, "independent automation copied");
     }
 
+    /// Moving a track past a folder or a group keeps the whole family intact; a member at the edge of its
+    /// group stays put. The track menu and Shift+Up/Down both move the same way.
+    #[test]
+    fn moving_tracks_keeps_folders_and_groups_together() {
+        let mut app = app();
+        arr_mut(&mut app.state.session).clips.clear();
+        {
+            let arr = arr_mut(&mut app.state.session);
+            for (i, name) in ["Vox", "Guitars", "Gtr 1", "Gtr 2", "Bass"].into_iter().enumerate() {
+                arr.tracks[i].name = Some(name.into());
+                arr.tracks[i].grouped = false;
+                arr.tracks[i].folder = false;
+            }
+            arr.tracks[1].folder = true;
+            arr.tracks[2].grouped = true;
+            arr.tracks[3].grouped = true;
+        }
+        let names = |app: &App| -> Vec<(String, bool, bool)> {
+            (0..6).map(|i| {
+                let t = track_info(&app.state.session, i).unwrap();
+                (t.name.clone().unwrap_or_default(), t.grouped, t.folder)
+            }).collect()
+        };
+        // A loose track passes the whole folder below it.
+        run(&mut app, crate::playlist::Cmd::TrackDown(0));
+        assert_eq!(names(&app)[..5], [
+            ("Guitars".into(), false, true),
+            ("Gtr 1".into(), true, false),
+            ("Gtr 2".into(), true, false),
+            ("Vox".into(), false, false),
+            ("Bass".into(), false, false),
+        ]);
+        crate::history_ui::undo(&mut app.state);
+        // The folder header moves as one block past the family below it.
+        run(&mut app, crate::playlist::Cmd::TrackDown(1));
+        assert_eq!(names(&app)[..5], [
+            ("Vox".into(), false, false),
+            ("Bass".into(), false, false),
+            ("Guitars".into(), false, true),
+            ("Gtr 1".into(), true, false),
+            ("Gtr 2".into(), true, false),
+        ]);
+        crate::history_ui::undo(&mut app.state);
+        // A member at the top edge of its group stays where it is.
+        let before = names(&app);
+        run(&mut app, crate::playlist::Cmd::TrackUp(2));
+        assert_eq!(names(&app), before);
+        // Shift+Down on the folder header moves its whole family too.
+        app.state.playlist.sel.clear();
+        app.state.playlist.track = 1;
+        run(&mut app, crate::playlist::Cmd::ShiftTracks(1));
+        assert_eq!(names(&app)[..5], [
+            ("Vox".into(), false, false),
+            ("Bass".into(), false, false),
+            ("Guitars".into(), false, true),
+            ("Gtr 1".into(), true, false),
+            ("Gtr 2".into(), true, false),
+        ]);
+    }
+
     /// The ▸ menu's Collapse all / Expand all grouped tracks set every group; undo puts them back.
     #[test]
     fn collapse_and_expand_all() {
