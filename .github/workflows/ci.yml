@@ -1,7 +1,7 @@
 # Builds and tests Lemon Studio on Windows, Linux and macOS for every push to main and every pull request, so a change
 # that breaks any platform shows up before it is merged.
 name: CI
-run-name: ${{ inputs.release_version && format('AQUILA release {0}', inputs.release_version) || '' }}
+run-name: ${{ inputs.release_version && !inputs.only && format('AQUILA release {0}', inputs.release_version) || '' }}
 
 on:
   push:
@@ -17,9 +17,13 @@ on:
         description: The macOS runner image, when GitHub has none of the usual ones free
         type: string
         default: macos-15-intel
+      only:
+        description: Windows, Linux or macOS, to test that system alone (GitHub often has no free Mac)
+        type: string
+        default: ''
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ inputs.only }}-${{ inputs.only && inputs.mac_runner }}
   cancel-in-progress: true
 
 env:
@@ -28,22 +32,16 @@ env:
 jobs:
   build:
     name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    # The Mac is an Intel one: the Apple silicon ones often have no free runner, and a job that waits 15 minutes for one
+    # is cancelled (`mac_runner` asks for another). The release workflow builds for both.
+    runs-on: ${{ matrix.name == 'Windows' && 'windows-2022' || matrix.name == 'Linux' && 'ubuntu-24.04' || inputs.mac_runner || 'macos-15-intel' }}
     env:
       # The build scripts start Python by this name.
-      PYTHON: ${{ startsWith(matrix.os, 'windows') && 'python' || 'python3' }}
+      PYTHON: ${{ matrix.name == 'Windows' && 'python' || 'python3' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Windows
-            os: windows-2022
-          - name: Linux
-            os: ubuntu-24.04
-          - name: macOS
-            # The Intel image: the Apple silicon ones often have no free runner, and a job that waits 15 minutes for one
-            # is cancelled (`mac_runner` asks for another). The release workflow builds for both.
-            os: ${{ inputs.mac_runner || 'macos-15-intel' }}
+        name: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["Windows", "Linux", "macOS"]') }}
     steps:
       - uses: actions/checkout@v4
 

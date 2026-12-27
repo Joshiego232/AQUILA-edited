@@ -18,7 +18,7 @@ on:
         type: string
         default: ''
       after_ci:
-        description: A CI run of the same commit to wait for, or `any` for the first green one; nothing is published without
+        description: A CI run of the same commit to wait for, or `any`; nothing is published before all three systems are green
         type: string
         default: ''
       mac_runner:
@@ -245,12 +245,20 @@ jobs:
           RUN: ${{ inputs.after_ci }}
         run: |
           set -euo pipefail
-          # Any CI run of this commit, one started later too: a run that got no Mac from GitHub is red without a test.
+          # Every system's tests green on this commit, in whichever CI run, one started later too: a run that got no Mac
+          # from GitHub is red without a test, and `only` asks for the Mac again without the other two.
           if [[ "$RUN" == any ]]; then
-            until green=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --status success -L 1 --json databaseId --jq '.[].databaseId') && [[ -n "$green" ]]; do
-              sleep 30
+            for system in Windows Linux macOS; do
+              green=''
+              until [[ -n "$green" ]]; do
+                for run in $(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" -L 60 --json databaseId --jq '.[].databaseId' || true); do
+                  green=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=all" --jq "[.jobs[] | select(.name == \"$system\" and .conclusion == \"success\")][0].html_url // empty" || true)
+                  [[ -z "$green" ]] || break
+                done
+                [[ -n "$green" ]] || sleep 30
+              done
+              echo "$system is green: $green"
             done
-            echo "CI run $green: completed success"
             exit 0
           fi
           tested=$(gh run view "$RUN" -R "$GITHUB_REPOSITORY" --json headSha,workflowName --jq '"\(.workflowName) \(.headSha)"')
