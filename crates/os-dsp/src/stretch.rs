@@ -160,6 +160,19 @@ impl Stream {
         Stream { st: Stretch::preset_default(2, rate.max(1)), rate, out: Vec::new() }
     }
 
+    /// Pre-allocates the scratch output buffer for up to `frames` stereo frames (no allocation while playing).
+    pub fn reserve(&mut self, frames: usize) {
+        if self.out.len() < frames * 2 {
+            self.out.resize(frames * 2, 0.0);
+        }
+    }
+
+    /// Clears the stretcher state and scratch buffer without freeing memory.
+    pub fn reset(&mut self) {
+        self.st.reset();
+        self.out.fill(0.0);
+    }
+
     /// The rate it was made for.
     pub fn rate(&self) -> u32 {
         self.rate

@@ -851,7 +851,7 @@ fn paint_mixer(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
     let (after_tools, _) = title_tools(ui, s, r, size_picker.map_or(tools_end, |p| p.x - 8.));
     if mx::view(s)==crate::rack_mixer::VIEW && mx::selected(s).len()==1 {
         let notice=Rect::new(after_tools,r.y+2.,(r.right()-panel_w-after_tools-82.).max(0.),19.);
-        ui.c.text_clip(Font::new(11),notice.x,notice.y+2.,notice.w,ui.t.text_dim,"Waves: tested  ·  UAD: supported, untested");
+        ui.c.text_clip(Font::new(11),notice.x,notice.y+2.,notice.w,ui.t.text_dim,crate::prefs::language::Language::current().text("Waves: tested  ·  UAD: supported, untested"));
         ui.hit(notice,Action::Swallow,"Supported Waves channel strips have been tested. Compatible resizable UAD channel strips are supported but untested.");
     }
     if r.h < 2.0 * TITLE_H {
@@ -1051,7 +1051,7 @@ fn paint_mixer(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
     window_buttons(ui, Win::Mixer, buttons_x, full_title.y, ui.t.tx(0xd4dade), ui.t.tx(0xffffff));
     if let Some(picker) = size_picker {
         let hover = ui.hit(picker, Action::Mix(MHit::Layout), "Full Mixer size");
-        os_ui::kit::combo(ui.c, ui.t, picker, mx::full_size(s).0, Font::new(12), os_ui::kit::State::hover(hover));
+        os_ui::kit::combo(ui.c, ui.t, picker, crate::prefs::language::Language::current().text(mx::full_size(s).0), Font::new(12), os_ui::kit::State::hover(hover));
     }
     resize_zones(ui, s, Win::Mixer, outer);
 }
@@ -1168,15 +1168,15 @@ fn primary_header_actions(ui: &mut Ui, s: &State, bar: Rect, attached: bool, cen
     let scale = ui.c.scale;
     let gap = (6.0 * scale).round() / scale;
     let active = s.project.analog_console.enabled;
-    let desk = if active { crate::analog_console::desk_name(&s.project) } else { "Console" };
+    let language = crate::prefs::language::Language::current();
+    let desk = if active { crate::analog_console::desk_name(&s.project) } else { language.text("Console") };
     let console_label = format!("{desk} ▾");
     let refined = !centered && (traditional::refined(s) || ui.c.graphite);
-    let language = crate::prefs::language::Language::current();
     let mut buttons = [
         (language.text(if attached { "Detach from Arranger" } else { "Attach to Arranger" }),
          language.text(if attached { "Detach" } else { "Attach" }), MHit::AttachPlaylist, attached, crate::attached_mixer::BUTTON_VISIBILITY),
-        (language.text("Mix Assistant"), "Mix", MHit::MixAssistant, false, crate::mix_assistant::VISIBILITY),
-        (console_label.as_str(), "Console", MHit::AnalogConsole, active, crate::analog_console::VISIBILITY),
+        (language.text("Mix Assistant"), language.text("Mix"), MHit::MixAssistant, false, crate::mix_assistant::VISIBILITY),
+        (console_label.as_str(), language.text("Console"), MHit::AnalogConsole, active, crate::analog_console::VISIBILITY),
     ].into_iter().filter(|button| crate::workspace_visibility::shown(button.4)).collect::<Vec<_>>();
     let capacity = ((bar.w + gap) / (MIN_WIDTH + gap)).floor() as usize;
     buttons.truncate(capacity);
@@ -1296,6 +1296,7 @@ fn header_action_icon(c: &mut os_ui::Canvas, button: Rect, hit: MHit, active: bo
 }
 
 fn title_tools(ui: &mut Ui, s: &State, r: Rect, right: f32) -> (f32, Option<f32>) {
+    let language = crate::prefs::language::Language::current();
     let lead = if aero::available(s, r.h) && right - r.x >= 154. {
         let icon_only = right - r.x <= 225.;
         let caption=if right-r.x>660. && !mx::inspector_left(s) {
@@ -1314,12 +1315,12 @@ fn title_tools(ui: &mut Ui, s: &State, r: Rect, right: f32) -> (f32, Option<f32>
         if icon_only {
             icons::draw(ui.c, if detailed { Icon::ArrowUp } else { Icon::ArrowDown }, button.inset(2.), ui.t.text);
         } else {
-            ui.c.text_center(Font::new(12).bold(), button, ui.t.text, if detailed {"Compact"} else {"Details"});
+            ui.c.text_center(Font::new(12).bold(), button, ui.t.text, language.text(if detailed {"Compact"} else {"Details"}));
         }
         width + 8. + caption
     } else if ui.c.ml_smooth && right-r.x>515. {60.}else{0.};
     if lead>0. && ui.c.ml_smooth {
-        ui.c.text(Font::new(12).bold(),r.x+10.,r.y+3.,ui.t.text,"Mixer");
+        ui.c.text(Font::new(12).bold(),r.x+10.,r.y+3.,ui.t.text,language.text("Mixer"));
         ui.c.fill_cell(Rect::new(r.x+lead-3.,r.y+4.,1.,15.),ui.t.window_border);
     }
     let r=Rect::new(r.x+lead,r.y,r.w-lead,r.h);
@@ -1327,13 +1328,14 @@ fn title_tools(ui: &mut Ui, s: &State, r: Rect, right: f32) -> (f32, Option<f32>
     let count = mx::selected(s).len();
     if count > 1 && next + 50.0 <= right && crate::workspace_visibility::shown(mx::SOLO_BUTTON_VISIBILITY) {
         let button = header_control(next, r.y, 48.0, TITLE_H, ui.c.scale);
-        next = attached_button(ui, button, "Solo", Action::Mix(MHit::SoloSelection), s.mixer.solo.is_some()).right() + 8.0;
+        next = attached_button(ui, button, language.text("Solo"), Action::Mix(MHit::SoloSelection), s.mixer.solo.is_some()).right() + 8.0;
     }
     let bar = Rect::new(next, r.y, (right - next).max(0.0), TITLE_H);
     let (end, button_width) = primary_header_actions(ui, s, bar, crate::attached_mixer::active(s), false);
     next = end + 8.0;
     if count > 1 {
-        ui.c.text_clip(Font::new(12), next, r.y + 3.0, (right - next - 5.0).max(0.0), ui.t.accent, &format!("{count} tracks selected"));
+        let label = language.text("{count} tracks selected").replace("{count}", &count.to_string());
+        ui.c.text_clip(Font::new(12), next, r.y + 3.0, (right - next - 5.0).max(0.0), ui.t.accent, &label);
     }
     let y = r.y + 11.5;
     let ob = Rect::new(r.x + 3.0, y - 9.0, 16.0, 18.0);
@@ -1650,6 +1652,7 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
     let console=full||mx::view(s)==crate::rack_mixer::VIEW;
     let width=attached_width.unwrap_or_else(||channel_width(s,n));
     let vertical=!attached&&mx::view(s)==crate::rack_mixer::VIEW && n!=0;
+    let language = crate::prefs::language::Language::current();
     let t = ui.t;
     let comfortable = vertical && s.mixer.rack_comfortable;
     let track = s.project.mixer.iter().find(|m| m.index == n);
@@ -1897,7 +1900,7 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
             else { console_lights(ui, s, track, meter); }
         }
     }
-    let name = track.and_then(|m| m.name.clone()).unwrap_or_else(|| if n == 0 { "Master".into() } else { format!("Bus {n}") });
+    let name = track.and_then(|m| m.name.clone()).unwrap_or_else(|| if n == 0 { language.text("Master").to_owned() } else { language.text("Bus {n}").replace("{n}", &n.to_string()) });
     let name_c = if ui.c.graphite { t.text } else { channel_name_ink(t, track.and_then(|m| m.color).map(|c| mix(super::rgb(c), t.tx(0xe1e7eb), 0.22))
         .unwrap_or(if selected || also { t.text } else { t.tx(0xaab2b7) })) };
     if bus && !standard && !logic && (!ui.c.graphite || full) {
@@ -1910,7 +1913,7 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
             ui.c.stroke_rrect(badge, 3.0, 1.0, mix(ui.t.s(0x62676b), accent, 0.45));
         }
         let badge_ink = if ui.c.graphite { ui.t.text.mix(accent, 0.35) } else { ui.t.tx(0xe1e7eb) };
-        ui.c.text_center(console_font(ui,s,7), badge, badge_ink, "MIX BUS");
+        ui.c.text_center(console_font(ui,s,7), badge, badge_ink, language.text("MIX BUS"));
         ui.c.fill_rect(Rect::new(left + 4.0, ly.y(PANEL_Y1) + 2.0, width - 8.0, 3.0), accent);
     }
     let name_rect = if logic {Rect::new(left + 4.0, bottom - 81.0, width - 8.0, 20.0)} else {Rect::new(left + 5.0, if standard || (aero_meter && ly.height>=620.) {ly.y(PANEL_Y0)+5.}else{meter.bottom()+5.}, width - 10.0, 18.0)};
@@ -2001,7 +2004,7 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
         Rect::new(led_x - 7., led_y - 23., 14., 14.)
     };
     channel_lock(ui, s, n, lock);
-    if full && !logic {ui.c.text_center(console_font(ui,s,9),Rect::new(control_x-17.,low(PAN_Y)-14.*knob_scale-11.,34.,12.),if aero_full {t.text} else {Color::rgb(0xc5cccf)},"PAN");}
+    if full && !logic {ui.c.text_center(console_font(ui,s,9),Rect::new(control_x-17.,low(PAN_Y)-14.*knob_scale-11.,34.,12.),if aero_full {t.text} else {Color::rgb(0xc5cccf)},&language.text("Pan").to_uppercase());}
     let pan = KnobId::MixPan(n);
     let pan_hit=Rect::new(control_x-14.*knob_scale,low(PAN_Y)-14.*knob_scale,28.*knob_scale,28.*knob_scale);
     ui.hit(pan_hit, Action::Knob(pan), s.knob_hint(pan));
@@ -2301,8 +2304,8 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
             ui.c.stroke_rrect(b, 2.0, 1.0, if hover { ui.t.accent } else { ui.t.s(0x3b474d) });
         }
         let ink = if hardware && *available { Color::rgb(0xe4dfd1) } else if logic && *available { t.text } else if *available { t.tx(0xb9c8d0) } else { t.text_dim };
-        if hardware { original::key_label(ui.c, b, shortcut_font, ink, section.label()); }
-        else { fitted_center(ui.c, shortcut_font, b.inset(1.), ink, section.label()); }
+        if hardware { original::key_label(ui.c, b, shortcut_font, ink, language.text(section.label())); }
+        else { fitted_center(ui.c, shortcut_font, b.inset(1.), ink, language.text(section.label())); }
     }
     if master && !attached && !logic {
         let (all_x, all_width) = if hardware || aero_full {
@@ -2324,7 +2327,7 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
         let (lit, on_lit) = switch_colors(ui, 0x9caf75);
         let face_ink = console.then(|| console_skin::button(ui,all,on,hover,lit));
         let ink = if hardware { face_ink.unwrap_or(t.text) } else if console && on { on_lit } else { t.tx(0xe4efd8) };
-        let label = if on { "ALL FX" } else { "FX OFF" };
+        let label = if on { language.text("ALL FX") } else { language.text("FX OFF") };
         if hardware { original::key_label(ui.c, all, Font::light(10, 0).natural(), ink, label); }
         else { fitted_center(ui.c, console_font(ui,s,10), all.inset(2.), ink, label); }
     }
@@ -2548,7 +2551,7 @@ fn strip_switches(ui: &mut Ui, s: &State, n: u16, r: Rect, fx_on: bool) {
     let cell = |col: usize, row: usize| Rect::new(r.x + col as f32 * (w + 3.), r.y + row as f32 * (h + 3.), w, h);
     if n == 0 {
         let on = !s.mixer.all_fx_bypassed && s.project.mixer.iter().any(|m| m.slots_enabled);
-        effects_switch(ui, cell(0, 0), "All FX", on, Action::Mix(MHit::AllEffects),
+        effects_switch(ui, cell(0, 0), crate::prefs::language::Language::current().text("All FX"), on, Action::Mix(MHit::AllEffects),
             if on { "Bypass ALL mixer effects (keeps your individual choices)" } else { "Restore ALL mixer effects to your previous choices" });
     } else {
         let armed = s.mixer.recording.armed.contains(&n);
@@ -2683,7 +2686,7 @@ fn paint_slot_label(
     let name = match plugin {
         Some(name) => name,
         None => {
-            placeholder = format!("Slot {number}");
+            placeholder = format!("{} {number}", crate::prefs::language::Language::current().text("Slot"));
             &placeholder
         }
     };
@@ -3290,6 +3293,7 @@ fn attached_inspector_body(
     spare: f32, input: bool, strip: bool, header_height: f32,
 ) {
     let n = s.selected_mixer;
+    let language = crate::prefs::language::Language::current();
     let t = ui.t;
     ui.hit(outer, Action::Swallow, "");
     ui.live(Live::AttachedInspector, outer);
@@ -3315,7 +3319,7 @@ fn attached_inspector_body(
     let label = attached::lane_name(s, n).map(str::to_owned).unwrap_or_else(|| mx::name(s, n));
     let ink = crate::theme_library::track_label_ink(accent, ui.c.presented_flat_surface(label_face));
     if ui.c.ml_smooth {
-        ui.c.text(Font::new(10), name.x + 8., name.y + 4., t.text_dim, "Track");
+        ui.c.text(Font::new(10), name.x + 8., name.y + 4., t.text_dim, language.text("Track"));
         let text=crate::channel_icons::label(ui.c,s,n,Rect::new(name.x+40.,name.y+2.,name.w-54.,16.),t.text);
         ui.c.text_clip(Font::new(12).bold(),text.x,text.y,text.w,t.text,&label);
     } else {
@@ -3331,7 +3335,7 @@ fn attached_inspector_body(
         if !attached::projection(s).buses.contains(&n) {
             attached_button(ui, Rect::new(inset.x+gap, track_y+24., inset.w-gap, 19.), &label, Action::Mix(MHit::Input(n)), false);
         } else {
-            ui.c.text(Font::new(10), inset.x+gap+3., track_y+27., t.text_dim, "BUS / OUTPUT");
+            ui.c.text(Font::new(10), inset.x+gap+3., track_y+27., t.text_dim, language.text("BUS / OUTPUT"));
         }
     }
     let mut y = outer.y + header_height;
@@ -3365,19 +3369,26 @@ fn attached_inspector_body(
 fn attached_fader_section(ui: &mut Ui, s: &State, strip: Rect, active: Option<KnobId>) {
     if ui.c.ml_smooth && strip.h>=100. {return smooth::inspector(ui,s,strip);}
     let n = s.selected_mixer;
+    let language = crate::prefs::language::Language::current();
     let track = mx::track(s,n);
     let full = crate::attached_mixer::full_strip(s);
     if full && strip.h >= FULL_INSPECTOR_STRIP_MIN {
         // Use the actual Full Mixer renderer and current skin. Only its redundant
         // header and routing deck are cropped; its DSP controls are shared.
         let area=Rect::new(strip.cx()-58.,strip.y+22.,116.,strip.h-22.);
-        if n>0{let label=match track.map(|m|m.channel_layout){Some(1)=>"CUSTOM STRIP",Some(2)=>"VOX STRIP",_=>"STANDARD"};
-            attached_button(ui,Rect::new(strip.x+5.,strip.y,strip.w-49.,18.),label,Action::Mix(MHit::AttachedLayout),false);}
+        if n>0{
+            let label=match track.map(|m|m.channel_layout){
+                Some(1)=>language.text("CUSTOM STRIP").to_owned(),
+                Some(2)=>language.text("VOX STRIP").to_owned(),
+                _=>language.text("Standard").to_uppercase(),
+            };
+            attached_button(ui,Rect::new(strip.x+5.,strip.y,strip.w-49.,18.),&label,Action::Mix(MHit::AttachedLayout),false);
+        }
         if crate::workspace_visibility::shown(attached::FX_VISIBILITY) {
             attached_button(ui, Rect::new(strip.right()-38., strip.y, 33., 18.), "FX",
                 Action::Mix(MHit::Effects(n)), track.is_none_or(|m| m.slots_enabled) && !s.mixer.all_fx_bypassed);
             if n == 0 {
-                attached_button(ui, Rect::new(strip.x+5., strip.y, 60., 18.), "All FX",
+                attached_button(ui, Rect::new(strip.x+5., strip.y, 60., 18.), language.text("All FX"),
                     Action::Mix(MHit::AllEffects), !s.mixer.all_fx_bypassed);
             }
         }
@@ -3395,16 +3406,17 @@ fn attached_fader_section(ui: &mut Ui, s: &State, strip: Rect, active: Option<Kn
 /// The attached Traditional strip has its own deck, with the same volume law and
 /// peak data as the Mixer. The scale stays aligned with the handle across sizes.
 fn attached_traditional(ui: &mut Ui, s: &State, n: u16, strip: Rect) {
+    let language = crate::prefs::language::Language::current();
     let t = ui.t;
     let track = mx::track(s,n);
     ui.c.line(strip.x, strip.y, strip.right(), strip.y, 1., t.text_dim.with_alpha(75));
-    attached_button(ui, Rect::new(strip.x+4., strip.y+8., 32., 19.), "On", Action::Mix(MHit::Led(n)), mx::audible(s, n));
+    attached_button(ui, Rect::new(strip.x+4., strip.y+8., 32., 19.), language.text("On"), Action::Mix(MHit::Led(n)), mx::audible(s, n));
     if crate::workspace_visibility::shown(attached::FX_VISIBILITY) {
         attached_button(ui, Rect::new(strip.x+42., strip.y+8., 32., 19.), "FX", Action::Mix(MHit::Effects(n)), track.is_some_and(|m|m.slots_enabled) && !s.mixer.all_fx_bypassed);
     }
     let pan = KnobId::MixPan(n);
     let knob = Rect::new(strip.right()-35., strip.y+4., 30., 28.);
-    ui.c.text(Font::new(11), knob.x-27., strip.y+11., t.text_dim, "Pan");
+    ui.c.text(Font::new(11), knob.x-27., strip.y+11., t.text_dim, language.text("Pan"));
     ui.hit(knob, Action::Knob(pan), s.knob_hint(pan));
     mixer_knob(ui, pan, knob.cx(), knob.cy(), 10., 13., s.knob(pan), Some(true));
 
@@ -3573,7 +3585,7 @@ fn slot_panel(ui: &mut Ui, s: &State, r: Rect, title_right: f32) {
     if r.h < 59.0 { return; }
     crate::recording_pickup::button(ui,s,n,Rect::new(r.x+6.,r.y+29.,25.,24.));
     let combo=Rect::new(r.x+35.,r.y+29.,(r.w-41.).max(24.),24.);
-    let label=s.mixer.recording.inputs.get(&n).map(|i|format!("{} - {}",i.label(),i.device)).unwrap_or_else(||"(none)".into());
+    let label=s.mixer.recording.inputs.get(&n).map(|i|format!("{} - {}",i.label(),i.device)).unwrap_or_else(||crate::prefs::language::Language::current().text("(none)").into());
     let hov=ui.hit(combo,Action::Mix(MHit::Input(n)),format!("Audio input: {label}. Selecting an input arms audio recording"));
     if s.fl_aero { os_ui::aero::glass(ui.c,combo,if hov { t.button_hi } else {t.button},5.); }
     else { rack_well(ui, combo, 3.0, t.window_border, if hov { t.button } else { t.sunken }); }
@@ -3924,7 +3936,8 @@ fn fitted_center(canvas: &mut os_ui::Canvas, font: Font, area: Rect, ink: Color,
 fn mic_pre_header(ui: &mut Ui, s: &State, n: u16, menu: Rect, capture: Option<&os_model::ConsoleCapture>, ink: Color, hover_ink: Color) {
     let title = Rect::new(menu.x, menu.y, (menu.w - 6.).max(1.), menu.h);
     let font = console_font(ui, s, 8);
-    let label = if ui.c.graphite && ui.c.text_width(font, "MIC PRE") > title.w { "PRE" } else { "MIC PRE" };
+    let language = crate::prefs::language::Language::current();
+    let label = if ui.c.graphite && ui.c.text_width(font, language.text("MIC PRE")) > title.w { language.text("PRE") } else { language.text("MIC PRE") };
     fitted_center(ui.c, font, title, ink, label);
     let model = capture.map_or("Standard", crate::analog_console::capture_label);
     let over = ui.hit(menu, Action::Mix(MHit::MicPre(n)), format!("Mic Pre: {model} · select model"));
@@ -3945,6 +3958,7 @@ fn compact_mic_pre(ui: &mut Ui, s: &State, track: &os_model::MixerTrack, area: R
 }
 
 fn channel_controls_style(ui:&mut Ui,s:&State,n:u16,active:Option<KnobId>,r:Rect,full:bool,compact:bool) {
+    let language = crate::prefs::language::Language::current();
     let mut readout = None;
     if n==0 || r.h<80.0 || mx::track(s,n).is_some_and(|m|m.channel_layout==0) {return;}
     let vintage = s.vintage_2005 && full;
@@ -3971,11 +3985,12 @@ fn channel_controls_style(ui:&mut Ui,s:&State,n:u16,active:Option<KnobId>,r:Rect
         } else if full {ui.c.line(r.x+3.,y+row-1.,r.right()-3.,y+row-1.,0.5,if logic {ui.t.mixer_strip_dark}else{Color::rgb(0x363b3f)});}else{ui.c.fill_rrect(Rect::new(r.x,y,r.w,row-2.0),3.0,ui.t.s(0x292d2d));}
         if i==0 || i==5 {
             let left=Rect::new(r.x,y,r.w*0.54,10.0);
-            ui.c.text_center(console_font(ui,s,8),left,label_ink,if i==5 {"COMP"}else if ui.c.graphite && r.w < 70. {"HPF"}else{label});
+            let left_label=if i==5 {language.text("Comp").to_uppercase()}else if ui.c.graphite && r.w < 70. {"HPF".to_owned()}else{language.text(*label).to_owned()};
+            ui.c.text_center(console_font(ui,s,8),left,label_ink,&left_label);
             let right = Rect::new(left.right(), y, r.w * 0.46, 10.);
             let tame_menu = i == 5 && crate::workspace_visibility::shown("visible_mixer-tame-mode");
             let label_rect = if tame_menu { Rect::new(right.x, y, (right.w - 6.).max(1.), right.h) } else { right };
-            ui.c.text_center(console_font(ui,s,8),label_rect,label_ink,if i==0 {"GATE"}else{"TAME"});
+            ui.c.text_center(console_font(ui,s,8),label_rect,label_ink,language.text(if i==0 {"GATE"}else{"TAME"}));
             if tame_menu {
                 let hard = mx::track(s, n).is_some_and(|track| track.tame_hard);
                 let mode = if hard { "Hard" } else { "Soft" };
@@ -3988,7 +4003,7 @@ fn channel_controls_style(ui:&mut Ui,s:&State,n:u16,active:Option<KnobId>,r:Rect
         } else if i == 1 && full && inline_preamp {
             let left = Rect::new(r.x, y, r.w * 0.54, 10.0);
             let ink = label_ink;
-            fitted_center(ui.c, console_font(ui,s,8), Rect::new(left.x, y, left.w - 6.0, 10.0), ink, "DRIVE");
+            fitted_center(ui.c, console_font(ui,s,8), Rect::new(left.x, y, left.w - 6.0, 10.0), ink, language.text("DRIVE"));
             let kind = mx::track(s, n).map_or(0, |track| track.strip[6].min(3) as usize);
             // The dropdown arrow sits between the Drive knob and the right half, aligned with the knob row.
             let cy = y + 10.0 + (row - 12.0) * 0.45;
@@ -4002,10 +4017,10 @@ fn channel_controls_style(ui:&mut Ui,s:&State,n:u16,active:Option<KnobId>,r:Rect
         } else if i == 1 && full {
             let left = Rect::new(r.x, y, r.w * 0.54, 10.0);
             let ink = label_ink;
-            fitted_center(ui.c, console_font(ui,s,8), Rect::new(left.x, y, left.w - 6.0, 10.0), ink, "DRIVE");
+            fitted_center(ui.c, console_font(ui,s,8), Rect::new(left.x, y, left.w - 6.0, 10.0), ink, language.text("DRIVE"));
         }else{
             let scale=if band.is_some()&&!compact&&!full{eq_knob_layout(row).0}else{1.};
-            ui.c.text_center(console_font(ui,s,(8.*scale).round().max(2.) as u16),Rect::new(r.x,y,if i==7 {r.w*0.35}else if i==1 {r.w*0.54}else{r.w},10.*scale),label_ink,label);
+            ui.c.text_center(console_font(ui,s,(8.*scale).round().max(2.) as u16),Rect::new(r.x,y,if i==7 {r.w*0.35}else if i==1 {r.w*0.54}else{r.w},10.*scale),label_ink,language.text(*label));
         }
         if i == 5 && full && crate::workspace_visibility::shown("visible_mixer-meters") {
             let meter = Rect::new(r.x + r.w * 0.56, y + row - 4.0, r.w * 0.40, 2.);
@@ -4028,7 +4043,7 @@ fn channel_controls_style(ui:&mut Ui,s:&State,n:u16,active:Option<KnobId>,r:Rect
             ui.c.stroke_rrect(b,3.0,1.0,ui.t.s(0x59636a));
     }
     if full {console_skin::button(ui,b,false,hover,label_ink);}
-            ui.c.text_center(console_font(ui,s,8),Rect::new(b.x,b.y,b.w-6.0,b.h),label_ink,os_dsp::channel_strip::DRIVE_TYPES[kind]);
+            ui.c.text_center(console_font(ui,s,8),Rect::new(b.x,b.y,b.w-6.0,b.h),label_ink,language.text(os_dsp::channel_strip::DRIVE_TYPES[kind]));
             ui.c.fill_polygon(&[(b.right()-6.0,b.cy()-1.0),(b.right()-2.0,b.cy()-1.0),(b.right()-4.0,b.cy()+2.0)],label_ink);
         }
         if i==7 {
@@ -4043,7 +4058,7 @@ fn channel_controls_style(ui:&mut Ui,s:&State,n:u16,active:Option<KnobId>,r:Rect
                 ui.c.fill_rrect(power,3.,if m.tune_enabled {Color::rgb(0x94be79)}else{Color::rgb(0x51585c)});
                 ui.c.fill_circle(if m.tune_enabled{power.right()-3.5}else{power.x+3.5},power.cy(),2.3,Color::rgb(0xe1e5dc));
             }
-            let label=if m.tune_learn!=0 {"Listening".to_owned()}else if m.tune[2]==0 {"Learn".to_owned()}else{
+            let label=if m.tune_learn!=0 {language.text("Listening").to_owned()}else if m.tune[2]==0 {language.text("Learn").to_owned()}else{
                 let scale=match m.tune[2] {1=>"maj",2=>"min",3=>"h.min",4=>"m.min",5=>"M.pent",6=>"m.pent",7=>"blues",8=>"dor",9=>"phr",10=>"lyd",11=>"mix",_=>"loc"};
                 format!("{} {}",os_dsp::snaptune::KEYS[m.tune[1].min(11) as usize].split(" /").next().unwrap(),scale)
             };
@@ -4123,8 +4138,8 @@ fn channel_controls_style(ui:&mut Ui,s:&State,n:u16,active:Option<KnobId>,r:Rect
                 else { format!("{db:+.0}dB") }
             } else { match id {
                 KnobId::Eq(..)=>{let hz=os_dsp::mixer::eq_frequency((v*65536.0).round() as i32);if hz>=1000.0 {format!("{:.1}{unit_gap}kHz",hz/1000.0)}else{format!("{hz:.0}{unit_gap}Hz")}},
-                KnobId::Strip(_,0)=>if v==0.0{"OUT".into()}else{format!("{:.0}{unit_gap}Hz",os_dsp::channel_strip::cut_hz(v))},
-                _=>if v==0.0{"OUT".into()}else{format!("{:.0}%",v*100.0)},
+                KnobId::Strip(_,0)=>if v==0.0{language.text("OUT").into()}else{format!("{:.0}{unit_gap}Hz",os_dsp::channel_strip::cut_hz(v))},
+                _=>if v==0.0{language.text("OUT").into()}else{format!("{:.0}%",v*100.0)},
             }};
             if fixed_values {
                 if i == 1 && inline_preamp && k == 0 && !logic {
@@ -4176,17 +4191,18 @@ fn channel_controls_style(ui:&mut Ui,s:&State,n:u16,active:Option<KnobId>,r:Rect
 }
 
 fn knobs_switch(ui:&mut Ui,s:&State,n:u16,r:Rect){
+ let language=crate::prefs::language::Language::current();
  let bypass=mx::track(s,n).is_some_and(|m|m.strip_bypassed);
  let hover=ui.hit(r,Action::Mix(MHit::StripBypass(n)),if bypass {"STRIP bypassed (down) — click to restore the channel knobs. Plugin slots and parametric EQ are separate."}else{"STRIP active (up) — click to bypass the channel knobs, keeping their settings. Plugin slots and parametric EQ are separate."});
  if ui.c.graphite {
      let button = Rect::new(r.x, r.cy() - 7., r.w, 14.);
-     ui.c.text_center(Font::new(8), Rect::new(r.x - 4., r.cy() - 24., r.w + 8., 10.), ui.t.text_dim, "STRIP");
+     fitted_center(ui.c, Font::new(8), Rect::new(r.x - 4., r.cy() - 24., r.w + 8., 10.), ui.t.text_dim, language.text("STRIP"));
      let face = if hover { ui.t.button_hi } else { ui.t.mixer_strip };
      if s.fl_aero {
          let tint = if bypass { face } else { os_ui::aero::lime(ui.c) };
          os_ui::aero::glass(ui.c, button, tint, 4.);
      } else { os_ui::kit::bordered(ui.c, button, 0., ui.t.splitter_dark, face); }
-     ui.c.text_center(Font::new(8), button, ui.t.text, if bypass { "OFF" } else { "ON" });
+     ui.c.text_center(Font::new(8), button, ui.t.text, language.text(if bypass { "OFF" } else { "ON" }));
      if !bypass {
          let px = 1. / ui.c.scale;
          ui.c.fill_cell(Rect::new(button.x + px, button.bottom() - 2. * px, button.w - 2. * px, px), ui.t.accent);
@@ -4194,13 +4210,13 @@ fn knobs_switch(ui:&mut Ui,s:&State,n:u16,r:Rect){
      return;
  }
  let ink=if bypass {ui.t.h(0xe4b583)}else{ui.t.h(0xa7d994)};
- ui.c.text_center(console_font(ui,s,if r.w<20. {7}else{8}).bold(),Rect::new(r.x-2.,r.y,r.w+4.,10.),ui.t.text,"STRIP");
+ fitted_center(ui.c, console_font(ui,s,if r.w<20. {7}else{8}).bold(),Rect::new(r.x-2.,r.y,r.w+4.,10.),ui.t.text,language.text("STRIP"));
  // A two-ended rocker in a small faceplate, rather than a sliding thumb.
  let plate=Rect::new(r.x+1.,r.y+12.,r.w-2.,23.);
  if ui.t.style.vintage_2005 {
      console_skin::button(ui, plate, !bypass, hover, ink);
      console_skin::lamp(ui, plate.cx(), plate.cy(), !bypass, ink, 3.0);
-     ui.c.text_center(Font::vintage(7).bold(), Rect::new(r.x-2.,r.y+36.,r.w+4.,8.), ink, if bypass { "BYP" } else { "ON" });
+     ui.c.text_center(Font::vintage(7).bold(), Rect::new(r.x-2.,r.y+36.,r.w+4.,8.), ink, language.text(if bypass { "BYP" } else { "ON" }));
      return;
  }
  if mx::view(s)!=mx::WIDE {
@@ -4219,17 +4235,18 @@ fn knobs_switch(ui:&mut Ui,s:&State,n:u16,r:Rect){
  ui.c.fill_rect(Rect::new(rocker.cx()-1.,if bypass {rocker.bottom()-5.}else{rocker.y+3.},2.,2.),ink);
  }
  if mx::view(s)==mx::WIDE {console_skin::rocker(ui,plate,!bypass,hover);}
- ui.c.text_center(console_font(ui,s,7).bold(),Rect::new(r.x-2.,r.y+36.,r.w+4.,8.),ink,if bypass{"BYP"}else{"ON"});
+ ui.c.text_center(console_font(ui,s,7).bold(),Rect::new(r.x-2.,r.y+36.,r.w+4.,8.),ink,language.text(if bypass{"BYP"}else{"ON"}));
 }
 
 
 fn headphones_controls(ui:&mut Ui,s:&State,r:Rect,compact:bool){
+ let language=crate::prefs::language::Language::current();
  let on=s.headphones.on;
  if ui.c.graphite && !compact && mx::view(s) == mx::WIDE {
      let gap = 4.;
      let width = (r.w - gap) * 0.5;
      let label = Rect::new(r.x, r.y, r.w, 12.);
-     ui.c.text_center(Font::new(8), label, ui.t.text_dim, "MONITORING");
+     ui.c.text_center(Font::new(8), label, ui.t.text_dim, language.text("MONITORING"));
      let icon = Rect::new(r.x, label.bottom() + 4., width, 18.);
      let toggle = Rect::new(icon.right() + gap, icon.y, width, icon.h);
      let hover = ui.hit(icon, Action::Mix(MHit::Headphones), "Choose a headphone correction profile");
@@ -4239,12 +4256,12 @@ fn headphones_controls(ui:&mut Ui,s:&State,r:Rect,compact:bool){
      for side in [-1., 1.] { ui.c.fill_cell(Rect::new(x + side * 4.5 - 1., y, 2., 4.), ui.t.glyph); }
      let hover = ui.hit(toggle, Action::Mix(MHit::HeadphonesToggle), "Enable or bypass headphone correction");
      let ink = console_skin::button(ui, toggle, on, hover, ui.t.accent);
-     ui.c.text_center(Font::new(9), toggle, ink, if on { "ON" } else { "OFF" });
-     ui.c.text_center(Font::new(8), Rect::new(r.x, icon.bottom() + 4., r.w, 12.), ui.t.text_dim, "Monitor only");
+     ui.c.text_center(Font::new(9), toggle, ink, language.text(if on { "ON" } else { "OFF" }));
+     ui.c.text_center(Font::new(8), Rect::new(r.x, icon.bottom() + 4., r.w, 12.), ui.t.text_dim, language.text("Monitor only"));
      return;
  }
  let icon=Rect::new(r.x, r.y,if compact{19.}else{38.},if compact{24.}else{34.});
- let hint=if s.headphones.name.is_empty(){"Choose headphones — searchable correction profiles for monitoring only".into()}else{format!("{} | {} | Click to choose headphones. Monitoring only; never exported.",s.headphones.name,if on{"ON"}else{"OFF"})};
+ let hint=if s.headphones.name.is_empty(){language.text("Choose headphones — searchable correction profiles for monitoring only").into()}else{format!("{} | {} | {}",s.headphones.name,language.text(if on{"ON"}else{"OFF"}),language.text("Click to choose headphones. Monitoring only; never exported."))};
  let hover=ui.hit(icon,Action::Mix(MHit::Headphones),hint);
     if !(mx::view(s)==mx::WIDE) {
  ui.c.fill_rrect(icon,4.,if hover{ui.t.button_hi}else{ui.t.s(0x263237)});
@@ -4266,14 +4283,20 @@ fn headphones_controls(ui:&mut Ui,s:&State,r:Rect,compact:bool){
     }
     if mx::view(s)==mx::WIDE {console_skin::rocker(ui,sw,on,hover);}
  if !compact {
-  ui.c.text_center(console_font(ui,s,8).bold(),Rect::new(r.x,r.y+39.,r.w,12.),ui.t.text,if on{"PHONES ON"}else{"PHONES OFF"});
-  if !s.studio {ui.c.text_center(console_font(ui,s,8),Rect::new(r.x,r.y+54.,r.w,12.),ui.t.text_dim,if ui.c.graphite { "Monitor only" } else { "MONITOR ONLY" });}
+  ui.c.text_center(console_font(ui,s,8).bold(),Rect::new(r.x,r.y+39.,r.w,12.),ui.t.text,language.text(if on{"PHONES ON"}else{"PHONES OFF"}));
+  if !s.studio {
+      let monitor=language.text("Monitor only");
+      let monitor=if ui.c.graphite { monitor.to_owned() } else { monitor.to_uppercase() };
+      ui.c.text_center(console_font(ui,s,8),Rect::new(r.x,r.y+54.,r.w,12.),ui.t.text_dim,&monitor);
+  }
  }
 }
 
 fn master_assistant_controls(ui:&mut Ui,s:&State,r:Rect,compact:bool) {
+    let language=crate::prefs::language::Language::current();
     let on=crate::master_assistant::enabled(s);
-    ui.c.text_center(console_font(ui,s,if compact {7}else{8}).bold(),Rect::new(r.x,r.y,r.w,11.),ui.t.text,if ui.c.graphite {"MASTER ASSIST"}else if compact {"MASTER"}else{"MASTER ASSIST"});
+    let title=if compact && !ui.c.graphite { language.text("Master").to_uppercase() } else { language.text("MASTER ASSIST").to_owned() };
+    ui.c.text_center(console_font(ui,s,if compact {7}else{8}).bold(),Rect::new(r.x,r.y,r.w,11.),ui.t.text,&title);
     let clean = ui.c.graphite && !compact;
     let power = Rect::new(r.x, r.y+14., if clean { (r.w-3.)/2. } else if compact {14.} else {23.}, if clean {18.} else {23.});
     let open=Rect::new(power.right()+3.,power.y,r.right()-power.right()-3.,power.h);
@@ -4282,14 +4305,14 @@ fn master_assistant_controls(ui:&mut Ui,s:&State,r:Rect,compact:bool) {
     ui.c.fill_rrect(power,3.,if hover {ui.t.button_hi}else if on {ui.t.a(0x50694a)}else{ui.t.s(0x303b33)});
     }
     if mx::view(s)==mx::WIDE {console_skin::button(ui,power,on,hover,Color::rgb(0x9fb986));}
-    ui.c.text_center(console_font(ui,s,if compact {7}else{8}).bold(),power,if on {ui.t.accent}else{ui.t.text_dim},if compact {if on {"I"}else{"O"}}else if on {"ON"}else{"OFF"});
+    ui.c.text_center(console_font(ui,s,if compact {7}else{8}).bold(),power,if on {ui.t.accent}else{ui.t.text_dim},if compact {if on {"I"}else{"O"}}else{language.text(if on {"ON"}else{"OFF"})});
     let hover=ui.hit(open,Action::Mix(MHit::MasterAssistant),"Open Master Assistant controls — oXygen engine; normal song exports include it when enabled");
     if !(mx::view(s)==mx::WIDE) {
     ui.c.fill_rrect(open,3.,if hover {ui.t.button_hi}else{ui.t.s(0x34443a)});
     ui.c.stroke_rrect(open,3.,1.,ui.t.s(0x65765d));
     }
     if mx::view(s)==mx::WIDE {console_skin::button(ui,open,false,hover,Color::rgb(0x9fb986));}
-    ui.c.text_center(console_font(ui,s,if compact {7}else{9}).bold(),open,ui.t.text,if compact {"..."}else{"OPEN"});
+    ui.c.text_center(console_font(ui,s,if compact {7}else{9}).bold(),open,ui.t.text,if compact {"..."}else{language.text("OPEN")});
 }
 
 fn vertical_rect(left:f32,width:f32,ly:&Ly)->Rect {

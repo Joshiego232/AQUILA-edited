@@ -357,6 +357,12 @@ pub enum Action {
     NewTrack(crate::new_tracks::Kind),
     /// Another track with the selected one's instrument and settings.
     PlDuplicateTrack,
+    /// Practice speed step (-1 = -5%, +1 = +5%, 0 = reset to 1.00x), pitch preserved.
+    PracticeSpeed(i8),
+    /// Practice key shift step (-1 = -1 st, +1 = +1 st, 0 = reset to 0 st).
+    PracticeKey(i8),
+    /// Shows or hides the Studio bar's practice speed and key controls (functions search).
+    PracticeShow,
     PlaylistArea,
     MixerArea,
     RackArea,
@@ -2217,6 +2223,10 @@ pub struct App {
     /// An export is rendering (FILE > Export): its first file's name and progress (0..1); the same panel shows, input
     /// waits.
     pub(crate) export: Option<(String, f32)>,
+    /// Set by Escape or Abort while an export runs on `self.transport`.
+    pub(crate) export_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The detached plugin window raised last, since detached windows leave `State::z`.
+    pub(crate) last_detached_plugin: Option<usize>,
     pub(crate) mix_assistant: crate::mix_assistant::Session,
     pub(crate) mix_lens: crate::mix_lens::Session,
     /// The running export opens the file manager on its first file when done (Open the folder when done).
@@ -2615,6 +2625,8 @@ impl App {
             host_more: false,
             export: None,
             export_reveal: false,
+            export_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            last_detached_plugin: None,
             pattern_render: None,
             track_render: None,
             consolidation: None,
@@ -2877,11 +2889,9 @@ impl App {
         lemon_parametric_eq_2::set_exporting(true);
         ml_spacer::set_exporting(true);
         aquila_fx::set_exporting(true);
-        if let Some(cancel) = crate::visualizer_video::audio_cancel(self) {
-            self.transport.export_cancellable(&p, mode, rate, job, Some(cancel));
-        } else {
-            self.transport.export(&p, mode, rate, job);
-        }
+        self.export_cancel.store(false, std::sync::atomic::Ordering::Release);
+        let cancel = crate::visualizer_video::audio_cancel(self).unwrap_or_else(|| self.export_cancel.clone());
+        self.transport.export_cancellable(&p, mode, rate, job, Some(cancel));
         self.export = Some((name, 0.0));
         // The session's own copy, for the code that follows an export there (`crate::export_safety`, group export).
         self.state.session.export = self.export.clone();
@@ -2957,6 +2967,7 @@ impl App {
                     }
                     // spec: audio/export.md §1d
                     Err(e) if e.starts_with(crate::export::ABORTED) => e,
+                    Err(_) if self.export_cancel.load(std::sync::atomic::Ordering::Acquire) => crate::export::ABORTED.into(),
                     Err(e) => format!("Export failed: {e}"),
                 });
                 self.invalidate();
@@ -3449,6 +3460,9 @@ impl App {
             Then::TrackFile => {
                 if let Some(path) = file { crate::new_tracks::file(self, path); }
             }
+            Then::SplitSongFile => {
+                if let Some(path) = file { crate::new_tracks::split_song(self, path); }
+            }
             Then::LoadTheme => {
                 if let Some(p) = file {
                     self.load_theme_file(&p);
@@ -3834,6 +3848,7 @@ impl App {
         crate::mix_lens::leave_project(self);
         self.smart_cancel();
         self.transport.silence();
+        crate::practice::switch().reset();
         self.reset_hosted();
         let s = &mut self.state;
         s.selected_channel = 0;
@@ -4462,6 +4477,7 @@ impl App {
                             self.invalidate();
                         }
                         self.close_song_info();
+                        self.last_detached_plugin = self.editors.window_of(row).is_some_and(|w| w.1).then_some(row);
                         self.state.raise(Win::Hosted(row));
                         self.select_window_track(row);
                         continue;
@@ -14945,7 +14961,8 @@ impl App {
             }
             Action::PlRuler => {
                 if let Some(g) = grid {
-                    if right || pl::ruler_resize_anchor(&self.state, g, self.mouse.0).is_some()
+                    if right || pl::in_cycle_lane(&self.state, g, self.mouse.1)
+                        || pl::ruler_resize_anchor(&self.state, g, self.mouse.0).is_some()
                         || !crate::scoring::ruler_warp(self, g)
                     {
                         pl::press_ruler(self, g, right);
@@ -15360,6 +15377,18 @@ impl App {
             Action::PianoUndo | Action::Util(Util::Undo) => s.message = crate::history::ctrl_z(s),
             Action::Typing => self.toggle_typing(),
             Action::Metronome => self.toggle_metronome(),
+            Action::PracticeSpeed(delta) => {
+                let speed = crate::practice::step_speed(delta);
+                self.say(format!("Practice speed: {speed:.2}x"));
+            }
+            Action::PracticeKey(delta) => {
+                let semi = crate::practice::step_key(delta);
+                self.say(if semi > 0 { format!("Practice key: +{semi} st") } else { format!("Practice key: {semi} st") });
+            }
+            Action::PracticeShow => {
+                crate::practice::show_controls(!crate::practice::controls_enabled());
+                self.invalidate();
+            }
             Action::Record => self.toggle_record(),
             Action::RecOpt(o) => self.toggle_record_option(o),
             Action::OneClick => self.one_click_button(),

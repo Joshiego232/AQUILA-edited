@@ -1943,6 +1943,18 @@ mod tests {
         a.host_commands();
         assert!((a.plugins.param_value(key, id).unwrap() - to).abs() < 1e-6);
 
+        // Inside a joined step (Snap::Steps), undo takes the redo side via Command::now and must still restore `to`.
+        let before_seq = a.state.history.begin_sequence();
+        assert!(a.plugins.hosted[&key].plugin.lock().unwrap().set_param(id, before));
+        crate::control::param_set(&mut a.state, key, 0, Some(to), before);
+        crate::history::end_sequence(&mut a.state, before_seq, "Joined parameter edit");
+        crate::history::undo(&mut a.state);
+        a.host_commands();
+        assert!((a.plugins.param_value(key, id).unwrap() - to).abs() < 1e-6, "undone joined step");
+        crate::history::redo(&mut a.state);
+        a.host_commands();
+        assert!((a.plugins.param_value(key, id).unwrap() - before).abs() < 1e-6, "redone joined step");
+
         // A preset: the state and the preset shown before it come back on the member (its window's Presets box names
         // the preset); no name is touched.
         let shown = std::path::PathBuf::from("C:/x/Before.fst");

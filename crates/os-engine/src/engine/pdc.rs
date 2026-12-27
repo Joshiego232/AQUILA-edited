@@ -637,6 +637,9 @@ impl Engine {
     fn apply_varispeed(&mut self) {
         let before=self.out.len();
         self.varispeed.process(&mut self.out, self.speed_ratio);
+        if let Some(sw) = self.practice_switch.as_ref().filter(|_| !self.exporting) {
+            self.practice.process(&mut self.out, sw.speed(), sw.semitones());
+        }
         if before>0 {self.out_len=((self.out_len as f64*self.out.len() as f64/before as f64).round() as u64).max(1);}
     }
 

@@ -645,15 +645,16 @@ impl Project {
 
     /// Pattern `number`'s length in ticks (spec: audio/song-structure.md, "Pattern mode" and "Time signatures and a
     /// pattern's length"): the channel rack's explicit length wins (ui/channel-rack.md §7); otherwise the end of its
-    /// last note (a length of 0 counting as 1) rounded up to the next bar line of the pattern's own grid, at least one
-    /// bar. Notes ending exactly on a bar line make it that long.
+    /// last note or MIDI performance event rounded up to the next bar line of the pattern's own grid, at least one
+    /// bar. A zero-length note counts as one tick, as does each event.
     pub fn pattern_length(&self, number: u16) -> u32 {
         let p = self.pattern(number);
         if let Some(l) = p.and_then(|p| p.length).filter(|&l| l > 0) {
             return l;
         }
         let last = p.and_then(|p| p.notes.iter().map(|n| n.position.saturating_add(n.length.max(1)))
-            .chain(p.controls.iter().filter(|c| matches!(c.param(), ControlPoint::MIDI_PERFORMANCE | ControlPoint::SUSTAIN))
+            .chain(p.controls.iter().filter(|c| c.channel() < 0x4000 && (ControlPoint::curve_cc(c.param())
+                || matches!(c.param(), ControlPoint::MIDI_PERFORMANCE | ControlPoint::SUSTAIN)))
                 .map(|c| c.position.saturating_add(1))).max()).unwrap_or(0);
         self.pattern_bar_end(number, last)
     }
@@ -3607,6 +3608,7 @@ pub mod target {
             Target::SlotParam(tr, k, p) => slot(tr, k).map(|(tr, k)| slot_param(tr, k, p))?,
             Target::SlotOn(tr, k) => slot(tr, k).map(|(tr, k)| self::slot(tr, k, SLOT_ON))?,
             Target::SlotMix(tr, k) => slot(tr, k).map(|(tr, k)| self::slot(tr, k, SLOT_MIX))?,
+            Target::MixerStrip(tr, k) => strip(track(tr)?, k),
             Target::MixerVolume(tr) | Target::MixerPan(tr) | Target::MixerSeparation(tr) | Target::MixerEq(tr, ..) => place(track(tr)?) | (t & 0xFFFF),
             // Both forms of a send keep theirs: 0x2000 + d, or 0x1F00 + 64 + d.
             Target::MixerSend(tr, d) => {

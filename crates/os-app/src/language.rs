@@ -277,4 +277,23 @@ mod deeper_tests {
         }
         assert_eq!(Language(0).text("Remove collection"), "Remove collection");
     }
+
+    /// Not GATE, DRIVE, Slot and the like: those are said in English at every mixing desk.
+    #[test]
+    fn modern_mixer_words_translate_in_every_interface_language() {
+        for words in [
+            "All FX", "ALL FX", "FX OFF", "OPEN", 
+            "EQ On", "EQ Off", "Open EQ", "{count} tracks selected", 
+            "HIGH", "MID", "LOW", "Hard", "Soft",
+            "Tube", "Tape", "Listening", "Learn", "MONITORING", "Monitor only",
+            "PHONES ON", "PHONES OFF", 
+            "BUS / OUTPUT", "+ Add slot", "Collapse", "Expand", "Mix Assistant",
+            "Insert Effects", "Click to choose headphones. Monitoring only; never exported.",
+            "Choose headphones — searchable correction profiles for monitoring only",
+        ] {
+            for i in 1..9 {
+                assert_ne!(Language(i).text(words), words, "missing translation for {words}, language {i}");
+            }
+        }
+    }
 }

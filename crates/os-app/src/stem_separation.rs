@@ -384,6 +384,23 @@ fn separate(
     stem_old_engine::look(root);
     Ok(out)
 }
+pub(crate) fn stem_color(stem: &str) -> Option<os_model::Rgb> {
+    let hex = match stem {
+        "vocals" => 0x4a86e0,
+        "drums" | "kick" | "snare" | "hihat" | "toms" | "ride" | "crash" => 0xe08a3a,
+        "bass" => 0x8a63d2,
+        "other" => 0x35a5b8,
+        "guitar" => 0x4fb37a,
+        "piano" => 0xcf5f9f,
+        _ => return None,
+    };
+    Some(os_model::Rgb::new((hex >> 16) as u8, (hex >> 8) as u8, hex as u8))
+}
+
+pub(crate) fn practice_options() -> Options {
+    Options { model: Model::Four, route: true, grouped: true, source: SourceAction::MuteClip, ..Options::default() }
+}
+
 pub fn request(app: &mut App, i: usize) {
     if app.stem_job.is_some() {
         return;
@@ -392,6 +409,16 @@ pub fn request(app: &mut App, i: usize) {
         return error(app, &e);
     }
     choose(app, i, Options::default());
+}
+
+pub(crate) fn request_practice(app: &mut App, i: usize) {
+    if app.stem_job.is_some() {
+        return;
+    }
+    if let Err(e) = source(&app.state, i) {
+        return error(app, &e);
+    }
+    choose(app, i, practice_options());
 }
 fn choose(app: &mut App, i: usize, options: Options) {
     app.show_msg(
@@ -643,13 +670,17 @@ fn import(
         ch.kind = os_model::ChannelKind::AudioClip;
         ch.plugin = None;
         ch.plugin_state = None;
+        let stem_name = options.model.stems()[n];
+        if s.studio && let Some(color) = stem_color(stem_name) {
+            ch.color = Some(color);
+        }
         ch.name = Some(format!(
             "{} - {}",
             channel.name.as_deref().unwrap_or("Sample"),
             options.model.labels()[n]
         ));
         ch.sample_path = Some(
-            out.join(format!("{}.wav", options.model.stems()[n]))
+            out.join(format!("{stem_name}.wav"))
                 .to_string_lossy()
                 .into_owned(),
         );

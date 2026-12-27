@@ -522,8 +522,9 @@ pub fn set_len(s: &mut State, steps: Option<u32>) {
     let n = s.pattern.max(1);
     let max = max_steps(s);
     // No undo step, as in FL (measured 2026-10-28).
+    let old = s.project.pattern_length(n);
     crate::patterns::pat_mut(s, n).length = steps.filter(|&v| v > 0).map(|v| v.min(max) * ps);
-    s.piano.dirty = true;
+    crate::playlist::refit_pattern_clips(s, n, old);
 }
 
 /// Length box value: 0 = Auto.
@@ -738,11 +739,12 @@ pub fn row_notes(s: &State, r: usize) -> Vec<Note> {
 fn set_row_notes(s: &mut State, r: usize, notes: Vec<Note>) {
     let Some(ch) = ch_index(s, r) else { return };
     let n = s.pattern.max(1);
+    let old = s.project.pattern_length(n);
     let p = crate::patterns::pat_mut(s, n);
     p.notes.retain(|x| x.channel != ch);
     p.notes.extend(notes.into_iter().map(|x| Note { channel: ch, ..x }));
     p.notes.sort_by_key(|x| (x.position, x.channel));
-    s.piano.dirty = true;
+    crate::playlist::refit_pattern_clips(s, n, old);
 }
 
 /// Cut / Copy (§11): rows `rows`' notes of the pattern go to the clipboard, a row each, in rack order.
@@ -1349,6 +1351,12 @@ pub fn remap_project(p: &mut Project, map: &[Option<usize>]) {
         .collect();
     for pat in &mut p.patterns {
         pat.notes.retain_mut(|n| idx.get(&n.channel).map(|&m| n.channel = m).is_some());
+        // Playback reads the other patterns directly, without the rack's remapped loop boxes.
+        pat.loops.retain_mut(|(channel, _)| {
+            let Some(&new) = idx.get(channel) else { return false };
+            *channel = new;
+            true
+        });
         // Points of no channel (the tempo's, channel 0x4000) stay as they are.
         pat.controls.retain_mut(|c| {
             c.channel() >= 0x4000 || idx.get(&c.channel()).map(|&m| *c = os_model::ControlPoint::new(c.position, m, c.param(), c.value)).is_some()
@@ -2439,7 +2447,10 @@ fn ask_stretch(app: &mut App, all: bool, method: i32, sel: &[usize]) {
 pub(crate) fn set_stretch(app: &mut App, rows: &[usize], method: i32) {
     for &r in rows {
         let Some(c) = app.state.project.channels.get_mut(r) else { continue };
-        c.sound.stretch[3] = method as u32;
+        if c.sound.stretch[3] != method as u32 {
+            c.sound.stretch[3] = method as u32;
+            c.sound.style = 0;
+        }
         let sound = c.sound.clone();
         app.state.session.plugins.set_sampler_stretch(r, &sound);
     }
@@ -4064,6 +4075,25 @@ mod tests {
         assert!(a.state.rack.loop_mode && a.state.rack.loop_type == 1);
     }
 
+    #[test]
+    fn hidden_pattern_loop_follows_its_instrument_after_rack_move() {
+        let mut a = crate::app::App::new(None);
+        *a.state.session.project = crate::app::test_project();
+        a.state.pattern = 1;
+        let pat = crate::patterns::pat_mut(&mut a.state, 2);
+        pat.notes = vec![Note::step(0, 0), Note::step(1, 0)];
+        pat.loops = vec![(0, 4)];
+        pat.loop_mode = None;
+        from_model(&mut a.state);
+        let mut order: Vec<_> = (0..a.state.project.channels.len()).collect();
+        order.swap(0, 1);
+        reorder(&mut a, &order);
+        let song = play_project(&a.state);
+        let notes = &song.pattern(2).unwrap().notes;
+        assert!(notes.iter().any(|n| n.channel == 1 && n.position == song.ppq as u32));
+        assert_eq!(notes.iter().filter(|n| n.channel == 0).count(), 1);
+    }
+
     /// Each pattern keeps its own loop lengths: showing another pattern loads its lengths, and a save there no longer
     /// writes the first one's over them (equivalence harness, Electroconductor - Inner Days - Original.flp).
     #[test]
@@ -4390,6 +4420,23 @@ mod tests {
         assert_eq!(app.state.rack_size.0, w);
     }
 
+    #[test]
+    fn rack_length_change_refits_only_natural_clips() {
+        let mut app = App::new(None);
+        let s = &mut app.state;
+        let pattern = s.pattern;
+        let old = s.project.pattern_length(pattern);
+        let source = os_model::ClipSource::Pattern(pattern);
+        let arr = crate::playlist::arr_mut(s);
+        arr.clips = vec![os_model::Clip::new(0, old, 0, source), os_model::Clip::new(old, old / 2, 1, source)];
+        set_len(s, Some(32));
+        assert_ne!(s.project.pattern_length(pattern), old);
+        assert_eq!(s.project.arrangement().unwrap().clips[0].length, s.project.pattern_length(pattern));
+        assert_eq!(s.project.arrangement().unwrap().clips[1].length, old / 2);
+        set_len(s, None);
+        assert_eq!(s.project.arrangement().unwrap().clips[0].length, old);
+    }
+
     /// Mute removed steps: a step turned off keeps its note, muted (the step shows off and stays silent); turned on
     /// again it gets that note back. Unticked, the note goes.
     #[test]
@@ -4699,6 +4746,23 @@ mod tests {
         assert_eq!(channel.items[1].label,"Plugin picker - replace instrument...");
         assert!(!channel.items.iter().any(|p|p.col));
         assert!(contains(&channel.items,&Cmd::Rack(RCmd::Copy(0))));
+    }
+
+    #[test]
+    fn cutting_a_late_rack_row_does_not_repeat_the_first_bar() {
+        let mut app = App::new(None);
+        let s = &mut app.state;
+        let pattern = s.pattern;
+        let bar = s.project.bar_ticks();
+        set_row_notes(s, 0, vec![Note::step(0, 0)]);
+        set_row_notes(s, 1, vec![Note::step(1, bar)]);
+        let old = s.project.pattern_length(pattern);
+        crate::playlist::arr_mut(s).clips = vec![os_model::Clip::new(0, old, 0, os_model::ClipSource::Pattern(pattern))];
+        cut_rows(s, &[1]);
+        assert_eq!(s.project.pattern_length(pattern), bar);
+        assert_eq!(crate::playlist::clips(s)[0].length, bar);
+        paste_at(s, 1);
+        assert_eq!(crate::playlist::clips(s)[0].length, old);
     }
 
     #[test]

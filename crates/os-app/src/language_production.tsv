@@ -128,6 +128,98 @@ Attach to Arranger	Attacher à l’arrangement	Acoplar al arreglo	Am Arrangement
 Detach from Arranger	Détacher de l’arrangement	Separar del arreglo	Vom Arrangement lösen	Separar do arranjo	Sgancia dall’arrangiamento	편곡에서 떼기	アレンジから外す	从编曲分离
 Attach	Attacher	Acoplar	Andocken	Acoplar	Aggancia	붙이기	固定	附着
 Detach	Détacher	Separar	Lösen	Separar	Sgancia	떼기	外す	分离
+Split song	Séparer le morceau	Separar canción	Song trennen	Separar música	Dividi brano	곡 분리	曲を分離	分离歌曲
+Loop this clip	Boucler ce clip	Poner este clip en bucle	Diesen Clip loopen	Colocar este clipe em loop	Metti in loop questa clip	이 클립 반복	このクリップをループ	循环此片段
+Drag top bar to loop · lower bar sets position	Glissez la barre du haut pour boucler · celle du bas place la lecture	Arrastra la barra superior para hacer bucle · la inferior mueve la posición	Obere Leiste ziehen für Loop · untere setzt die Position	Arraste a barra superior para o loop · a inferior define a posição	Trascina la barra in alto per il loop · quella in basso sposta la posizione	상단 바를 끌어 반복 · 하단 바로 위치 이동	上のバーをドラッグでループ · 下のバーで位置移動	拖动顶部栏循环 · 底部栏移动位置
+Export stems...	Exporter les pistes séparées…	Exportar pistas separadas…	Stems exportieren…	Exportar faixas separadas…	Esporta stem…	스템 내보내기…	ステムを書き出し…	导出分轨…
+Export minus this track...	Exporter sans cette piste…	Exportar sin esta pista…	Ohne diese Spur exportieren…	Exportar sem esta faixa…	Esporta senza questa traccia…	이 트랙 빼고 내보내기…	このトラックを除いて書き出し…	导出（去除此轨道）…
+Stem / MIDI	Stem / MIDI	Stem / MIDI	Stem / MIDI	Stem / MIDI	Stem / MIDI	스템 / MIDI	ステム / MIDI	分轨 / MIDI
+Stem	Stem	Stem	Stem	Stem	Stem	스템	ステム	分轨
+Both	Les deux	Ambos	Beides	Ambos	Entrambi	둘 다	両方	两者
+Slow down 5%	Ralentir de 5 %	Bajar la velocidad un 5 %	5 % langsamer	Desacelerar 5 %	Rallenta del 5%	5% 느리게	5% 遅くする	放慢 5%
+Reset practice speed (1.00x)	Réinitialiser la vitesse de pratique (1.00x)	Restablecer la velocidad de práctica (1.00x)	Übungsgeschwindigkeit zurücksetzen (1.00x)	Redefinir a velocidade de prática (1.00x)	Reimposta la velocità di pratica (1.00x)	연습 속도 초기화 (1.00x)	練習速度をリセット (1.00x)	重置练习速度 (1.00x)
+Speed up 5%	Accélérer de 5 %	Subir la velocidad un 5 %	5 % schneller	Acelerar 5 %	Accelera del 5%	5% 빠르게	5% 速くする	加快 5%
+Transpose down 1 semitone	Transposer d’un demi-ton vers le bas	Bajar 1 semitono	1 Halbton tiefer	Abaixar 1 semitom	Trasponi di 1 semitono in basso	1반음 내리기	1半音下げる	降低 1 个半音
+Reset practice key (0 st)	Réinitialiser la tonalité de pratique (0 st)	Restablecer la tonalidad de práctica (0 st)	Übungstonart zurücksetzen (0 st)	Redefinir a tonalidade de prática (0 st)	Reimposta la tonalità di pratica (0 st)	연습 키 초기화 (0 st)	練習キーをリセット (0 st)	重置练习调性 (0 st)
+Transpose up 1 semitone	Transposer d’un demi-ton vers le haut	Subir 1 semitono	1 Halbton höher	Subir 1 semitom	Trasponi di 1 semitone in alto	1반음 올리기	1半音上げる	升高 1 个半音
+Practice speed and key	Vitesse et tonalité de pratique	Velocidad y tonalidad de práctica	Übungsgeschwindigkeit und -tonart	Velocidade e tonalidade de prática	Velocità e tonalità di pratica	연습 속도 및 키	練習速度とキー	练习速度和调性
 Support AQUILA	Soutenir AQUILA	Apoyar AQUILA	AQUILA unterstützen	Apoiar o AQUILA	Sostieni AQUILA	AQUILA 후원하기	AQUILA を支援	支持 AQUILA
 Support AQUILA on Ko-fi	Soutenir AQUILA sur Ko-fi	Apoyar AQUILA en Ko-fi	AQUILA auf Ko-fi unterstützen	Apoiar o AQUILA no Ko-fi	Sostieni AQUILA su Ko-fi	Ko-fi에서 AQUILA 후원하기	Ko-fi で AQUILA を支援	在 Ko-fi 上支持 AQUILA
 Support AQUILA button	Bouton Soutenir AQUILA	Botón Apoyar AQUILA	Schaltfläche AQUILA unterstützen	Botão Apoiar o AQUILA	Pulsante Sostieni AQUILA	AQUILA 후원 버튼	AQUILA 支援ボタン	支持 AQUILA 按钮
+All FX	Tout FX	Todo FX	Alle FX	Tudo FX	Tutti FX	모든 FX	全FX	全部 FX
+Slot	Slot	Slot	Slot	Slot	Slot	슬롯	スロット	插槽
+ON	ON	ON	ON	ON	ON	켬	オン	开
+OFF	OFF	OFF	OFF	OFF	OFF	끔	オフ	关
+BYP	BYP	BYP	BYP	BYP	BYP	우회	スルー	旁通
+OPEN	OUVRE	ABRIR	ÖFFNEN	ABRIR	APRI	열기	開く	打开
+Choose headphones — searchable correction profiles for monitoring only	Choisir un casque — profils de correction avec recherche, uniquement pour l’écoute	Elegir auriculares — perfiles de corrección con búsqueda solo para escucha	Kopfhörer wählen — durchsuchbare Korrekturprofile nur zum Abhören	Escolher fones — perfis de correção pesquisáveis apenas para monitoração	Scegli cuffie — profili di correzione ricercabili solo per l’ascolto	헤드폰 선택 — 검색 가능한 보정 프로필, 모니터링 전용	ヘッドフォンを選択 — 検索可能な補正プロファイル、モニター専用	选择耳机 — 可搜索的校正配置文件，仅用于监听
+Click to choose headphones. Monitoring only; never exported.	Cliquez pour choisir un casque. Écoute seule ; jamais exporté.	Haz clic para elegir auriculares. Solo escucha; nunca se exporta.	Klicken, um Kopfhörer zu wählen. Nur Abhöre; wird nie exportiert.	Clique para escolher fones. Só monitoração; nunca exportado.	Fai clic per scegliere le cuffie. Solo ascolto; mai esportato.	클릭하여 헤드폰 선택. 모니터링 전용이며 내보내지 않습니다.	クリックしてヘッドフォンを選択。モニター専用で書き出されません。	点击选择耳机。仅用于监听；从不导出。
+Console	Console	Consola	Konsole	Console	Console	콘솔	コンソール	控制台
+Mix	Mix	Mezcla	Mix	Mix	Mix	믹스	ミックス	混合
+Mix Assistant	Assistant mix	Asistente de mezcla	Mix-Assistent	Assistente de mixagem	Assistente mix	믹스 어시스턴트	ミックスアシスタント	混音助手
+Details	Détails	Detalles	Details	Detalhes	Dettagli	세부	詳細	详细
+Compact	Compact	Compacto	Kompakt	Compacto	Compatto	컴팩트	コンパクト	紧凑
+{count} tracks selected	{count} pistes sélectionnées	{count} pistas seleccionadas	{count} Spuren ausgewählt	{count} faixas selecionadas	{count} tracce selezionate	{count}개 트랙 선택됨	{count} トラックを選択	已选择 {count} 个轨道
+Pan	Pan	Pan	Pan	Pan	Pan	팬	パン	声像
+MIX BUS	BUS MIX	BUS MIX	MIX-BUS	BUS MIX	MIX BUS	믹스 버스	ミックスバス	混音总线
+Master	Maître	Maestro	Master	Mestre	Master	마스터	マスター	主通道
+Bus {n}	Bus {n}	Bus {n}	Bus {n}	Bus {n}	Bus {n}	버스 {n}	バス {n}	总线 {n}
+STRIP	STRIP	STRIP	STRIP	STRIP	STRIP	스트립	ストリップ	通道条
+MIC PRE	MIC PRE	MIC PRE	MIC PRE	MIC PRE	MIC PRE	마이크 프리	マイクプリ	话放
+PRE	PRE	PRE	PRE	PRE	PRE	프리	プリ	话放
+Standard	Standard	Standard	Standard	Standard	Standard	기본	標準	标准
+LOW CUT	LOW CUT	LOW CUT	LOW CUT	LOW CUT	LOW CUT	로우컷	ローカット	低切
+DRIVE	DRIVE	DRIVE	DRIVE	DRIVE	DRIVE	드라이브	ドライブ	驱动
+HIGH	AIGU	AGUDOS	HÖHEN	AGUDOS	ALTI	고음	高域	高频
+MID	MÉDIUM	MEDIOS	MITTEN	MÉDIOS	MEDI	중음	中域	中频
+LOW	BAS	GRAVES	TIEFEN	GRAVES	BASSI	저음	低域	低频
+Comp	Comp	Comp	Comp	Comp	Comp	콤프	コンプ	压缩
+TUNE	TUNE	TUNE	TUNE	TUNE	TUNE	튜닝	チューン	调音
+GATE	GATE	GATE	GATE	GATE	GATE	게이트	ゲート	门限
+TAME	TAME	TAME	TAME	TAME	TAME	완화	なだめ	柔化
+Hard	Dur	Duro	Hart	Duro	Duro	강	強	硬
+Soft	Doux	Suave	Weich	Suave	Morbido	약	弱	软
+Tube	Lampes	Válvula	Röhre	Válvula	Valvola	진공관	真空管	电子管
+Tape	Bande	Cinta	Band	Fita	Nastro	테이프	テープ	磁带
+Clip	Clip	Clip	Clip	Clip	Clip	클립	クリップ	削波
+Listening	Écoute	Escuchando	Hört zu	Ouvindo	Ascolto	듣는 중	聴取中	聆听中
+Learn	Apprendre	Aprender	Lernen	Aprender	Impara	학습	学習	学习
+OUT	OUT	OUT	OUT	OUT	OUT	꺼짐	オフ	关闭
+MONITORING	ÉCOUTE	MONITOREO	ABHÖREN	MONITOR	MONITORAGGIO	모니터링	モニター	监听
+Monitor only	Écoute seule	Solo escucha	Nur Abhöre	Só monitor	Solo monitor	듣기만	モニターのみ	仅监听
+PHONES ON	CASQUE OUI	AURIC. SÍ	KOPFL. AN	FONES SIM	CUFFIE ON	헤드폰 켬	ヘッドホン オン	耳机 开
+PHONES OFF	CASQUE NON	AURIC. NO	KOPFL. AUS	FONES NÃO	CUFFIE OFF	헤드폰 끔	ヘッドホン オフ	耳机 关
+MASTER ASSIST	AIDE MASTER	AYUDA MASTER	MASTER-HILFE	AJUDA MASTER	MASTER ASSIST	마스터 보조	マスター補助	主控助手
+MASTER ASSISTANT	ASSISTANT MASTER	ASISTENTE MASTER	MASTER-ASSISTENT	ASSISTENTE MASTER	MASTER ASSISTANT	마스터 어시스턴트	マスターアシスタント	主控助手
+Custom strip	Custom strip	Custom strip	Custom strip	Custom strip	Custom strip	사용자 스트립	カスタムストリップ	自定义通道条
+Vox strip	Vox strip	Vox strip	Vox strip	Vox strip	Vox strip	보컬 스트립	ボーカルストリップ	人声通道条
+Standard (FL-style)	Normal (style FL)	Normal (estilo FL)	Normal (FL-Stil)	Normal (estilo FL)	Standard (stile FL)	표준 (FL 스타일)	標準 (FL スタイル)	标准 (FL 风格)
+Vox (Custom + DS)	Vox (Custom + DS)	Vox (Custom + DS)	Vox (Custom + DS)	Vox (Custom + DS)	Vox (Custom + DS)	보컬 (사용자 + DS)	ボーカル (カスタム + DS)	人声 (自定义 + DS)
+CUSTOM STRIP	CUSTOM STRIP	CUSTOM STRIP	CUSTOM STRIP	CUSTOM STRIP	CUSTOM STRIP	사용자 스트립	カスタム	自定义
+VOX STRIP	VOX STRIP	VOX STRIP	VOX STRIP	VOX STRIP	VOX STRIP	보컬 스트립	ボーカル	人声通道条
+XL	XL	XL	XL	XL	XL	XL	XL	XL
+XXL	XXL	XXL	XXL	XXL	XXL	XXL	XXL	XXL
+XL Wide	XL Wide	XL Wide	XL Wide	XL Wide	XL Wide	XL 넓게	XL ワイド	XL 宽
+XL Extra Wide	XL Extra Wide	XL Extra Wide	XL Extra Wide	XL Extra Wide	XL Extra Wide	XL 매우 넓게	XL 超ワイド	XL 超宽
+XXL Wide	XXL Wide	XXL Wide	XXL Wide	XXL Wide	XXL Wide	XXL 넓게	XXL ワイド	XXL 宽
+XXL Extra Wide	XXL Extra Wide	XXL Extra Wide	XXL Extra Wide	XXL Extra Wide	XXL Extra Wide	XXL 매우 넓게	XXL 超ワイド	XXL 超宽
+Off	Désactivé	Desactivado	Aus	Desativado	Disattivo	꺼짐	オフ	关闭
+On	Activé	Activado	An	Ativado	Attivo	켜짐	オン	开
+Insert Effects	Effets d’insert	Efectos de insert	Insert-Effekte	Efeitos de insert	Effetti insert	인서트 이펙트	インサートエフェクト	插入效果
+BUS / OUTPUT	BUS / SORTIE	BUS / SALIDA	BUS / AUSGANG	BUS / SAÍDA	BUS / USCITA	버스 / 출력	バス / 出力	总线 / 输出
+DRUM	BATT.	BAT.	DRUM	BAT.	BATT.	드럼	ドラム	鼓
+INST	INST.	INST.	INST.	INST.	STRUM.	악기	音源	乐器
+VOX	VOIX	VOZ	VOX	VOZ	VOCI	보컬	ボーカル	人声
+BUS	BUS	BUS	BUS	BUS	BUS	버스	バス	总线
+ALL FX	TOUT FX	TODO FX	ALLE FX	TUDO FX	TUTTI FX	모든 FX	全FX	全部 FX
+FX OFF	FX COUPÉ	FX APAG	FX AUS	FX DESL	FX SPENTO	FX 끔	FX オフ	FX 关
+Waves: tested  ·  UAD: supported, untested	Waves : testés  ·  UAD : pris en charge, non testés	Waves: probados  ·  UAD: compatibles, sin probar	Waves: getestet  ·  UAD: unterstützt, ungetestet	Waves: testados  ·  UAD: compatíveis, não testados	Waves: testati  ·  UAD: supportati, non testati	Waves: 검증됨  ·  UAD: 지원됨, 미검증	Waves: 検証済み  ·  UAD: 対応、未検証	Waves：已测试  ·  UAD：支持，未测试
+Post	Post	Post	Post	Post	Post	후	後	后
+Pre	Pre	Pre	Pre	Pre	Pre	전	前	前
+EQ On	EQ Oui	EQ Sí	EQ An	EQ Sim	EQ attivo	EQ 켬	EQ オン	EQ 开
+EQ Off	EQ Non	EQ No	EQ Aus	EQ Não	EQ spento	EQ 끔	EQ オフ	EQ 关
+Open EQ	Ouvrir EQ	Abrir EQ	EQ öffnen	Abrir EQ	Apri EQ	EQ 열기	EQを開く	打开 EQ
+Bypass	Bypass	Bypass	Bypass	Bypass	Bypass	우회	バイパス	旁通
++ Add slot	+ Nouveau slot	+ Añadir ranura	+ Slot hinzufügen	+ Adicionar slot	+ Nuovo slot	+ 슬롯 추가	+ スロット追加	+ 添加插槽
+Collapse	Réduire	Contraer	Einklappen	Recolher	Comprimi	접기	折りたたむ	折叠
+Expand	Développer	Expandir	Ausklappen	Expandir	Espandi	펼치기	展開	展开

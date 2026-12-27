@@ -1025,7 +1025,11 @@ impl Engine {
 
     /// Tunes the voices of `key` to `semitones` from the key's pitch (the host's tuning expression: glides).
     pub fn tune(&mut self, key: u8, semitones: f64) {
-        for v in self.voices.iter_mut().filter(|v| v.key == key) {
+        self.tune_id(None, key, semitones);
+    }
+
+    pub fn tune_id(&mut self, id: Option<i32>, key: u8, semitones: f64) {
+        for v in self.of_note(id, key) {
             v.tune = semitones;
         }
     }

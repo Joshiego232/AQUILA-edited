@@ -790,7 +790,7 @@ impl LemonSampler {
             NoteEvent::Choke { note, voice_id, .. } => self.engine.choke(voice_id, note, blk),
             // An audio clip's fades and gain, on its own voice.
             NoteEvent::PolyVolume { voice_id, note, gain, .. } => self.engine.volume(voice_id, note, gain),
-            NoteEvent::PolyTuning { note, tuning, .. } => self.engine.tune(note, f64::from(tuning)),
+            NoteEvent::PolyTuning { voice_id, note, tuning, .. } => self.engine.tune_id(voice_id, note, f64::from(tuning)),
             // The note's own pan, also while it sounds (spec: audio/voice-levels.md "Final levels").
             NoteEvent::PolyPan { voice_id, note, pan, .. } => self.engine.pan(voice_id, note, pan),
             NoteEvent::PolyModulation { voice_id, poly_modulation_id, normalized_offset, .. } => match poly_modulation_id {
@@ -989,6 +989,30 @@ os_plugkit::linked_clap_entry!(LemonSampler);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tuning_one_sampler_voice_leaves_the_other_at_its_original_pitch() {
+        let render = |id| {
+            let mut sampler = LemonSampler::default();
+            let mut b = dsp::Block::default();
+            let mut data = vec![0.0; 4096];
+            data[1000] = 1.0;
+            sampler.engine.sample = Some(Arc::new(Sample { rate: 44100, left: data.clone(), right: data }));
+            sampler.engine.note_on_id(60, 1.0, Some(1), &b);
+            sampler.engine.note_on_id(60, 1.0, Some(2), &b);
+            sampler.event(NoteEvent::PolyTuning {
+                timing: 0, voice_id: id, channel: 0, note: 60, tuning: 12.0,
+            }, &mut b, 120.0);
+            let mut left = vec![0.0; 1500];
+            sampler.engine.render(&mut left, &mut vec![0.0; 1500], &b);
+            left
+        };
+        let single = render(Some(1));
+        let both = render(None);
+        assert!(single[1000] > 0.1);
+        assert!(both[1000].abs() < 1e-5);
+        assert!((both[500] - 2.0 * single[500]).abs() < 1e-5);
+    }
 
     /// Instances that play the same file with the same settings share one played sample; one that is the file's
     /// frames unchanged is the decode itself; other settings build another.

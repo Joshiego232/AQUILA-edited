@@ -730,6 +730,16 @@ Keywords: detect sample tempo loop bpm stretch fit make it fit project tempo
 Open an audio clip's menu and choose Detect sample tempo. The dialog displays the detected BPM. Choose Yes to set the project tempo to that value, or Cancel to keep the current tempo. The tempo change supports project Undo.
 To keep the project tempo and fit the clip to it, use the Stretch / fit options. Compare automatic fitting against half-time, double-time, a known source BPM, or a specified number of bars or beats. Check both the start and end of the loop against the grid.
 
+### Practice a song with Split song
+Keywords: split song start page new track stem separation practice speed key slower faster transpose count-in count in 1234 loop this clip top bar cycle lane ruler
+On the empty start page, choose **Split song**. The same card is in the **+** sheet above the Playlist track headers. Pick a WAV, AIFF, FLAC, MP3, OGG or M4A file. AQUILA places it at bar 1 in Song mode, detects its tempo and key, sets the project to them and fits the clip to the grid; a late first beat is shifted onto the beat grid without cutting the pickup. The status line shows the detected tempo and key. **Stem separation** then opens with **4 stems**, **Assign to new Mixer tracks**, **Group Playlist tracks** and the source clip muted already selected. Choose the stems you want and click **Separate**. The first 4-stem separation downloads the 166 MB model. The import, tempo and key are one Undo step.
+
+Practice controls appear in the Studio bar after Split song. Elsewhere, search functions (Ctrl+Shift+F) for **Practice speed and key** to show or hide them. The first pair steps the speed by 5% from 0.50x to 1.00x; click the value to return to 1.00x. The second shifts the key by one semitone from -6 st to +6 st; click the value to return to 0 st. Pitch is kept while the speed changes. Song playback and the two track exports below follow these settings. Opening or starting another project resets them to 1.00x and 0 st. The controls need enough window width to fit.
+
+With **Count-in (clicks only)** chosen in the Recording lead-in menu (right-click **1234**) or **Count-in** on in Settings > Recording, Play counts in for 1 or 2 bars in Studio Song mode even when nothing is armed. The position waits and the display shows the beats left; the clicks play even when the metronome is off afterwards. Stop cancels the count-in. Turn the lead-in off to start at once.
+
+In the Studio Playlist, drag in the narrow top bar above the ruler to draw a loop. Drag inside that bar to move the loop, or drag its edges to resize it. The lower part of the ruler sets the play position. To loop one clip, right-click it and choose **Loop this clip**: for audio clips it is under **Select & organize**; pattern and automation clips have it at the top. It sets the loop to the clip's range, moves the playhead to the clip's start and switches to Song mode.
+
 ### Separate stems from a clip
 Keywords: stem separation vocals drums bass other model download retry drum separation kick snare hi-hat toms ride crash
 Open a Playlist audio clip's menu and choose **Stem separation...**. **4 stems** separates vocals, drums, bass and instruments. **6 stems** also separates guitar and piano. Select the stems to keep. On first use, confirm the download of the model: 166 MB for 4 stems, 136 MB for 6. After that it works without an internet connection. Together the stems add up to the original clip. Your audio stays on the computer.
@@ -742,6 +752,12 @@ Next to **Original**, choose whether to mute the source clip, mute its whole Pla
 
 To show or hide **Stem separation clip command**, open **Settings > Visibility > Playlist > Stem separation clip command**. It is shown by default and the setting is saved per profile.
 The finished stems are separate audio files and Playlist tracks. Keep the project data folder with the session when sharing it. If a download fails, choose Stem separation again to retry. For drum separation, details are written to setup.log in the Stem separation folder.
+
+### Export stems, minus a track, or extract MIDI
+Keywords: export stems minus this track backing track karaoke remove track stem midi extract stem midi both audition dettato track menu
+Right-click a Playlist track header and open **Export** to find two commands. **Export stems...** prepares an export with **Solo Playlist tracks** on and WAV selected. It writes one numbered WAV file per audible Playlist track, from 01 upward, into a folder named after the file, ending in **tracks**, beside the normal export. Each file follows the track's inserts, sends, buses and Master, including current effect bypass states; muted clips and disabled tracks are left out. **Export minus this track...** prepares a single WAV mix with the clicked Playlist track muted for that render only; the project keeps its mute and solo states. Its name ends in **- minus** and the track's name. Both forms keep Insert effects and Master effects on, Tail set to Cut, and render with the current practice speed and key when they are not at 1.00x and 0 st. Change the folder, range or name in the export form as usual before exporting.
+
+Once an audio clip has been extracted to MIDI, right-click its original audio track header and open **Stem / MIDI** to choose what plays: **Stem** plays the audio only, **MIDI** plays the extracted MIDI tracks only, and **Both** plays them together (the state after extraction). The choice turns the audio track and the extracted MIDI tracks on or off and can be undone. The submenu appears only when extracted MIDI tracks for that audio track exist. Use **Extract MIDI...** from the same track menu (or **Audio processing > Extract MIDI** on the clip) to create them; the first run offers Download & install (Dettato, up to 3 GB, needs internet; runs offline afterwards). It adds editable pattern tracks below the clip named after the detected parts, such as Piano or Drums, assigned to ML Pure Player and grouped in the Channel Rack. The audio clip stays in place; one Undo removes the extraction.
 
 ### Extract MIDI from a Playlist audio clip
 Keywords: dettato convert transcription notes full mix drums instrument audio piano roll download install model
@@ -1675,6 +1691,19 @@ Open Browser > Plugin Downloads. Show opens filters for Favorites, Native downlo
 Click the star beside a plugin to save it to your profile's download favorites. These are separate from favorites in the installed Plugin Picker. Plugin Downloads shows verified packages for your platform. Click the download arrow to get the official installer or archive directly. Use the Plugin suites category to browse bundles. Complete the installation or extract the plugin archive, then click Scan Plugins.
 
 Direct downloads are checked against the catalog checksum before opening. Cancel stops the current download. Downloads opens the package folder. Hide the discovery controls under Settings > Visibility > Browser > Plugin Downloads filters and favorites. Hiding them shows the unfiltered category browser and preserves your saved favorites and choices. Hiding the whole tab does not remove any installed plugins.
+
+### Play the plug-ins by others that come with AQUILA
+Keywords: included bundled free open source plug-ins synthesizers effects CLAP VST3 licence credits unpack
+
+AQUILA brings along free and open-source plug-ins that others have made: synthesizers, reverbs, delays, compressors, equalizers, guitar tools and more. They stand in the plug-in picker among AQUILA's own. Find them by their name, by their maker, or by what they do.
+
+The first time you add one, AQUILA unpacks it into your profile, which takes a moment. Nothing is installed anywhere else and nothing has to be downloaded. If you have installed a copy of your own, AQUILA uses that one.
+
+Each is its maker's own version, unchanged, under a licence of its own. **Help** in the plug-in's window opens its page. The credits that come with AQUILA name every maker, licence and source.
+
+A song that uses them opens on any computer with AQUILA. To see only AQUILA's own and those you installed, turn off **Settings > Plugins > Show the plug-ins by others that come with AQUILA**.
+
+Related: Find installed plugins | Discover free plugins | Host VST3, VST2, CLAP and built-in plugins
 
 ### Browse samples, favorites and the Starter Pack
 Keywords: browser samples favorites search tags folders preview volume loop normalize start pack download cc0

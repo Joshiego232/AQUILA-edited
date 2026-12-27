@@ -64,6 +64,7 @@ pub fn run_channel(app:&mut App,row:usize,cmd:Fit)->Option<String>{
     }
     let mut sound=channel.sound;
     let message=if cmd==Fit::Reset{
+        crate::clip_styles::clear_style(&mut sound);
         sound.stretch[0]=0;sound.stretch[2]=0;
         "Sample stretching reset".into()
     }else{
@@ -181,6 +182,7 @@ fn source_beats(sample:&os_engine::Sample,path:&str,near:f64)->Option<(f64,f64)>
 
 /// Fitting is tempo-locked playback, including samples previously using cached Auto/e3 renders.
 pub(crate) fn set_fitted_time(sound:&mut os_model::ChannelSound,beats:f64) {
+    crate::clip_styles::clear_style(sound);
     sound.set_stretch_time(beats);
     sound.stretch[3]=os_model::stretch_mode::STRETCH_PRO as u32;
 }
@@ -330,6 +332,7 @@ pub fn run(app: &mut App, i: usize, cmd: Fit) -> Option<String> {
     let sound = {
         let c = &mut (*app.state.session.project).channels[row];
         if cmd == Fit::Reset {
+            crate::clip_styles::clear_style(&mut c.sound);
             c.sound.stretch[0] = 0;
             c.sound.stretch[2] = 0;
         } else {

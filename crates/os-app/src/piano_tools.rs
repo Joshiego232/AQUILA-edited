@@ -1427,6 +1427,25 @@ mod tests {
         ns.iter().map(|n| (n.position, n.length, n.key)).collect()
     }
 
+    #[test]
+    fn copied_chord_does_not_drag_an_existing_destination_group() {
+        let mut app = App::new(None);
+        let s = &mut app.state;
+        s.session.project = crate::locked::Locked::new(crate::app::test_project());
+        s.selected_channel = 0;
+        let grouped = Note { unk14: 1, ..note(0, 96, 60) };
+        piano::pattern_mut(s).notes = vec![
+            grouped, Note { key: 64, ..grouped }, Note { channel: 1, position: 192, ..grouped },
+        ];
+        s.piano.select(s.pattern, 0, vec![0, 1]);
+        transfer(s, 1, true);
+        let dest: Vec<_> = piano::notes(s).iter().filter(|n| n.channel == 1).collect();
+        assert_eq!(dest.len(), 3);
+        assert_ne!(dest[0].unk14, dest[2].unk14);
+        assert_eq!(dest[0].unk14, dest[1].unk14);
+        assert_ne!(dest[0].unk14, 0);
+    }
+
     #[test] fn batch2_channel_controls_and_transfer_preserve_notes_and_undo(){
         let mut a=App::new(None);a.state.session.project=crate::locked::Locked::new(crate::app::test_project());a.state.selected_channel=0;
         let mut n=note(37,93,64);n.velocity=81;n.pan=19;n.mod_x=55;n.fine_pitch=123;
@@ -1659,7 +1678,9 @@ fn transfer(s:&mut State,row:usize,copy:bool)->String {
     piano::snapshot_as(s,if copy{"Copy notes to channel"}else{"Move notes to channel"});
     let pattern=piano::pattern_mut(s);
     if !copy {pattern.notes=pattern.notes.iter().enumerate().filter(|(i,_)|!indices.contains(i)).map(|(_,n)|*n).collect();}
+    let start = pattern.notes.len();
     pattern.notes.extend(picked);
+    crate::note_groups::regroup_copies(&mut pattern.notes, start);
     s.piano.clear_notes_selection();piano::finish_edit(s);s.piano.dirty=true;
     format!("{} {count} notes to {}",if copy{"Copied"}else{"Moved"},channel_name(s,row))
 }

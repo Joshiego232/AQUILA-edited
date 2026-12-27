@@ -208,6 +208,20 @@ impl LemonSoundfont {
             self.patch_seen = v;
         }
     }
+
+    fn event(&mut self, ev: NoteEvent<()>) {
+        match ev {
+            NoteEvent::NoteOn { note, velocity, voice_id, .. } => self.engine.note_on(note, velocity, voice_id),
+            NoteEvent::NoteOff { note, voice_id, .. } => self.engine.note_off(note, voice_id),
+            NoteEvent::PolyTuning { note, voice_id, tuning, .. } => self.engine.set_tuning(note, voice_id, f64::from(tuning)),
+            NoteEvent::MidiPitchBend { value, .. } => self.engine.controls.bend = value * 2.0 - 1.0,
+            NoteEvent::MidiChannelPressure { pressure, .. } => self.engine.controls.pressure = pressure,
+            NoteEvent::Choke { note, voice_id, .. } => self.engine.choke(note, voice_id),
+            NoteEvent::MidiCC { cc: 120 | 123, .. } => self.engine.all_off(),
+            NoteEvent::MidiCC { cc, value, .. } if (cc as usize) < 128 && !matches!(cc, 7 | 10 | 11) => self.engine.controls.cc[cc as usize] = value,
+            _ => {}
+        }
+    }
 }
 
 impl Plugin for LemonSoundfont {
@@ -277,16 +291,7 @@ impl Plugin for LemonSoundfont {
                 self.engine.render(&mut left[0][at..t], &mut right[0][at..t]);
                 at = t;
             }
-            match ev {
-                NoteEvent::NoteOn { note, velocity, voice_id, .. } => self.engine.note_on(note, velocity, voice_id),
-                NoteEvent::NoteOff { note, voice_id, .. } => self.engine.note_off(note, voice_id),
-                NoteEvent::PolyTuning { note, voice_id, tuning, .. } => self.engine.set_tuning(note, voice_id, f64::from(tuning)),
-                NoteEvent::MidiPitchBend { value, .. } => self.engine.controls.bend = value * 2.0 - 1.0,
-                NoteEvent::MidiChannelPressure { pressure, .. } => self.engine.controls.pressure = pressure,
-                NoteEvent::MidiCC { cc: 120 | 123, .. } | NoteEvent::Choke { .. } => self.engine.all_off(),
-                NoteEvent::MidiCC { cc, value, .. } if (cc as usize) < 128 && !matches!(cc, 7 | 10 | 11) => self.engine.controls.cc[cc as usize] = value,
-                _ => {}
-            }
+            self.event(ev);
             ended.extend(self.engine.take_ended());
         }
         if at < len {
@@ -327,6 +332,22 @@ os_plugkit::linked_clap_entry!(LemonSoundfont);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn choking_one_soundfont_voice_keeps_the_other_note_playing() {
+        let mut player = LemonSoundfont::default();
+        let data = sf2::tests::font_bytes(&[8000; 4000], 44100, (0, 0), &[], 0);
+        player.engine.set_patch(Some(Arc::new(dsp::Patch {
+            font: Arc::new(sf2::Font::parse(&data).unwrap()),
+            preset: Some(0),
+            overrides: dsp::Overrides::default(),
+        })));
+        player.engine.note_on(60, 1.0, Some(1));
+        player.engine.note_on(60, 1.0, Some(2));
+        player.event(NoteEvent::Choke { timing: 0, voice_id: Some(1), channel: 0, note: 60 });
+        assert_eq!(player.engine.take_ended(), vec![(60, Some(1))]);
+        assert!(player.engine.has_voices());
+    }
 
     #[test]
     fn a_loaded_font_plays_its_preset() {

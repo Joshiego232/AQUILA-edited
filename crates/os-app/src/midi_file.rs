@@ -426,6 +426,10 @@ pub fn convert(f: &Smf, o: &Options, ppq: u16) -> Imported {
             _ => placed.push((at(tick), bpm)),
         }
     }
+    // MIDI starts at 120 BPM until the first tempo event, including after Realign.
+    if placed.first().is_some_and(|&(tick, _)| tick > 0) {
+        placed.insert(0, (0, 120.0));
+    }
     imp.tempo = placed.first().map(|t| t.1);
     imp.tempos = placed.iter().map(|&(pos, bpm)| ControlPoint::new(pos, TEMPO_CHANNEL, TEMPO_PARAM, (bpm * 1000.0).round() as i32)).collect();
     imp.signatures.sort_by_key(|m| m.position);
@@ -617,7 +621,12 @@ pub fn project_file(p: &Project, song: bool, n: u16, tempo: f64) -> Smf {
         }
         if let Some(end)=to {
             for ch in pat.controls.iter().filter(|c|c.param()==ControlPoint::SUSTAIN).map(|c|c.channel()).collect::<std::collections::BTreeSet<_>>() {
-                if pat.controls.iter().filter(|c|c.channel()==ch && c.param()==ControlPoint::SUSTAIN && c.position<end).max_by_key(|c|c.position).is_some_and(|c|c.value>=64){
+                let pedal = || pat.controls.iter().filter(|c| c.channel() == ch && c.param() == ControlPoint::SUSTAIN);
+                let held_before = |tick| pedal().filter(|c| c.position < tick).max_by_key(|c| c.position).is_some_and(|c| c.value >= 64);
+                if held_before(from) && !pedal().any(|c| c.position == from) {
+                    performance.entry(ch).or_default().push(ControlPoint::performance(at, ch, [0xb0, 64, 127]));
+                }
+                if held_before(end) {
                     performance.entry(ch).or_default().push(ControlPoint::performance(mapped(end), ch, [0xb0, 64, 0]));
                 }
             }
@@ -1707,6 +1716,37 @@ mod tests {
     }
 
     /// Export: the piano roll's file follows §9; FILE's export brings back what an import made.
+    #[test]
+    fn late_tempo_change_keeps_the_midi_default_until_its_tick() {
+        let mut file = three(96);
+        file.tracks[0].events.retain(|e| !matches!(e.kind, Ev::Tempo(_)) || e.tick > 0);
+        let imported = convert(&file, &Options::default(), 96);
+        assert_eq!(imported.tempo.unwrap_or(120.0), 120.0);
+        assert_eq!(imported.tempos.iter().map(|c| (c.position, c.value)).collect::<Vec<_>>(),
+            [(0, 120_000), (768, 140_000)]);
+    }
+
+    #[test]
+    fn song_export_starts_trimmed_pattern_with_the_held_pedal() {
+        let mut p = crate::app::test_project();
+        let pat = &mut p.patterns[0];
+        pat.notes = vec![Note { length: 24, ..Note::step(0, 100) }];
+        pat.controls = vec![
+            ControlPoint::performance(24, 0, [0xb0, 64, 127]),
+            ControlPoint::performance(168, 0, [0xb0, 64, 0]),
+        ];
+        let mut clip = os_model::Clip::new(192, 96, 0, os_model::ClipSource::Pattern(pat.number));
+        clip.window = Some((96., 192.));
+        p.arrangements = vec![os_model::Arrangement { clips: vec![clip], ..Default::default() }];
+        p.current_arrangement = Some(0);
+        let file = project_file(&p, true, 1, 120.);
+        let pedal: Vec<_> = file.tracks.iter().flat_map(|t| &t.events).filter_map(|e| match e.kind {
+            Ev::Controller { number: 64, value, .. } => Some((e.tick, value)),
+            _ => None,
+        }).collect();
+        assert_eq!(pedal, [(192, 127), (264, 0)]);
+    }
+
     #[test]
     fn exports_read_back() {
         let imp = convert(&three(96), &Options::default(), 96);

@@ -1838,7 +1838,14 @@ impl Command {
     /// check that a press changed something, `history::settle`). Others are as they are.
     pub fn now(&self, s: &crate::session::Session) -> Command {
         match self {
-            Command::Put(t) if !matches!(**t, Taken::Param(..) | Taken::Plugin(..)) => self.take(s).map_or_else(|_| self.clone(), |t| Command::Put(Box::new(t))),
+            Command::Put(t) => match &**t {
+                Taken::Param(owner, param, old) => {
+                    let v = s.control.param_value(*owner, *param).unwrap_or(*old);
+                    Command::Put(Box::new(Taken::Param(*owner, *param, v)))
+                }
+                Taken::Plugin(..) => self.clone(),
+                _ => self.take(s).map_or_else(|_| self.clone(), |t| Command::Put(Box::new(t))),
+            },
             _ => self.clone(),
         }
     }

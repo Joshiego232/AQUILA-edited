@@ -27,6 +27,7 @@ pub mod instrument;
 pub mod laws;
 pub mod metronome;
 pub mod parallel;
+pub mod practice;
 pub mod sample;
 pub mod sample_tempo;
 pub mod rex;

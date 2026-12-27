@@ -472,6 +472,7 @@ pub enum Cmd {
     PatternMidiFile(usize),
     ClipEditSource(usize),
     ClipSelectSimilar(usize),
+    LoopClip(usize),
     ClipRename(usize),
     ClipRandomColor(usize),
     ClipColor(usize),
@@ -480,6 +481,7 @@ pub enum Cmd {
     FitLoop(usize, crate::loop_fit::Fit),
     SeparateStems(usize),
     ExtractMidi(usize),
+    StemMidiMode(u16, crate::midi_extraction::Audition),
     AraMenu(usize),
     AraChoose(usize,usize),
     AraRemove(usize),
@@ -524,6 +526,8 @@ pub enum Cmd {
     ArrMerge(u16),
     /// Tools (§10): render every track to its own file; move clip starts onto the snap grid.
     ExportTracks,
+    ExportStems,
+    ExportMinusTrack(u16),
     QuantizeStarts,
     /// Shift+M: resizing audio clips stretches them (§9b).
     StretchMode,
@@ -919,7 +923,7 @@ pub(crate) struct RowLinks {
     attached_hidden: Vec<u16>,
     visible_tracks: Option<u16>,
 }
-pub(crate) type Snapshot = (Vec<Clip>, Vec<TimeMarker>, Vec<PlaylistTrack>, Vec<Automation>, Vec<([u32; 4], u16)>, HashMap<u16, f64>, Vec<(u16,u16,u16,u16)>, RowLinks);
+pub(crate) type Snapshot = (Vec<Clip>, Vec<TimeMarker>, Vec<PlaylistTrack>, Vec<Automation>, Vec<([u32; 4], u8, u16)>, HashMap<u16, f64>, Vec<(u16,u16,u16,u16)>, RowLinks);
 
 pub(crate) const FOLLOW_PLACEMENT_VISIBILITY: &str = "visible_playlist-follow-end-placement";
 
@@ -2388,7 +2392,7 @@ pub(crate) fn snapshot_placement(s:&mut State,name:&'static str,sources:impl Int
 /// The playlist's undo state now (`snapshot`).
 pub(crate) fn capture(s: &State) -> Snapshot {
     let (clips, markers, tracks) = s.project.arrangement().map(|a| (a.clips.clone(), a.markers.clone(), a.tracks.clone())).unwrap_or_default();
-    let stretch = s.project.channels.iter().map(|c| (c.sound.stretch, c.mixer_track)).collect();
+    let stretch = s.project.channels.iter().map(|c| (c.sound.stretch, c.sound.style, c.mixer_track)).collect();
     (clips, markers, tracks, s.project.automations.clone(), stretch, s.playlist.original_values.clone(),s.project.instrument_lanes.clone(), RowLinks {audio:(!s.project.audio_edits.is_empty()).then(||(s.project.channels.clone(),s.project.vocal_edits.clone(),s.project.audio_edits.clone())),selected:s.playlist.track,last:s.playlist.automation_last.clone(),samplers:s.playlist.sampler_rows.clone(),views:s.playlist.automation_views.clone(),owners:s.playlist.automation_owners.clone(),solo:s.playlist.solo.clone(),picker_order:s.project.clip_picker_order.clone(),
         attached_order:s.project.arrangement().map(|a| a.attached_order.clone()).unwrap_or_default(),
         visible_tracks:s.project.arrangement().and_then(|a| a.visible_tracks),
@@ -2427,8 +2431,9 @@ pub(crate) fn restore(s: &mut State, (c, m, t, a, st, references, lanes, links):
     s.playlist.automation_owners=links.owners;
     s.playlist.solo=links.solo;
     s.project.clip_picker_order = links.picker_order;
-    for (ch, (v, m)) in s.project.channels.iter_mut().zip(st) {
+    for (ch, (v, style, m)) in s.project.channels.iter_mut().zip(st) {
         ch.sound.stretch = v;
+        ch.sound.style = style;
         ch.mixer_track = m;
     }
     s.playlist.sel.clear();
@@ -3806,6 +3811,22 @@ fn end_solo(s: &mut State) {
     }
 }
 
+/// Keeps a clip-effect insert owned by `new` when `old` is replaced (or adds `new` when another clip still plays `old`).
+pub(crate) fn transfer_clip_fx_owner(s: &mut State, old: u16, new: u16) {
+    let Some(pos) = s.project.clip_fx_channels.iter().position(|&c| c == old) else { return };
+    let used_elsewhere = s.project.arrangements.iter().any(|a| {
+        a.clips.iter().any(|c| c.source == ClipSource::Channel(old))
+            || a.tracks.iter().any(|t| t.frozen.as_ref().is_some_and(|clips| clips.iter().any(|c| c.source == ClipSource::Channel(old))))
+    });
+    if used_elsewhere {
+        if !s.project.clip_fx_channels.contains(&new) {
+            s.project.clip_fx_channels.push(new);
+        }
+    } else {
+        s.project.clip_fx_channels[pos] = new;
+    }
+}
+
 /// Make unique: an audio clip gets its own channel; a pattern clip gets its own pattern (§5).
 pub fn make_unique(s: &mut State, i: usize) -> Option<u16> {
     let c = clips(s).get(i)?.clone();
@@ -3822,6 +3843,7 @@ pub fn make_unique(s: &mut State, i: usize) -> Option<u16> {
         s.project.channels.push(ch);
         crate::vocal::clone_source(s,index,next);
         arr_mut(s).clips.get_mut(i)?.source=ClipSource::Channel(next);
+        transfer_clip_fx_owner(s, index, next);
         s.playlist.source=Some(ClipSource::Channel(next));
         s.selected_channel=row;
         s.piano.dirty=true;
@@ -3850,7 +3872,8 @@ pub fn make_unique(s: &mut State, i: usize) -> Option<u16> {
 fn snapshot_unique(s: &mut State) {
     use crate::history::{Snap,Tail};
     let extra=Snap::Several(vec![Snap::Tail(Box::new(Tail::now(s,s.project.channels.len()))),
-        Snap::Patterns{patterns:s.project.patterns.clone(),current:s.pattern},Snap::Vocals(s.project.vocal_edits.clone())]);
+        Snap::Patterns{patterns:s.project.patterns.clone(),current:s.pattern},Snap::Vocals(s.project.vocal_edits.clone()),
+        Snap::ClipFxOwners(s.project.clip_fx_channels.clone())]);
     snapshot_with(s,"Make Unique",extra);
 }
 
@@ -3858,7 +3881,8 @@ fn snapshot_unique(s: &mut State) {
 fn snapshot_new_channel(s: &mut State, name: &'static str) {
     arr_mut(s);
     let rack = crate::history::Snap::Rack(Box::new(crate::history::RackSide::now(s, s.project.channels.len())));
-    crate::history::record(s, name, crate::history::Snap::Several(vec![crate::history::Snap::Playlist(Box::new(capture(s))), rack]));
+    let owners = crate::history::Snap::ClipFxOwners(s.project.clip_fx_channels.clone());
+    crate::history::record(s, name, crate::history::Snap::Several(vec![crate::history::Snap::Playlist(Box::new(capture(s))), rack, owners]));
 }
 
 /// A new channel at the end of the rack: `ch` under the next free index. Returns its index.
@@ -3881,6 +3905,7 @@ pub fn make_unique_audio(s: &mut State, i: usize) -> Option<String> {
     copy.name = Some(name.clone());
     let index = push_channel(s, copy);
     arr_mut(s).clips[i].source = ClipSource::Channel(index);
+    transfer_clip_fx_owner(s, ch, index);
     s.playlist.source = Some(ClipSource::Channel(index));
     s.piano.dirty = true;
     Some(format!("Made unique: {name}"))
@@ -3943,6 +3968,7 @@ pub fn make_unique_sample(s: &mut State, i: usize) -> String {
     snapshot_new_channel(s, "Make unique as sample");
     // A plain audio clip channel for the new sample, on the old one's mixer track and in its colour.
     let old = &s.project.channels[row];
+    let old_index = old.index;
     let ch = Channel {
         name: std::path::Path::new(&path).file_stem().map(|n| n.to_string_lossy().into_owned()),
         color: old.color,
@@ -3951,8 +3977,10 @@ pub fn make_unique_sample(s: &mut State, i: usize) -> String {
         ..audio_clip_channel()
     };
     let index = push_channel(s, ch);
+    let mut transferred = false;
     if let Some(cl) = arr_mut(s).clips.get_mut(i) {
         cl.source = ClipSource::Channel(index);
+        transferred = true;
         cl.window = None;
         // The rendered sample holds the clip's own pitch, pan and reverse: applying them again would double them.
         cl.props = Default::default();
@@ -3961,6 +3989,9 @@ pub fn make_unique_sample(s: &mut State, i: usize) -> String {
         cl.set_fade_out(None);
         cl.set_fade_in_tension(0.0);
         cl.set_fade_out_tension(0.0);
+    }
+    if transferred {
+        transfer_clip_fx_owner(s, old_index, index);
     }
     s.playlist.source = Some(ClipSource::Channel(index));
     s.piano.dirty = true;
@@ -5287,7 +5318,10 @@ pub(crate) fn clip_menu_items(
             }
             items}),
             PItem::sub("Select & organize", {
-                let mut organize = vec![PItem::new("Select all similar clips", Cmd::ClipSelectSimilar(i))];
+                let mut organize = vec![
+                    PItem::new("Loop this clip", Cmd::LoopClip(i)),
+                    PItem::new("Select all similar clips", Cmd::ClipSelectSimilar(i)),
+                ];
                 organize.push(PItem::new("Random color", Cmd::ClipRandomColor(i)));
                 organize
             }),
@@ -5336,6 +5370,7 @@ pub(crate) fn clip_menu_items(
         items.insert(4, PItem::new("Change color...", Cmd::ClipColor(i)));
     }
     if kind == PickKind::Pattern {items.push(PItem::new("Make Unique",Cmd::ClipUnique(i)));}
+    items.push(PItem::new("Loop this clip", Cmd::LoopClip(i)));
     items.push(PItem::new("Select all similar clips",Cmd::ClipSelectSimilar(i)));
     items.push(PItem::sep());
     items.splice(3..3, clip_position_lock_item(i, false));
@@ -5601,8 +5636,25 @@ pub(crate) fn default_track_menu(s: &State, t: u16, x: f32, y: f32) -> Popup {
         PItem::sub("Performance settings", perf_items(s, t)),
     ]);
 
+    if crate::workspace_visibility::shown(crate::midi_extraction::VISIBILITY) {
+        if let Some(clip) = crate::midi_extraction::first_audio_clip(s, t) {
+            items.push(PItem::new("Extract MIDI...", Cmd::ExtractMidi(clip)));
+        }
+        if let Some(mode) = crate::midi_extraction::audition_mode(s, t) {
+            use crate::midi_extraction::Audition;
+            items.push(PItem::sub("Stem / MIDI", vec![
+                PItem::new("Stem", Cmd::StemMidiMode(t, Audition::Stem)).mark(Mark::Radio(mode == Audition::Stem)),
+                PItem::new("MIDI", Cmd::StemMidiMode(t, Audition::Midi)).mark(Mark::Radio(mode == Audition::Midi)),
+                PItem::new("Both", Cmd::StemMidiMode(t, Audition::Both)).mark(Mark::Radio(mode == Audition::Both)),
+            ]));
+        }
+    }
     items.extend([
         PItem::sub("Clips and takes", clip_edits),
+        PItem::sub("Export", vec![
+            PItem::new("Export stems...", Cmd::ExportStems),
+            PItem::new("Export minus this track...", Cmd::ExportMinusTrack(t)),
+        ]),
         PItem::sub("Organize", organize),
         PItem::sub("Appearance", vec![
             PItem::sub("Color", colors),
@@ -7595,6 +7647,13 @@ pub(crate) fn ruler_resize_anchor(s: &State, grid: Rect, x: f32) -> Option<u32> 
         .then_some(if left_distance <= right_distance { end } else { start })
 }
 
+/// Whether `y` sits inside Studio's top cycle lane, where plain left-drag draws or moves the loop.
+pub(crate) fn in_cycle_lane(s: &State, grid: Rect, y: f32) -> bool {
+    if !s.studio { return false; }
+    let r = crate::views::playlist::ruler_rect(s, grid);
+    y >= r.y && y < r.y + crate::views::playlist::studio::CYCLE_H
+}
+
 /// Seek, draw a time selection, resize an edge, or move the whole range on the ruler.
 pub fn press_ruler(app: &mut App, grid: Rect, right: bool) {
     use crate::timeline_range::{RangeDrag, ruler_double_click};
@@ -7608,12 +7667,19 @@ pub fn press_ruler(app: &mut App, grid: Rect, right: bool) {
     let inside = range_contains_x(s, grid, x);
     let context = (right && inside && regions::shown()).then_some(app.mouse);
     let ctrl_draw = app.ctrl && !right;
-    let drag = if !right && app.shift && inside && let Some(range) = original {
+    let cycle_lane = !right && in_cycle_lane(s, grid, app.mouse.1);
+    let drag = if (!right && app.shift || cycle_lane) && inside && let Some(range) = original
+        && ruler_resize_anchor(s, grid, x).is_none()
+    {
         s.playlist.last_ruler = None;
         PlDrag::TimeSel { range: RangeDrag::Move { anchor, range }, resizing: false, context }
     } else if !ctrl_draw && let Some(anchor) = ruler_resize_anchor(s, grid, x) {
         s.playlist.last_ruler = None;
         PlDrag::TimeSel { range: RangeDrag::Draw { anchor, unchanged: original }, resizing: true, context }
+    } else if cycle_lane {
+        s.playlist.last_ruler = None;
+        s.project.playlist_loop = None;
+        PlDrag::TimeSel { range: RangeDrag::Draw { anchor, unchanged: None }, resizing: false, context: None }
     } else {
         let double = if right || ctrl_draw || app.shift {
             s.playlist.last_ruler = None;
@@ -8735,6 +8801,14 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             app.invalidate();
             return Some(m);
         }
+        Cmd::ExportStems => {
+            app.open_stems_export();
+            return None;
+        }
+        Cmd::ExportMinusTrack(t) => {
+            app.open_minus_export(t);
+            return None;
+        }
         Cmd::QuantizeStarts => {
             let m = quantize_starts(&mut app.state);
             app.invalidate();
@@ -8761,6 +8835,11 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
         Cmd::AraScan => {app.start_scan(crate::plugin_db::Mode::All);return Some("Scanning plugins; reopen Edit with ARA when the scan finishes".into());},
         Cmd::SeparateStems(i) => { crate::stem_separation::request(app, i); return None; }
         Cmd::ExtractMidi(i) => { crate::midi_extraction::request(app, i); return None; }
+        Cmd::StemMidiMode(row, mode) => {
+            let msg = crate::midi_extraction::set_audition(&mut app.state, row, mode);
+            app.invalidate();
+            return msg;
+        }
         Cmd::FitLoop(i, cmd) => return crate::loop_fit::run(app, i, cmd),
         Cmd::Transpose(semitones) => return transpose::run(app, semitones),
         Cmd::ClipPreview(i) => {
@@ -9251,6 +9330,14 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
         Cmd::ClipSelectSimilar(i) => {
             if let Some(src) = clips(s).get(i).map(|c| c.source) {
                 s.playlist.sel = clips(s).iter().enumerate().filter(|(_, c)| c.source == src).map(|(i, _)| i).collect();
+            }
+            None
+        }
+        Cmd::LoopClip(i) => {
+            if let Some(c) = clips(s).get(i).cloned() && c.length > 0 {
+                s.project.playlist_loop = Some((c.position, c.position.saturating_add(c.length)));
+                s.playlist.pos = c.position;
+                s.song_mode = true;
             }
             None
         }

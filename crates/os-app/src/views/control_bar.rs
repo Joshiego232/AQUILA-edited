@@ -14,6 +14,7 @@ use super::{glyphs, menus, toolbar, FrameInfo};
 use crate::app::{Action, Live, State, Ui, Win};
 use crate::knobs::KnobId;
 use crate::playlist_tracks::Level;
+use crate::prefs::language::Language;
 
 pub(crate) const CUSTOM: &str = "Use the customizable toolbar in Studio";
 pub(crate) const CUSTOM_KEY: &str = "appearance_studio_custom_toolbar";
@@ -62,7 +63,8 @@ pub(super) fn paint(ui: &mut Ui, s: &State, f: &FrameInfo, width: f32) {
     // The transport and the display stand in the middle of the window while they fit there.
     let room = right - left - 28.0;
     let patterns = room >= 760.0;
-    let sides = 5.0 * 38.0 + 10.0 + 10.0 + 2.0 * 34.0 + if patterns { 182.0 } else { 0.0 };
+    let practice = crate::practice::controls_shown() && room >= 1080.0;
+    let sides = 5.0 * 38.0 + 10.0 + 10.0 + 2.0 * 34.0 + if patterns { 182.0 } else { 0.0 } + if practice { 184.0 } else { 0.0 };
     let display = (room - sides).clamp(250.0, 430.0);
     let all = sides + display;
     let middle = 5.0 * 38.0 + 10.0 + display / 2.0;
@@ -70,10 +72,15 @@ pub(super) fn paint(ui: &mut Ui, s: &State, f: &FrameInfo, width: f32) {
     transport(ui, s, f, x, y);
     let lcd = Rect::new(x + 5.0 * 38.0 + 10.0, y - 21.0, display, 42.0);
     self::display(ui, s, f, lcd);
-    let x = lcd.right() + 10.0;
+    let mut x = lcd.right() + 10.0;
     clicks(ui, s, x, y);
+    x += 2.0 * 34.0 + 14.0;
     if patterns {
-        pattern(ui, s, x + 2.0 * 34.0 + 14.0, y);
+        pattern(ui, s, x, y);
+        x += 182.0;
+    }
+    if practice {
+        practice_bar(ui, x, y);
     }
 }
 
@@ -265,6 +272,33 @@ fn clicks(ui: &mut Ui, s: &State, x: f32, y: f32) {
     let (cell, ink, _) = key(ui, r, 6.0, 1, 2, Action::Metronome, "Metronome (Ctrl+M) - right-click for the sound and volume",
         crate::metronome::on().then_some(brand::CLICK));
     glyphs::draw(ui, &glyphs::METRONOME, cell, 17.0, ink);
+}
+
+/// Compact pitch-preserving practice speed (0.50x..1.00x) and key shift (-6..+6 st).
+fn practice_bar(ui: &mut Ui, x: f32, y: f32) {
+    let language = Language::current();
+    let speed = crate::practice::speed();
+    let semi = crate::practice::semitones();
+    let sr = Rect::new(x, y - 14.0, 88.0, 28.0);
+    plate(ui, sr, 6.0);
+    let lit = (speed - 1.0).abs() > 1e-4;
+    let (m, ink, _) = key(ui, Rect::new(sr.x, sr.y, 20.0, sr.h), 6.0, 0, 1, Action::PracticeSpeed(-1), language.text("Slow down 5%"), None);
+    ui.c.text_center(Font::new(13).bold(), m, ink, "-");
+    let (mid, ink, _) = key(ui, Rect::new(sr.x + 20.0, sr.y, 48.0, sr.h), 0.0, 0, 1, Action::PracticeSpeed(0), language.text("Reset practice speed (1.00x)"), lit.then_some(brand::CLICK));
+    ui.c.text_center(Font::new(11).bold(), mid, ink, &format!("{speed:.2}x"));
+    let (p, ink, _) = key(ui, Rect::new(sr.right() - 20.0, sr.y, 20.0, sr.h), 6.0, 0, 1, Action::PracticeSpeed(1), language.text("Speed up 5%"), None);
+    ui.c.text_center(Font::new(13).bold(), p, ink, "+");
+
+    let kr = Rect::new(sr.right() + 8.0, y - 14.0, 86.0, 28.0);
+    plate(ui, kr, 6.0);
+    let klit = semi != 0;
+    let (m, ink, _) = key(ui, Rect::new(kr.x, kr.y, 20.0, kr.h), 6.0, 0, 1, Action::PracticeKey(-1), language.text("Transpose down 1 semitone"), None);
+    ui.c.text_center(Font::new(13).bold(), m, ink, "-");
+    let (mid, ink, _) = key(ui, Rect::new(kr.x + 20.0, kr.y, 46.0, kr.h), 0.0, 0, 1, Action::PracticeKey(0), language.text("Reset practice key (0 st)"), klit.then_some(brand::CLICK));
+    let klabel = crate::practice::key_label(semi);
+    ui.c.text_center(Font::new(11).bold(), mid, ink, &klabel);
+    let (p, ink, _) = key(ui, Rect::new(kr.right() - 20.0, kr.y, 20.0, kr.h), 6.0, 0, 1, Action::PracticeKey(1), language.text("Transpose up 1 semitone"), None);
+    ui.c.text_center(Font::new(13).bold(), p, ink, "+");
 }
 
 /// The pattern the editors show and the brush paints.

@@ -14,7 +14,7 @@ use os_theme::design::lemon as brand;
 pub(super) const HEADS_W: f32 = 272.0;
 /// The cycle over the bars' numbers.
 pub(super) const RULER_H: f32 = 30.0;
-const CYCLE_H: f32 = 12.0;
+pub(crate) const CYCLE_H: f32 = 12.0;
 /// The lanes of the scroll bars, right of the timeline and under it.
 pub(super) const SCROLL: f32 = 12.0;
 
@@ -135,7 +135,7 @@ pub(super) fn ruler(ui: &mut Ui, s: &State, g: &PGeom, r: Rect, f: &FrameInfo) {
     let t = ui.t;
     let px = 1.0 / ui.c.scale;
     ui.c.fill_rect_gradient(r, t.ruler.shade(0.02), t.ruler.shade(-0.01), 0.0);
-    ui.hit(r, Action::PlRuler, "Song position · Ctrl-drag, right-drag or double-click and drag to mark a part of the song");
+    ui.hit(r, Action::PlRuler, Language::current().text("Drag top bar to loop · lower bar sets position"));
     ui.c.push_clip(r);
     let lane = Rect::new(r.x, r.y, r.w, CYCLE_H);
     ui.c.fill_cell(lane, t.ruler.shade(-0.035));

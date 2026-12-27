@@ -18,13 +18,14 @@ use crate::views::glyphs;
 use crate::views::track::{self, Picture};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind { Instrument, Record, Drums, File }
+pub enum Kind { Instrument, Record, Drums, File, Split }
 
-const KINDS: [(Kind, &str, Picture, Color); 4] = [
+const KINDS: [(Kind, &str, Picture, Color); 5] = [
     (Kind::Instrument, "Instrument", Picture::Keys, Color::rgb(0x4fae6a)),
     (Kind::Record, "Record", Picture::Voice, Color::rgb(0x4a86e0)),
     (Kind::Drums, "Drums", Picture::Drum, Color::rgb(0xe0a63a)),
     (Kind::File, "Audio file", Picture::Audio, Color::rgb(0x9a6ce0)),
+    (Kind::Split, "Split song", Picture::Bus, Color::rgb(0xd46a4e)),
 ];
 
 /// Whether the arrangement holds nothing yet.
@@ -95,7 +96,109 @@ pub(crate) fn choose(app: &mut App, kind: Kind) {
                 .filter("Audio and MIDI", &["wav", "aif", "aiff", "flac", "mp3", "ogg", "m4a", "mid", "midi"]);
             app.file_dialog(dialog);
         }
+        Kind::Split => {
+            use crate::filedlg::{FileDlg, Mode};
+            let dialog = FileDlg::new(Mode::Open, "Split song", "song file", crate::dialog::Then::SplitSongFile)
+                .filter("Audio", &["wav", "aif", "aiff", "flac", "mp3", "ogg", "m4a"]);
+            app.file_dialog(dialog);
+        }
     }
+    app.invalidate();
+}
+
+/// Tempo, first beat and estimated key of an imported song.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SongFacts {
+    pub bpm: Option<f64>,
+    pub first_beat_s: Option<f64>,
+    pub key: Option<(u8, u8, f64)>,
+}
+
+pub(crate) fn detect_song_facts(sample: &os_engine::Sample) -> SongFacts {
+    let beats = os_dsp::transients::find_beats(&sample.left, &sample.right, sample.rate);
+    let chroma = os_dsp::snaptune::chroma_profile(&sample.left, &sample.right, sample.rate);
+    SongFacts {
+        bpm: beats.map(|b| (b.bpm * 10.0).round() / 10.0),
+        first_beat_s: beats.map(|b| b.first as f64 / f64::from(sample.rate.max(1))),
+        key: os_dsp::snaptune::estimate_key_with_confidence(chroma),
+    }
+}
+
+/// Imports a song at bar 1 in Song mode, detects its tempo and key, fits it so slowing BPM slows the stems together,
+/// and opens the stem separation sheet with mixer routing and grouping turned on.
+pub(crate) fn split_song(app: &mut App, path: std::path::PathBuf) {
+    let Some(row) = next_row(app) else { return };
+    app.state.song_mode = true;
+    let before = app.state.history.begin_sequence();
+    let old_tempo = app.state.tempo;
+    let old_harmony = app.state.project.harmony;
+    let clip_idx = match pl::drop_audio_clip(&mut app.state, &path.to_string_lossy(), row, 0) {
+        Ok(i) => i,
+        Err(reason) => {
+            crate::history::end_sequence(&mut app.state, before, "Split song");
+            app.state.message = Some(format!("{}: {reason}", path.display()));
+            return app.invalidate();
+        }
+    };
+    // A slowed or transposed song must not carry its speed or key into this one; Split song shows the controls so
+    // the new song can be practised.
+    crate::practice::switch().reset();
+    crate::practice::show_controls(true);
+    let mut notes = Vec::new();
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() <= 256 * 1024 * 1024)
+        && let Ok(sample) = os_engine::sample::load_shared(&path)
+    {
+        let facts = detect_song_facts(&sample);
+        if let Some(bpm) = facts.bpm.filter(|b| b.is_finite() && (30.0..=300.0).contains(b)) {
+            let s = &mut app.state;
+            crate::history::record(s, "Tempo", crate::history::Snap::Tempo(old_tempo));
+            s.tempo = bpm;
+            s.project.tempo = Some(bpm);
+            let secs = sample.frames() as f64 / f64::from(sample.rate.max(1));
+            let beats = (secs * bpm / 60.0).max(0.25);
+            if let Some(ClipSource::Channel(ch_id)) = pl::clips(s).get(clip_idx).map(|c| c.source)
+                && let Some(ch) = s.project.channels.iter_mut().find(|c| c.index == ch_id)
+            {
+                crate::loop_fit::set_fitted_time(&mut ch.sound, beats);
+            }
+            let ppq = f64::from(s.project.ppq.max(1));
+            let beat_ticks = f64::from(s.project.beat_ticks().max(1));
+            let offset_ticks = facts
+                .first_beat_s
+                .filter(|&t| t.is_finite() && t > 0.02)
+                .map(|t| {
+                    let rem = (t * bpm / 60.0 * ppq) % beat_ticks;
+                    if rem > beat_ticks * 0.04 && beat_ticks - rem > beat_ticks * 0.04 {
+                        (beat_ticks - rem).round() as u32
+                    } else {
+                        0
+                    }
+                })
+                .unwrap_or(0);
+            if let Some(clip) = pl::arr_mut(s).clips.get_mut(clip_idx) {
+                clip.position = offset_ticks;
+                clip.length = (beats * ppq).round().max(1.0) as u32;
+            }
+            s.playlist.pos = 0;
+            notes.push(format!("{bpm:.1} BPM"));
+        }
+        if let Some((root, mode, score)) = facts.key {
+            let scale = if mode == 2 { 73u8 } else { 67u8 };
+            let s = &mut app.state;
+            crate::history::record(s, "Key", crate::history::Snap::Harmony(old_harmony));
+            s.project.harmony = Some((root, scale, 0));
+            crate::harmony::restore(s);
+            let mode_name = if mode == 2 { "minor" } else { "major" };
+            notes.push(format!("{} {mode_name} ({:.0}%)", crate::harmony::ROOTS[usize::from(root) % 12], score * 100.0));
+        }
+    }
+    crate::history::end_sequence(&mut app.state, before, "Split song");
+    crate::stem_separation::request_practice(app, clip_idx);
+    app.state.message = Some(if notes.is_empty() {
+        "Choose stems to split this song.".into()
+    } else {
+        format!("{} — choose stems to split.", notes.join(" · "))
+    });
     app.invalidate();
 }
 
@@ -107,7 +210,6 @@ pub(crate) fn file(app: &mut App, path: std::path::PathBuf) {
     app.state.song_mode = true;
     if midi {
         app.midi_drop(path, false, Some((row, at)));
-        pl::reveal_track(&mut app.state, row);
         return app.invalidate();
     }
     if let Err(reason) = pl::drop_audio_clip(&mut app.state, &path.to_string_lossy(), row, at) {
@@ -137,12 +239,20 @@ pub(crate) fn instrument_added(app: &mut App, row: u16, pattern: u16) {
 
 /// Another track like the selected one: its name, colour and height, and an instrument of its own that sounds the same.
 pub(crate) fn duplicate(app: &mut App) {
+    if app.state.rec.recording() || app.audio_rec.is_some() {
+        app.state.message = Some("Finish recording before changing the track layout".into());
+        return app.invalidate();
+    }
     let row = app.state.playlist.track;
     let instrument = crate::playlist_tracks::header_instrument(&app.state, row).map(|ch| app.state.project.channels[ch].index);
     let Some(new) = next_row(app) else { return };
     let info = pl::track_info(&app.state, row).cloned();
     let before = app.state.history.begin_sequence();
-    app.state.message = pl::run(app, pl::Cmd::TrackInsert(new));
+    if let Some(reason) = pl::run(app, pl::Cmd::TrackInsert(new)) {
+        crate::history::end_sequence(&mut app.state, before, "Duplicate track");
+        app.state.message = Some(reason);
+        return app.invalidate();
+    }
     let s = &mut app.state;
     pl::reveal_track(s, new);
     if let (Some(info), Some(track)) = (info, pl::arr_mut(s).tracks.get_mut(usize::from(new))) {
@@ -153,8 +263,10 @@ pub(crate) fn duplicate(app: &mut App) {
     let made = instrument.is_none() || app.state.project.channels.len() > channels;
     let s = &mut app.state;
     s.playlist.track = new;
+    // Check inside the open sequence: once history is full, comparing done() across end_sequence misses new steps.
+    let recorded = s.history.done() > 0;
     crate::history::end_sequence(s, before, "Duplicate track");
-    if !made {
+    if !made && recorded {
         // Without its instrument it would not be like the other one.
         crate::history::undo(s);
         s.playlist.track = row;
@@ -334,6 +446,47 @@ mod tests {
     }
 
     #[test]
+    fn duplicating_a_track_while_recording_keeps_the_take() {
+        let (mut app, _) = studio();
+        app.act(Action::NewTrack(Kind::Drums));
+        let first = crate::playlist_tracks::header_instrument(&app.state, 0).unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !app.plugins.hosted.contains_key(&first) {
+            app.tick();
+            app.plugin_tick();
+            assert!(std::time::Instant::now() < until, "{:?}", app.state.message);
+        }
+        app.state.rec.armed = true;
+        app.transport.pretend_at(10., true);
+        app.record_down_with(crate::step_edit::Src::Midi(60), 60, 100, crate::record::Extra::default());
+        app.transport.pretend_at(60., true);
+        app.record_up_with(crate::step_edit::Src::Midi(60), None);
+        let pattern = app.state.pattern;
+        let notes = app.state.project.pattern(pattern).unwrap().notes.len();
+        assert_eq!(notes, 1);
+        app.act(Action::PlDuplicateTrack);
+        assert_eq!(app.state.project.pattern(pattern).unwrap().notes.len(), 1);
+        assert_eq!(app.state.history.newest_done(), Some(crate::record::RECORDED));
+        assert_eq!((pl::track_count(&app.state), app.state.playlist.track), (1, 0));
+    }
+
+    #[test]
+    fn an_unreadable_midi_file_adds_no_track() {
+        let (mut app, _) = studio();
+        let before = (pl::track_count(&app.state), app.state.history.done());
+        let dir = tempfile::tempdir().unwrap();
+        let empty_track = b"MThd\0\0\0\x06\0\0\0\x01\0\x60MTrk\0\0\0\x04\0\xff\x2f\0";
+        for (name, bytes) in [("empty.mid", &empty_track[..]), ("bad.mid", b"not midi bytes")] {
+            app.state.dialogs.clear();
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            file(&mut app, path);
+            assert_eq!((pl::track_count(&app.state), app.state.history.done()), before, "{name}");
+            assert!(!app.state.dialogs.is_empty(), "{name}");
+        }
+    }
+
+    #[test]
     fn a_midi_file_makes_a_track_wherever_the_pointer_is() {
         let (mut app, mut c) = studio();
         app.act(Action::NewTrack(Kind::Drums));
@@ -356,5 +509,89 @@ mod tests {
         let new = clips.last().unwrap();
         assert_eq!((new.track, new.position, &clips[..before.len()] == &before[..]), (1, 2 * bar, true));
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn split_song_detects_tempo_and_key_fits_clip_and_opens_practice_stems() {
+        let (mut app, _) = studio();
+        let old_tempo = app.state.tempo;
+        let old_harmony = app.state.project.harmony;
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("Practice.wav");
+        let rate = 44100u32;
+        let secs = 8.0f64;
+        let frames = (secs * f64::from(rate)) as usize;
+        // 120 BPM pulsed A minor progression (Am -> F -> Em -> Am) so tempo and key profiles are unambiguous.
+        let chords: [[f64; 3]; 4] = [
+            [220.0, 261.63, 329.63],
+            [174.61, 220.0, 261.63],
+            [164.81, 246.94, 329.63],
+            [220.0, 261.63, 329.63],
+        ];
+        let mut samples = Vec::with_capacity(frames);
+        for i in 0..frames {
+            let t = i as f64 / f64::from(rate);
+            let beat = (t * 2.0) as usize;
+            let chord = chords[(beat / 4) % chords.len()];
+            let beat_pos = (t * 2.0).fract();
+            let env = (-beat_pos * 5.0).exp();
+            let wave = chord.iter().map(|&f| (std::f64::consts::TAU * f * t).sin()).sum::<f64>()
+                + (std::f64::consts::TAU * (chord[0] * 0.5) * t).sin() * 0.7;
+            samples.push((wave * 0.14 * env) as f32);
+        }
+        let sample = tesla::sample::Sample::from_channels(rate, vec![samples], tesla::sample::Format::Float32);
+        std::fs::write(&wav, tesla::wav::write(&sample, tesla::wav::Depth::Own)).unwrap();
+
+        split_song(&mut app, wav);
+        assert!(app.state.song_mode);
+        assert!((app.state.tempo - 120.0).abs() < 1.5, "tempo={}", app.state.tempo);
+        let clip = &pl::clips(&app.state)[0];
+        let ClipSource::Channel(ch_id) = clip.source else { panic!("expected audio clip") };
+        let ch = app.state.project.channel(ch_id).unwrap();
+        assert_eq!(ch.sound.stretch[3], os_model::stretch_mode::STRETCH_PRO as u32);
+        assert!(ch.sound.stretch_time().is_some_and(|b| b > 0.0));
+        // Key detected as A minor (root 9, scale 73 = Minor Natural) or relative C major (0, 67).
+        assert_eq!(app.state.project.harmony, Some((9, 73, 0)));
+        assert!(matches!(
+            &app.state.dialogs.last().unwrap().body,
+            crate::dialog::Body::Msg(m) if m.then == crate::dialog::Then::StemChoose(0, crate::stem_separation::practice_options())
+        ));
+        crate::history::undo(&mut app.state).unwrap();
+        assert_eq!(pl::track_count(&app.state), 0);
+        assert!((app.state.tempo - old_tempo).abs() < 1e-6);
+        assert_eq!(app.state.project.harmony, old_harmony);
+        // Distinct stem colours in Studio mode.
+        assert_ne!(crate::stem_separation::stem_color("vocals"), crate::stem_separation::stem_color("drums"));
+        assert_ne!(crate::stem_separation::stem_color("bass"), crate::stem_separation::stem_color("other"));
+    }
+
+    #[test]
+    fn split_song_aligns_delayed_first_beat_onto_the_metronome_beat_grid() {
+        let (mut app, _) = studio();
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("Pickup.wav");
+        let rate = 44100u32;
+        let secs = 6.0f64;
+        let delay = 0.25f64; // half a beat at 120 BPM
+        let frames = (secs * f64::from(rate)) as usize;
+        let mut samples = vec![0.0f32; frames];
+        for i in 0..frames {
+            let t = i as f64 / f64::from(rate) - delay;
+            if t < 0.0 { continue; }
+            let env = (-(t * 2.0).fract() * 14.0).exp();
+            samples[i] = ((std::f64::consts::TAU * 220.0 * t).sin() * 0.6 * env) as f32;
+        }
+        let sample = tesla::sample::Sample::from_channels(rate, vec![samples], tesla::sample::Format::Float32);
+        std::fs::write(&wav, tesla::wav::write(&sample, tesla::wav::Depth::Own)).unwrap();
+
+        split_song(&mut app, wav);
+        let clip = &pl::clips(&app.state)[0];
+        let beat_ticks = f64::from(app.state.project.beat_ticks().max(1));
+        let ppq = f64::from(app.state.project.ppq.max(1));
+        let first_beat_tick = f64::from(clip.position) + delay * app.state.tempo / 60.0 * ppq;
+        let rem = first_beat_tick % beat_ticks;
+        assert!(clip.position > 0, "delayed first beat shifts clip forward onto a beat");
+        assert!(rem < 2.0 || (beat_ticks - rem) < 2.0, "first beat tick {first_beat_tick} off beat {beat_ticks}");
+        assert_eq!(app.state.playlist.pos, 0);
     }
 }

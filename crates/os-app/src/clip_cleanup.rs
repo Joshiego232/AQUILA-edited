@@ -15,25 +15,59 @@ use std::{
 use tesla::{cleanup_link::Tool, editor::ToolCmd};
 struct Target {
     index: usize,
+    clip: Clip,
+    unique: bool,
     clips: Vec<Clip>,
     channel: Channel,
     arrangement: usize,
     path: String,
     stamp: (u64, Option<std::time::SystemTime>),
 }
+fn without_id(mut clip: Clip) -> Clip {
+    clip.id = os_model::Id::NONE;
+    clip.set_id(0);
+    clip
+}
+fn window_peak(sample: &tesla::sample::Sample, window: (f64, f64)) -> f32 {
+    let frames = sample.frames();
+    let frame = |ms: f64| (ms * f64::from(sample.rate) / 1000.0).clamp(0.0, frames as f64) as usize;
+    let (start, end) = (frame(window.0), frame(window.1));
+    if end <= start {
+        return 0.0;
+    }
+    sample.ch.iter().flat_map(|ch| &ch[start..end]).fold(0.0f32, |m, v| m.max(v.abs()))
+}
 impl Target {
+    fn new(s: &State, index: usize, channel: Channel, path: String, stamp: (u64, Option<std::time::SystemTime>)) -> Self {
+        let clips = pl::clips(s).to_vec();
+        let clip = clips[index].clone();
+        let key = without_id(clip.clone());
+        let unique = clips.iter().enumerate().all(|(i, c)| i == index || without_id(c.clone()) != key);
+        Self { index, clip, unique, clips, channel, arrangement: s.project.arrangement_index(), path, stamp }
+    }
+    fn locate(&self, s: &State) -> Option<usize> {
+        if s.project.arrangement_index() != self.arrangement
+            || s.project.channels.iter().find(|c| c.index == self.channel.index) != Some(&self.channel)
+            || std::fs::metadata(&self.path).ok().map(|m| (m.len(), m.modified().ok())) != Some(self.stamp)
+        {
+            return None;
+        }
+        let clips = pl::clips(s);
+        if !self.unique {
+            let same = clips.len() == self.clips.len()
+                && clips.iter().zip(&self.clips).all(|(a, b)| without_id(a.clone()) == without_id(b.clone()));
+            return same.then_some(self.index);
+        }
+        let key = without_id(self.clip.clone());
+        if clips.get(self.index).is_some_and(|c| without_id(c.clone()) == key) {
+            return Some(self.index);
+        }
+        let mut matches = clips.iter().enumerate().filter(|(_, c)| without_id((*c).clone()) == key).map(|(i, _)| i);
+        let found = matches.next()?;
+        matches.next().is_none().then_some(found)
+    }
     fn current(&self, s: &State) -> bool {
-        s.project.arrangement_index() == self.arrangement
-            && pl::clips(s) == self.clips.as_slice()
-            && s.project
-                .channels
-                .iter()
-                .find(|c| c.index == self.channel.index)
-                == Some(&self.channel)
-            && std::fs::metadata(&self.path)
-                .ok()
-                .map(|m| (m.len(), m.modified().ok()))
-                == Some(self.stamp)
+        self.locate(s).is_some()
     }
 }
 pub struct Session {
@@ -43,8 +77,14 @@ pub struct Session {
     loading: Option<mpsc::Receiver<Result<tesla::sample::Sample, String>>>,
     writing: Option<mpsc::Receiver<Result<PathBuf, String>>>,
     shape: Option<(u32, usize)>,
-    /// The loaded audio's peak, and that of what came back.
+    /// The loaded clip window's peak, and that of what came back.
     peaks: (f32, f32),
+    /// The Tesla slot opened for this repair, if any.
+    slot: Option<os_model::Id>,
+    /// Whether Tesla has taken its clone of `link` yet (drops below 2 mean the slot was removed).
+    seen_linked: bool,
+    /// Whether Tesla's editor window was seen open after linking.
+    seen_window: bool,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -60,7 +100,7 @@ pub fn request(app: &mut App, index: usize) {
 }
 
 /// What a clip can be sent to Tesla for besides Repair: only the function search lists them (`command_search`).
-pub const TOOLS: [(&str, Tool); 8] = [
+pub const TOOLS: [(&str, Tool); 7] = [
     ("Declip in Tesla...", Tool::Declip),
     ("Declick in Tesla...", Tool::Declick),
     ("Isolate vocals in Tesla...", Tool::Menu(ToolCmd::VocalIsolate)),
@@ -68,7 +108,6 @@ pub const TOOLS: [(&str, Tool); 8] = [
     ("Blur in Tesla...", Tool::Menu(ToolCmd::Blur)),
     ("Convolution reverb in Tesla...", Tool::Menu(ToolCmd::Reverb)),
     ("Time stretch / pitch shift in Tesla...", Tool::Menu(ToolCmd::Stretch)),
-    ("Drum loop stretch in Tesla...", Tool::Menu(ToolCmd::DrumStretch)),
 ];
 
 /// Opens clip `index` in Tesla at `tool`.
@@ -101,7 +140,7 @@ fn open(app: &mut App, index: usize, tool: Option<Tool>) {
         if crate::mixer::locked(&app.state, channel.mixer_track) {
             return Err("Unlock this clip's Mixer channel before repairing it.".into());
         }
-        if app.clip_cleanups.len() >= 8 {
+        if app.clip_cleanups.iter().filter(|s| !s.link.applied.load(Ordering::Acquire)).count() >= 8 {
             return Err(
                 "Apply a repair or remove an unused Tesla instance before opening another.".into(),
             );
@@ -116,14 +155,13 @@ fn open(app: &mut App, index: usize, tool: Option<Tool>) {
         if metadata.len() > 1_000_000_000 {
             return Err("This audio file is too large to repair.".into());
         }
-        let target = Target {
+        let target = Target::new(
+            &app.state,
             index,
-            clips: pl::clips(&app.state).to_vec(),
             channel,
-            arrangement: app.state.project.arrangement_index(),
-            path: path.clone(),
-            stamp: (metadata.len(), metadata.modified().ok()),
-        };
+            path.clone(),
+            (metadata.len(), metadata.modified().ok()),
+        );
         let (id, link) = tesla::cleanup_link::create();
         *link.tool.lock().unwrap() = tool;
         let (tx, rx) = mpsc::channel();
@@ -140,6 +178,9 @@ fn open(app: &mut App, index: usize, tool: Option<Tool>) {
             writing: None,
             shape: None,
             peaks: (0.0, 0.0),
+            slot: None,
+            seen_linked: false,
+            seen_window: false,
         })
     })();
     match result {
@@ -151,17 +192,27 @@ fn open(app: &mut App, index: usize, tool: Option<Tool>) {
     }
     app.invalidate();
 }
-/// Has the clip play the file `path`, and tells what it was turned down by. `peaks`: its audio's before, and the file's.
+/// Has the clip play the file `path`, and tells what it was turned down by. `peaks`: its window's before, and after.
 fn apply(s: &mut State, target: &Target, path: &std::path::Path, peaks: (f32, f32)) -> Result<f32, String> {
-    if !target.current(s) {
+    apply_with_state(s, target, path, peaks, None)
+}
+fn apply_with_state(
+    s: &mut State,
+    target: &Target,
+    path: &std::path::Path,
+    peaks: (f32, f32),
+    live_sampler: Option<&[u8]>,
+) -> Result<f32, String> {
+    let Some(index) = target.locate(s) else {
         return Err(
             "The Playlist or source changed. Open Repair from the clip again; nothing was replaced."
                 .into(),
         );
-    }
+    };
     if crate::mixer::locked(s, target.channel.mixer_track) {
         return Err("The Mixer channel is locked. Nothing was replaced.".into());
     }
+    let old_id = target.channel.index;
     let id = s
         .project
         .channels
@@ -172,9 +223,24 @@ fn apply(s: &mut State, target: &Target, path: &std::path::Path, peaks: (f32, f3
         .checked_add(1)
         .ok_or("No channel IDs available")?;
     let row = s.project.channels.len();
-    let before = crate::history::Snap::Tail(Box::new(crate::history::Tail::now(s, row)));
-    pl::snapshot_with(s, "Repair audio clip", before);
+    let extra = crate::history::Snap::Several(vec![
+        crate::history::Snap::Tail(Box::new(crate::history::Tail::now(s, row))),
+        crate::history::Snap::ClipFxOwners(s.project.clip_fx_channels.clone()),
+        crate::history::Snap::ClipFxTargets(
+            s.project.automations.clone(),
+            s.project.init_controls.clone(),
+            s.project.peak_links.clone(),
+        ),
+        crate::history::Snap::Patterns {
+            patterns: s.project.patterns.clone(),
+            current: s.pattern,
+        },
+    ]);
+    pl::snapshot_with(s, "Repair audio clip", extra);
     let mut channel = target.channel.clone();
+    if let Some(st) = live_sampler {
+        crate::plugins::store_sampler(&mut channel, st);
+    }
     channel.index = id;
     channel.sample_path = Some(path.to_string_lossy().into_owned());
     let name = channel.name.as_deref().unwrap_or("Audio");
@@ -182,14 +248,20 @@ fn apply(s: &mut State, target: &Target, path: &std::path::Path, peaks: (f32, f3
     // Only the selected occurrence changes. Same frame count/rate preserves every trim, fade and stretch setting.
     // Current source may already contain rendered tuning/warp: retain that sound, without reattaching stale editors.
     s.project.channels.push(channel);
-    let clip = &mut pl::arr_mut(s).clips[target.index];
+    let clip = &mut pl::arr_mut(s).clips[index];
     clip.source = ClipSource::Channel(id);
-    // Restored tops pass the ceiling they were cut at: the clip is turned down for them instead of cutting them again.
+    // Restored tops pass the ceiling they were cut at: turn down unless Normalize already scales the file peak.
     let gain = clip.gain();
-    let turned = tesla::repair::gain(peaks.0 * gain, peaks.1 * gain);
+    let turned = if target.channel.sound.fx.normalize {
+        1.0
+    } else {
+        tesla::repair::gain(peaks.0 * gain, peaks.1 * gain)
+    };
     clip.set_gain(gain * turned);
+    pl::transfer_clip_fx_owner(s, old_id, id);
+    crate::playlist_links::clone_controls(s, old_id, id);
     s.selected_channel = row;
-    s.playlist.sel = vec![target.index];
+    s.playlist.sel = vec![index];
     s.piano.dirty = true;
     crate::rack::autosize(s);
     Ok(turned)
@@ -197,6 +269,37 @@ fn apply(s: &mut State, target: &Target, path: &std::path::Path, peaks: (f32, f3
 pub fn tick(app: &mut App) {
     let mut keep = Vec::new();
     for mut session in std::mem::take(&mut app.clip_cleanups) {
+        if Arc::strong_count(&session.link) > 1 {
+            session.seen_linked = true;
+        }
+        if session.link.applied.load(Ordering::Acquire) {
+            if session.link.window_open.load(Ordering::Acquire) {
+                session.seen_window = true;
+                keep.push(session);
+                continue;
+            }
+            if session.seen_window || session.link.unchanged_on_close.load(Ordering::Acquire) {
+                if session.link.unchanged_on_close.load(Ordering::Acquire)
+                    && let Some(slot_id) = session.slot.filter(|id| !id.is_none())
+                    && let Some((t, k)) = app.state.project.mixer.iter().find_map(|m| {
+                        // Compare Id by number because Id::eq always returns true.
+                        m.slots.iter().position(|s| s.as_ref().is_some_and(|s| s.id.0 == slot_id.0)).map(|k| (m.index, k))
+                    })
+                {
+                    crate::mixer::clear_slot(&mut app.state, t, k as u8);
+                    crate::mixer::changed(&mut app.state);
+                    app.invalidate();
+                }
+                continue;
+            }
+            if Arc::strong_count(&session.link) > 1 {
+                keep.push(session);
+            }
+            continue;
+        }
+        if session.seen_linked && Arc::strong_count(&session.link) == 1 {
+            continue;
+        }
         if !session.link.active.load(Ordering::Acquire) {
             continue;
         }
@@ -211,7 +314,8 @@ pub fn tick(app: &mut App) {
                 match result {
                     Ok(sample) if session.target.current(&app.state) => {
                         session.shape = Some((sample.rate, sample.frames()));
-                        session.peaks.0 = tesla::repair::peak(&sample);
+                        let window = pl::window(&app.state, &session.target.clip);
+                        session.peaks.0 = window_peak(&sample, window);
                         if sample.is_empty()
                             || sample.frames() > sample.rate as usize * 60 * 20
                             || sample.frames() * sample.channels() > 120_000_000
@@ -224,13 +328,28 @@ pub fn tick(app: &mut App) {
                         *session.link.source.lock().unwrap() =
                             Some((sample, session.target.path.clone()));
                         let saved = tesla::state::Saved::default();
-                        if !app.add_tesla(
-                            0,
-                            Some(tesla::cleanup_link::plugin_state(&saved, session.id)),
-                        ) {
-                            session.link.active.store(false, Ordering::Release);
+                        let master_fx_off = crate::mixer::track(&app.state, 0).is_some_and(|m| {
+                            !m.slots_enabled && m.slots.iter().enumerate().any(|(k, s)| k != 10 && s.is_some())
+                        });
+                        let (track, turn_on, note) = if master_fx_off {
+                            match crate::clip_effects::free_buses(&app.state).into_iter().next() {
+                                Some(bus) => (bus, true, ""),
+                                None => (0, false, " Turn on Master FX to hear the comparison."),
+                            }
                         } else {
-                            app.state.message=Some("Repair it in Tesla, then Apply to track. Rendered tuning and timing are part of the audio.".into());
+                            (0, true, "")
+                        };
+                        let state = tesla::cleanup_link::plugin_state(&saved, session.id);
+                        let placed = crate::control::edit_app(app, "Open audio editor", crate::control::command::Region::Project, |app| {
+                            app.add_tesla_slot(track, Some(state), turn_on)
+                        });
+                        if let Some((_, slot_id)) = placed {
+                            session.slot = Some(slot_id);
+                            app.state.message = Some(format!(
+                                "Repair it in Tesla, then Apply to track. Rendered tuning and timing are part of the audio.{note}"
+                            ));
+                        } else {
+                            session.link.active.store(false, Ordering::Release);
                         }
                     }
                     Ok(_) => {
@@ -252,13 +371,13 @@ pub fn tick(app: &mut App) {
                 session
                     .link
                     .finish("The Playlist changed. Open Repair from the clip again.");
-                session.link.active.store(false, Ordering::Release);
             } else if session.shape != Some((sample.rate, sample.frames())) {
                 session.link.finish(
                     "Sample length or rate changed. Undo those edits before Apply to track.",
                 );
             } else {
-                session.peaks.1 = tesla::repair::peak(&sample);
+                let window = pl::window(&app.state, &session.target.clip);
+                session.peaks.1 = window_peak(&sample, window);
                 let dir = crate::pattern_render::folder(&app.state).join("Repaired");
                 let (tx, rx) = mpsc::channel();
                 session.writing = Some(rx);
@@ -295,10 +414,12 @@ pub fn tick(app: &mut App) {
             };
             if let Some(result) = result {
                 session.writing = None;
-                match result.and_then(|path| apply(&mut app.state, &session.target, &path, session.peaks)) {
+                let live_sampler = app.state.project.channels.iter().position(|c| c.index == session.target.channel.index)
+                    .filter(|&row| app.plugins.descriptor(row).is_some_and(|d| d.name == crate::plugins::LEMON_SAMPLER))
+                    .and_then(|row| app.plugins.state(row));
+                match result.and_then(|path| apply_with_state(&mut app.state, &session.target, &path, session.peaks, live_sampler.as_deref())) {
                     Ok(turned) => {
                         session.link.applied.store(true, Ordering::Release);
-                        session.link.active.store(false, Ordering::Release);
                         let mut done = "Applied to the original clip".to_string();
                         if turned < 1.0 {
                             let db = -20.0 * turned.log10();
@@ -433,14 +554,7 @@ mod tests {
         ch.mixer_track = 4;
         let ch = ch.clone();
         let meta = std::fs::metadata(&original).unwrap();
-        let target = Target {
-            index: 1,
-            clips: pl::clips(&a.state).to_vec(),
-            channel: ch.clone(),
-            arrangement: a.state.project.arrangement_index(),
-            path: original.to_str().unwrap().into(),
-            stamp: (meta.len(), meta.modified().ok()),
-        };
+        let target = Target::new(&a.state, 1, ch.clone(), original.to_str().unwrap().into(), (meta.len(), meta.modified().ok()));
         let before = a.state.project.clone();
         // No louder than before: the clip's gain stays.
         assert_eq!(apply(&mut a.state, &target, &cleaned, (0.2, 0.05)), Ok(1.0));
@@ -522,5 +636,142 @@ mod tests {
         assert!(!link.submit(Arc::new(sample)));
         assert!(a.clip_cleanups.is_empty());
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn repaired_clip_keeps_effects_and_automation_and_make_unique_keeps_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("S.wav");
+        let fixed = dir.path().join("F.wav");
+        let sample = Sample::from_channels(48000, vec![vec![0.2; 24000]], Format::Float32);
+        std::fs::write(&wav, tesla::wav::write(&sample, tesla::wav::Depth::Own)).unwrap();
+        std::fs::write(&fixed, tesla::wav::write(&sample, tesla::wav::Depth::Own)).unwrap();
+        let mut a = App::new(None);
+        a.state.session.project = crate::locked::Locked::new(crate::app::default_project());
+        a.plugins.effects = crate::plugins::builtin_effects();
+        let i = pl::add_audio_clip(&mut a.state, wav.to_str().unwrap(), 0, 0).unwrap();
+        crate::clip_styles::apply(&mut a, i, crate::clip_styles::Style::Slowed).unwrap();
+        let ClipSource::Channel(old_id) = pl::clips(&a.state)[i].source else { panic!() };
+        let bus = crate::clip_effects::bus(&a.state, old_id).unwrap();
+        let auto = os_flp::project::new_automation(old_id + 1, os_model::target::channel(old_id, os_model::target::CHANNEL_VOLUME), 0.5, 4.0);
+        a.state.project.automations.push(auto);
+        let old_ch = a.state.project.channel(old_id).unwrap().clone();
+        let meta = std::fs::metadata(&wav).unwrap();
+        let target = Target::new(&a.state, i, old_ch, wav.to_string_lossy().into_owned(), (meta.len(), meta.modified().ok()));
+        let old_owners = a.state.project.clip_fx_channels.clone();
+        apply(&mut a.state, &target, &fixed, (0.2, 0.2)).unwrap();
+        let ClipSource::Channel(new_id) = pl::clips(&a.state)[i].source else { panic!() };
+        assert_eq!(crate::clip_effects::bus(&a.state, new_id), Some(bus));
+        let bytes = os_flp::project::create(&a.state.project).unwrap().to_bytes().unwrap();
+        let back = os_flp::project::load(&os_flp::FlpFile::parse(&bytes).unwrap()).unwrap();
+        assert!(back.clip_fx_channels.contains(&new_id));
+        assert!(a.state.project.automations[0].targets.contains(&os_model::target::channel(new_id, os_model::target::CHANNEL_VOLUME)));
+        crate::history::undo(&mut a.state);
+        assert_eq!(a.state.project.clip_fx_channels, old_owners);
+        assert_eq!(a.state.project.automations[0].targets, [os_model::target::channel(old_id, os_model::target::CHANNEL_VOLUME)]);
+        // Make unique preserves clip-effect ownership too.
+        pl::make_unique_audio(&mut a.state, i).unwrap();
+        let ClipSource::Channel(unique_id) = pl::clips(&a.state)[i].source else { panic!() };
+        assert_eq!(crate::clip_effects::bus(&a.state, unique_id), Some(bus));
+        crate::history::undo(&mut a.state);
+        assert_eq!(a.state.project.clip_fx_channels, old_owners);
+    }
+
+    #[test]
+    fn repair_uses_window_peak_and_skips_turn_down_when_normalized() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("Part.wav");
+        let fixed = dir.path().join("PartFixed.wav");
+        let mut ch = vec![0.4f32; 48000];
+        for v in &mut ch[24000..] { *v = 1.0; }
+        let mut after = ch.clone();
+        for v in &mut after[..24000] { *v = 0.55; }
+        for v in &mut after[24000..] { *v = 2.0; }
+        let s_in = Sample::from_channels(48000, vec![ch], Format::Float32);
+        let s_out = Sample::from_channels(48000, vec![after], Format::Float32);
+        std::fs::write(&wav, tesla::wav::write(&s_in, tesla::wav::Depth::Own)).unwrap();
+        std::fs::write(&fixed, tesla::wav::write(&s_out, tesla::wav::Depth::Own)).unwrap();
+        assert!((window_peak(&s_out, (0.0, 500.0)) - 0.55).abs() < 1e-5);
+        assert!((window_peak(&s_out, (500.0, 1000.0)) - 2.0).abs() < 1e-5);
+        let mut a = App::new(None);
+        a.state.session.project = crate::locked::Locked::new(crate::app::default_project());
+        let i = pl::add_audio_clip(&mut a.state, wav.to_str().unwrap(), 0, 0).unwrap();
+        pl::arr_mut(&mut a.state).clips[i].window = Some((0.0, 500.0));
+        let ClipSource::Channel(id) = pl::clips(&a.state)[i].source else { panic!() };
+        let ch = a.state.project.channel(id).unwrap().clone();
+        let meta = std::fs::metadata(&wav).unwrap();
+        let target = Target::new(&a.state, i, ch, wav.to_string_lossy().into_owned(), (meta.len(), meta.modified().ok()));
+        let turned = apply(&mut a.state, &target, &fixed, (window_peak(&s_in, (0.0, 500.0)), window_peak(&s_out, (0.0, 500.0)))).unwrap();
+        assert_eq!(turned, 1.0);
+        // Normalize already scales file peak: do not turn down the clip again.
+        let mut a = App::new(None);
+        a.state.session.project = crate::locked::Locked::new(crate::app::default_project());
+        let i = pl::add_audio_clip(&mut a.state, wav.to_str().unwrap(), 0, 0).unwrap();
+        let ClipSource::Channel(id) = pl::clips(&a.state)[i].source else { panic!() };
+        a.state.project.channels.iter_mut().find(|c| c.index == id).unwrap().sound.fx.normalize = true;
+        let ch = a.state.project.channel(id).unwrap().clone();
+        let target = Target::new(&a.state, i, ch, wav.to_string_lossy().into_owned(), (meta.len(), meta.modified().ok()));
+        assert_eq!(apply(&mut a.state, &target, &fixed, (1.0, 2.0)).unwrap(), 1.0);
+    }
+
+    #[test]
+    fn repair_leaves_master_fx_off_and_drops_removed_and_closed_slots() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("One.wav");
+        let two = dir.path().join("Two.wav");
+        let sample = Sample::from_channels(48000, vec![vec![0.1; 4800]], Format::Float32);
+        for p in [&wav, &two] { std::fs::write(p, tesla::wav::write(&sample, tesla::wav::Depth::Own)).unwrap(); }
+        let mut a = App::new(None);
+        a.state.session.project = crate::locked::Locked::new(crate::app::default_project());
+        a.plugins.effects = crate::plugins::builtin_effects();
+        let i = pl::add_audio_clip(&mut a.state, wav.to_str().unwrap(), 0, 0).unwrap();
+        let j = pl::add_audio_clip(&mut a.state, two.to_str().unwrap(), 1, 0).unwrap();
+        let master = crate::mixer::track_mut(&mut a.state, 0).unwrap();
+        master.slots[0] = Some(crate::plugins::new_slot("ML Gain"));
+        master.slots_enabled = false;
+        request(&mut a, i);
+        wait(&mut a, |a| a.clip_cleanups.iter().all(|s| s.loading.is_none()));
+        assert!(!crate::mixer::track(&a.state, 0).unwrap().slots_enabled, "Master FX stayed off");
+        let slot_id = a.clip_cleanups[0].slot.unwrap();
+        let holder = a.clip_cleanups[0].link.clone();
+        tick(&mut a);
+        assert_eq!(a.clip_cleanups.len(), 1);
+        // Deleting the Tesla slot drops the session once the link was held by the slot.
+        drop(holder);
+        tick(&mut a);
+        assert!(a.clip_cleanups.is_empty());
+
+        // Applying one repair and numbering ids as Save does leaves another open repair usable.
+        request(&mut a, i);
+        request(&mut a, j);
+        wait(&mut a, |a| a.clip_cleanups.iter().all(|s| s.loading.is_none()));
+        let (l1, l2) = (a.clip_cleanups[0].link.clone(), a.clip_cleanups[1].link.clone());
+        let (s1, _) = l1.source.lock().unwrap().take().unwrap();
+        let (s2, _) = l2.source.lock().unwrap().take().unwrap();
+        assert!(l1.submit(Arc::new(s1)));
+        wait(&mut a, |_| l1.applied.load(Ordering::Acquire));
+        crate::audio_edits::ids(&mut a.state);
+        assert!(l2.submit(Arc::new(s2)));
+        wait(&mut a, |_| l2.applied.load(Ordering::Acquire));
+
+        // Once the applied editor closes unchanged, its slot is removed; if edited, it stays.
+        let sid2 = a.clip_cleanups.iter().find(|s| Arc::ptr_eq(&s.link, &l2)).unwrap().slot.unwrap();
+        assert!(!sid2.is_none());
+        l2.window_open.store(true, Ordering::Release);
+        tick(&mut a);
+        l2.unchanged_on_close.store(true, Ordering::Release);
+        l2.window_open.store(false, Ordering::Release);
+        tick(&mut a);
+        assert!(a.state.project.mixer.iter().all(|m| m.slots.iter().all(|s| s.as_ref().is_none_or(|s| s.id.0 != sid2.0))));
+        assert!(a.state.project.mixer.iter().any(|m| m.slots.iter().any(|s| s.as_ref().is_some_and(|s| s.id.0 == slot_id.0))));
+        assert_eq!(crate::mixer::track(&a.state, 0).unwrap().slots[0].as_ref().map(|s| s.name.as_str()), Some("ML Gain"));
+        // Edited after apply: closing leaves the slot.
+        let sid1 = a.clip_cleanups[0].slot.unwrap();
+        l1.window_open.store(true, Ordering::Release);
+        tick(&mut a);
+        l1.unchanged_on_close.store(false, Ordering::Release);
+        l1.window_open.store(false, Ordering::Release);
+        tick(&mut a);
+        assert!(a.state.project.mixer.iter().any(|m| m.slots.iter().any(|s| s.as_ref().is_some_and(|s| s.id.0 == sid1.0))));
     }
 }

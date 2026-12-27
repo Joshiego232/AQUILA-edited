@@ -36,7 +36,7 @@ const MOST: usize = 24;
 /// The longest stretch of a voice, in frames of its own rate.
 const LONGEST: usize = 4 * STRETCH;
 /// What brings the strings to the level of the other instruments.
-const LEVEL: f32 = 0.159;
+const LEVEL: f32 = 0.332;
 /// The coil of a pickup and its cable ring a little where the highs end: at how many Hz, and how sharply.
 const COIL: (f32, f32) = (4600.0, 2.0);
 /// How much of what a body and a pickup make louder or softer from key to key is taken away again.
@@ -122,15 +122,16 @@ pub struct Patch {
 
 impl Patch {
     /// How hard a string is plucked for its key to be about as loud as the others: one whose partials meet a resonance of
-    /// the body would stand out by 10 dB. `end`: where the pluck's highs end, in Hz.
-    fn even(&self, pitch: f32, place: f32, end: f32) -> f32 {
+    /// the body would stand out by 10 dB. The hand's own place and softness are not counted in: what they take away
+    /// stays away.
+    fn even(&self, pitch: f32) -> f32 {
         let hz = pitch_hertz(pitch);
         let part = |n: f32, place: f32| (PI * n * place).sin();
         let own = |n: f32| {
             let [coil, tone] = [COIL.0, MIDDLE].map(|at| (n * hz / at).powi(2));
             let coil = 2.0 * self.nearer * part(n, self.pickup_at).abs() / ((1.0 - coil).powi(2) + coil / (COIL.1 * COIL.1)).sqrt();
             let tone = ((self.tone[0].powi(2) + self.tone[1].powi(2) * tone) / (1.0 + tone)).sqrt();
-            part(n, place) / n / (1.0 + (n * hz / end).powi(2)) * (1.0 + self.pickup * (coil - 1.0)) * tone
+            1.0 / n * (1.0 + self.pickup * (coil - 1.0)) * tone
         };
         // What a body cannot play at all no hand makes loud.
         self.body.loudness(hz, own).max(0.12).powf(-EVEN)
@@ -245,14 +246,14 @@ impl Course {
         // Numbers of its own for every pluck.
         let count = self.count.wrapping_mul(32);
         let chance = |of: u32| note.chance(count.wrapping_add(of));
-        let pitch = f32::from(note.key) + patch.tune;
+        let pitch = audible(at, f32::from(note.key) + patch.tune);
         let octaves = (pitch - 60.0) / 12.0;
         self.apart = if patch.course == 2 || (patch.course == 3 && pitch < 59.0) { 12.0 } else { 0.0 };
         let velocity = note.velocity.max(0.0);
         let strong = much * (1.0 - patch.velocity * (1.0 - velocity * velocity.sqrt()));
         self.lean = (patch.sway * (0.9 + 0.25 * chance(1))).clamp(0.0, 1.1);
         self.sharp = 0.8 * patch.stretch * patch.stretch.sqrt() * strong * strong;
-        let long = self.rate / pitch_hertz(audible(at, pitch));
+        let long = self.rate / pitch_hertz(pitch);
         for (k, corner) in self.corners.iter_mut().enumerate() {
             let own = 8 * k as u32;
             let long = if k == 1 && self.apart > 0.0 { 0.5 * long } else { long };
@@ -261,9 +262,8 @@ impl Course {
             let hard = ((hand + 0.7 * patch.touch * (velocity - 0.75)) * if much < 1.0 { 0.7 } else { 1.0 }).clamp(-0.2, 1.1);
             // Where the highs end.
             let end = |hard: f32| 300.0 * (5.2 * hard + 0.35 * octaves).exp2();
-            // About as loud wherever it is plucked, with a softer finger, and on every key: a hand holds back where the body
-            // answers most. What a gentle touch takes away stays away.
-            let even = patch.even(pitch + if k == 1 { self.apart } else { 0.0 }, place, end(hand.clamp(-0.2, 1.1)));
+            // A hand holds back where the body answers most; where and how softly it plucks stays as it played.
+            let even = patch.even(pitch + if k == 1 { self.apart } else { 0.0 });
             let was = corner.level;
             corner.level = strong * even * (1.0 + 0.06 * chance(4 + own));
             let same = was / corner.level.max(1e-6);
@@ -338,7 +338,7 @@ impl Voice for Course {
             (self.pull, self.count, self.fresh, self.loud, self.fade) = (0.0, 0, true, 0.0, 1.0);
             (self.mix, self.under) = ([patch.pickup, patch.second, patch.nearer].map(Glide::new), patch.pickup_at);
             self.stroke = if note.seed & 1 == 0 { 1.0 } else { -1.0 };
-            self.hz = pitch_hertz(f32::from(note.key) + patch.tune);
+            self.hz = pitch_hertz(note.pitch + patch.tune);
         }
         // Keys that go down together are one pluck, of the last of them.
         let how = if how == Start::Tied && self.since < 0.01 { Start::Again } else { how };

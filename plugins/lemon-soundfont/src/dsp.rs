@@ -788,16 +788,17 @@ pub struct Engine {
     /// Tuning from the host (semitones), by voice id and key. An entry without an id is for every voice of its key
     /// (Lemon Studio sends a note's tuning so: CLAP's note id -1); a voice's own entry comes first.
     tunings: Vec<(Option<i32>, u8, f64)>,
-    chorus: Option<crate::effects::Chorus>,
-    reverb: Option<crate::effects::Reverb>,
+    chorus: crate::effects::Chorus,
+    reverb: crate::effects::Reverb,
     /// Frames the effects' tails still ring after the last voice.
     tail: usize,
 }
 
 impl Engine {
     pub fn new(rate: f32) -> Engine {
+        let rate = f64::from(rate);
         Engine {
-            rate: f64::from(rate),
+            rate,
             mode: Mode::Classic,
             patch: None,
             overrides: Overrides::default(),
@@ -806,16 +807,17 @@ impl Engine {
             ended: Vec::new(),
             age: 0,
             tunings: Vec::new(),
-            chorus: None,
-            reverb: None,
+            chorus: crate::effects::Chorus::new(rate),
+            reverb: crate::effects::Reverb::new(rate),
             tail: 0,
         }
     }
 
     pub fn set_rate(&mut self, rate: f32) {
         self.rate = f64::from(rate);
-        self.chorus = None;
-        self.reverb = None;
+        self.chorus = crate::effects::Chorus::new(self.rate);
+        self.reverb = crate::effects::Reverb::new(self.rate);
+        self.tail = 0;
     }
 
     /// Whether the built-in effects play: the modern mode, switched on, above level 0.
@@ -833,9 +835,10 @@ impl Engine {
     }
 
     pub fn reset(&mut self) {
-        for v in self.voices.drain(..) {
-            self.ended.push((v.key, v.id));
-        }
+        self.all_off();
+        self.tail = 0;
+        self.chorus.clear();
+        self.reverb.clear();
     }
 
     /// Whether anything still sounds: a voice, or an effect's tail.
@@ -924,8 +927,31 @@ impl Engine {
         }
     }
 
+    fn end_voice(&mut self, i: usize) {
+        let v = self.voices.remove(i);
+        if !self.voices.iter().any(|o| o.id == v.id && o.key == v.key) {
+            self.tunings.retain(|t| !(t.0.is_some() && t.0 == v.id && t.1 == v.key));
+            self.ended.push((v.key, v.id));
+        }
+        if !self.voices.iter().any(|o| o.key == v.key) {
+            self.tunings.retain(|t| !(t.0.is_none() && t.1 == v.key));
+        }
+    }
+
+    pub fn choke(&mut self, key: u8, id: Option<i32>) {
+        for i in (0..self.voices.len()).rev() {
+            let v = &self.voices[i];
+            if v.key == key && (id.is_none() || id == v.id) {
+                self.end_voice(i);
+            }
+        }
+    }
+
     pub fn all_off(&mut self) {
-        self.reset();
+        for v in self.voices.drain(..) {
+            self.ended.push((v.key, v.id));
+        }
+        self.tunings.clear();
     }
 
     pub fn render(&mut self, l: &mut [f32], r: &mut [f32]) {
@@ -937,14 +963,7 @@ impl Engine {
             if self.voices[i].render(l, r, rate, &c, tune) {
                 i += 1;
             } else {
-                let v = self.voices.remove(i);
-                if !self.voices.iter().any(|o| o.id == v.id && o.key == v.key) {
-                    self.tunings.retain(|t| !(t.0.is_some() && t.0 == v.id && t.1 == v.key));
-                    self.ended.push((v.key, v.id));
-                }
-                if !self.voices.iter().any(|o| o.key == v.key) {
-                    self.tunings.retain(|t| !(t.0.is_none() && t.1 == v.key));
-                }
+                self.end_voice(i);
             }
         }
         let (ch, rv) = self.effects();
@@ -960,20 +979,17 @@ impl Engine {
         if self.tail == 0 {
             return;
         }
-        let rate = self.rate;
         let cg = crate::effects::Chorus::gain(self.overrides.chorus_level);
         let (rt, rg) = crate::effects::Reverb::settings(self.overrides.reverb_level);
         let rg = crate::effects::reverb_gain(rt, rg) as f32;
-        let chorus = self.chorus.get_or_insert_with(|| crate::effects::Chorus::new(rate));
-        let reverb = self.reverb.get_or_insert_with(|| crate::effects::Reverb::new(rate));
         for i in 0..l.len() {
             let x = 0.5 * (l[i] + r[i]);
             let (mut a, mut b) = (l[i], r[i]);
             if ch {
-                chorus.run(x, cg, &mut a, &mut b);
+                self.chorus.run(x, cg, &mut a, &mut b);
             }
             if rv {
-                reverb.run(x, rt, rg, &mut a, &mut b);
+                self.reverb.run(x, rt, rg, &mut a, &mut b);
             }
             l[i] = a;
             r[i] = b;
@@ -999,6 +1015,28 @@ mod tests {
         let (mut l, mut r) = (vec![0.0; n], vec![0.0; n]);
         e.render(&mut l, &mut r);
         (l, r)
+    }
+
+    #[test]
+    fn reset_silences_soundfont_effects_before_the_next_render() {
+        let mut e = engine(&[16384; 8000], 44100, &[], Mode::Modern);
+        e.overrides.chorus_on = true;
+        e.overrides.chorus_level = 128;
+        e.overrides.reverb_on = true;
+        e.overrides.reverb_level = 128;
+        let builds = crate::effects::EFFECT_BUILDS.get();
+        e.note_on(60, 1.0, Some(1));
+        run(&mut e, 4096);
+        e.reset();
+        let (l, r) = run(&mut e, 4096);
+        assert!(l.iter().chain(&r).all(|&x| x == 0.0));
+        assert!(!e.has_voices());
+
+        // Restart the effects so the idle shortcut cannot hide old delay samples.
+        e.tail = 8192;
+        let (l, r) = run(&mut e, 8192);
+        assert!(l.iter().chain(&r).all(|&x| x == 0.0));
+        assert_eq!(crate::effects::EFFECT_BUILDS.get(), builds);
     }
 
     /// Classic: a full-scale DC sample at its own rate and key plays at the measured gain after an 88-frame ramp.

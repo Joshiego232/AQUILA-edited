@@ -184,7 +184,7 @@ impl Walk {
         }
         let file = os_flp::FlpFile::parse(&std::fs::read(&path).unwrap()).unwrap_or_else(|e| panic!("is not a project: {e:?}"));
         let back = os_flp::project::load(&file).unwrap_or_else(|e| panic!("does not open again: {e:?}"));
-        if let Some(where_) = different(&in_the_files_order(written.unwrap()), &back) { panic!("saved and opened: {where_}"); }
+        if let Some(where_) = lost(written.unwrap(), &back) { panic!("saved and opened: {where_}"); }
     }
 }
 
@@ -203,6 +203,22 @@ fn in_the_files_order(mut song: os_model::Project) -> os_model::Project {
     for arrangement in &mut song.arrangements { arrangement.clips.sort_by_key(|c| c.position); }
     song.automations.sort_by_key(|a| a.channel);
     song
+}
+
+/// A song with an expression of its own for each note that has one, in the notes' order, and none that no note uses: a
+/// file has them that way, so one left over by a deleted note is no loss.
+fn an_expression_a_note(mut song: os_model::Project) -> os_model::Project {
+    let had = std::mem::take(&mut song.mpe);
+    song.mpe.channels = had.channels.clone();
+    for note in song.patterns.iter_mut().flat_map(|p| &mut p.notes) {
+        note.expression = had.get(note.expression).map_or(0, |e| song.mpe.add(e.clone()));
+    }
+    song
+}
+
+/// What of a written song is not in the one read back from its file.
+fn lost(written: os_model::Project, back: &os_model::Project) -> Option<String> {
+    different(&an_expression_a_note(in_the_files_order(written)), &an_expression_a_note(back.clone()))
 }
 
 /// Where two songs differ, in a few words: each kind of difference once.
@@ -319,16 +335,46 @@ fn saves_among_undos_hold_the_song() {
                     app.save_to(song.clone());
                     let file = os_flp::FlpFile::parse(&std::fs::read(&song).unwrap()).unwrap();
                     let back = os_flp::project::load(&file).unwrap();
-                    let mut now = in_the_files_order((*app.state.session.project).clone());
+                    let mut now = (*app.state.session.project).clone();
                     // What a save adds of its own.
                     (now.info, now.work_time, now.data_folder) = (back.info.clone(), back.work_time, back.data_folder.clone());
-                    if let Some(where_) = different(&now, &back) { panic!("seed {seed}: {where_}, after {done:?}"); }
+                    if let Some(where_) = lost(now, &back) { panic!("seed {seed}: {where_}, after {done:?}"); }
                 }
             }
             app.tick();
             app.plugin_tick();
         }
     }
+}
+
+/// An expression whose note is gone is not in the file, and that is no loss; one that a note uses has to be there.
+#[test]
+fn only_an_expression_that_a_note_uses_can_be_lost() {
+    use os_model::{mpe::{Curve, Expression}, Note};
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(None);
+    app.start_no_tracks();
+    app.state.session.project.channels = crate::app::test_project().channels;
+    let bent = |pitch_curve| Expression { pitch_curve, ..Default::default() };
+    let song = &mut app.state.session.project;
+    song.mpe.add(bent(Curve::EaseIn));
+    let (early, late) = (song.mpe.add(bent(Curve::Stepped)), song.mpe.add(bent(Curve::Smooth)));
+    let notes = [(192, late), (0, 0), (96, early)].map(|(at, expression)| Note { expression, ..Note::step(0, at) });
+    crate::patterns::pat_mut(&mut app.state, 1).notes = notes.into();
+    let path = dir.path().join("bent.lmn");
+    app.save_to(path.clone());
+    let back = os_flp::project::load(&os_flp::FlpFile::parse(&std::fs::read(&path).unwrap()).unwrap()).unwrap();
+    let mut now = (*app.state.session.project).clone();
+    (now.info, now.work_time, now.data_folder) = (back.info.clone(), back.work_time, back.data_folder.clone());
+    assert_eq!((now.mpe.expressions.len(), back.mpe.expressions.len()), (3, 2));
+    assert_eq!(lost(now.clone(), &back), None);
+
+    let mut without = back.clone();
+    without.mpe.expressions.pop();
+    assert!(lost(now.clone(), &without).unwrap().contains(".mpe.expressions"));
+    let mut swapped = back;
+    swapped.mpe.expressions.swap(0, 1);
+    assert!(lost(now, &swapped).unwrap().contains("pitch_curve"));
 }
 
 fn reason(e: &(dyn std::any::Any + Send)) -> String {

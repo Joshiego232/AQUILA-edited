@@ -186,7 +186,7 @@ pub(super) fn menu(s: &State) -> Option<PItem> {
     Some(PItem::sub("Compound clips", items))
 }
 
-pub(super) fn block_menu(s: &State, index: usize, x: f32, y: f32) -> Option<super::Popup> {
+pub(crate) fn block_menu(s: &State, index: usize, x: f32, y: f32) -> Option<super::Popup> {
     let member = clips(s).get(index)?.compound?;
     let compound = template(s, member.template)?;
     let item = |label, command| PItem::new(label, Cmd::Compound(command));
@@ -1152,4 +1152,24 @@ fn compound_playlist_brush_linked_layout_unique_undo_and_save() {
             .iter()
             .all(|clip| clip.compound.is_none())
     );
+}
+
+#[test]
+fn search_shows_compound_block_menu_not_hidden_member() {
+    let dir = tempfile::tempdir().unwrap();
+    let wav = dir.path().join("A.wav");
+    let sample = tesla::sample::Sample::from_channels(48000, vec![vec![0.1; 4800]], tesla::sample::Format::Float32);
+    std::fs::write(&wav, tesla::wav::write(&sample, tesla::wav::Depth::Own)).unwrap();
+    let mut app = App::new(None);
+    app.state.session.project = crate::locked::Locked::new(crate::app::default_project());
+    let a = super::add_audio_clip(&mut app.state, wav.to_str().unwrap(), 0, 0).unwrap();
+    let b = super::add_audio_clip(&mut app.state, wav.to_str().unwrap(), 1, 0).unwrap();
+    app.state.playlist.sel = vec![a, b];
+    super::run(&mut app, Cmd::Compound(Command::Create));
+    super::commit_edit(&mut app.state);
+    assert!(is_collapsed(&app.state, &clips(&app.state)[app.state.playlist.sel[0]]));
+    let list = crate::command_search::index(&mut app);
+    assert!(list.iter().any(|f| f.why.is_none() && matches!(f.cmd, Cmd::Compound(Command::Edit(_)))));
+    assert!(list.iter().any(|f| f.why.is_none() && matches!(f.cmd, Cmd::Compound(Command::Unpack(_)))));
+    assert!(list.iter().all(|f| f.why.is_some() || !matches!(f.cmd, Cmd::ClipMute(_) | Cmd::TeslaTool(..))));
 }

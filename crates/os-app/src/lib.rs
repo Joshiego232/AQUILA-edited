@@ -154,6 +154,7 @@ mod menu_bar;
 mod messages;
 mod meters;
 mod metronome;
+mod practice;
 mod controller;
 mod midi_cfg;
 mod midi_file;

@@ -100,7 +100,7 @@ fn style_of(sound: &ChannelSound) -> Option<Style> {
 
 /// Plays `sound` at `style`'s speed. A clip with a stretch of its own keeps that and its fit to the tempo: length and
 /// pitch move by the same amount.
-fn set_speed(sound: &mut ChannelSound, style: Style) -> Result<(), &'static str> {
+pub(crate) fn set_speed(sound: &mut ChannelSound, style: Style) -> Result<(), &'static str> {
     let now = style_of(sound);
     let number = Style::SPEEDS.iter().position(|s| *s == style).unwrap_or(0) as u8;
     if free(sound) {
@@ -126,6 +126,13 @@ fn set_speed(sound: &mut ChannelSound, style: Style) -> Result<(), &'static str>
     sound.stretch[1] = pitch as i32 as u32;
     sound.style = number;
     Ok(())
+}
+
+/// Returns a styled channel to Original before a fit, reset or manual change replaces its stretch behind the style's back.
+pub(crate) fn clear_style(sound: &mut ChannelSound) {
+    if sound.style != 0 && set_speed(sound, Style::Original).is_err() {
+        sound.style = 0;
+    }
 }
 
 fn row_of(s: &State, i: usize) -> Option<usize> {
@@ -166,11 +173,12 @@ pub fn apply(app: &mut App, i: usize, style: Style) -> Result<(), String> {
     check(app, i, style)?;
     // Copies of clips with effects get inserts of their own first: that is no part of this step.
     clip_effects::normalize(app)?;
-    let before = app.state.session.history.done();
     let previous = app.state.history.begin_sequence();
     let result = change(app, i, style);
+    // Check inside the open sequence: once history is full, comparing done() across end_sequence misses new steps.
+    let recorded = app.state.history.done() > 0;
     history::end_sequence(&mut app.state, previous, style.label());
-    if result.is_err() && app.state.session.history.done() > before {
+    if result.is_err() && recorded {
         history::undo(&mut app.state);
     }
     app.mixer_tick();
@@ -433,6 +441,58 @@ mod tests {
         let before = app.state.project.clone();
         assert_eq!(apply(&mut app, 0, Daycore), Err(pl::CLIP_LOCK_MESSAGE.into()));
         assert_eq!(app.state.project, before);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn fit_clears_style_and_undo_restores_it() {
+        use crate::loop_fit::{self, Fit};
+        let sound = |app: &App| app.state.project.channels[row_of(&app.state, 0).unwrap()].sound;
+        let set = |app: &mut App, edit: &dyn Fn(&mut ChannelSound)| {
+            let row = row_of(&app.state, 0).unwrap();
+            edit(&mut (*app.state.session.project).channels[row].sound);
+        };
+        let (mut app, path) = song("fit-style");
+        apply(&mut app, 0, Nightcore).unwrap();
+        assert_eq!(marks(&app, 0), ["Nightcore"]);
+        loop_fit::run(&mut app, 0, Fit::Bars(2));
+        assert_eq!(marks(&app, 0), ["Original"]);
+        let fitted = (sound(&app), pl::clips(&app.state)[0].length);
+        apply(&mut app, 0, Original).unwrap();
+        assert_eq!((sound(&app), pl::clips(&app.state)[0].length), fitted);
+
+        // On a clip already fitted beforehand, undoing the fit restores the whole ChannelSound, style included.
+        let (mut app, path2) = song("fit-style-undo");
+        set(&mut app, &|s| {
+            s.stretch[3] = stretch_mode::STRETCH_PRO as u32;
+            s.set_stretch_time(16.);
+            s.stretch[3] = stretch_mode::STRETCH_PRO as u32;
+        });
+        apply(&mut app, 0, Nightcore).unwrap();
+        let before = sound(&app);
+        assert_eq!(before.style, 1);
+        loop_fit::run(&mut app, 0, Fit::Bars(2));
+        assert_eq!((marks(&app, 0), sound(&app).style, sound(&app).stretch_cents().round()), (vec!["Original"], 0, 0.));
+        history::undo(&mut app.state).unwrap();
+        assert_eq!(sound(&app), before);
+        for p in [path, path2] { std::fs::remove_file(p).unwrap(); }
+    }
+
+    #[test]
+    fn a_style_that_fails_when_history_is_full_leaves_nothing() {
+        let (mut app, path) = song("full-history");
+        let row = row_of(&app.state, 0).unwrap();
+        (*app.state.session.project).channels[row].sound.stretch = [0, (-1000i32) as u32, 0, stretch_mode::STRETCH_PRO as u32];
+        (*app.state.session.project).channels[row].sound.style = 0;
+        let limit = usize::from(crate::prefs::number(&crate::prefs::MAX_UNDO_LEVELS));
+        let tempo = app.state.tempo;
+        for _ in 0..limit {
+            history::record(&mut app.state, "Dummy", history::Snap::Tempo(tempo));
+        }
+        assert_eq!(app.state.history.done(), limit);
+        assert!(apply(&mut app, 0, Slowed).is_err());
+        assert_eq!(app.state.project.clip_fx_channels.len(), 0);
+        assert!(marks(&app, 0).is_empty(), "{:?}", marks(&app, 0));
         std::fs::remove_file(path).unwrap();
     }
 }

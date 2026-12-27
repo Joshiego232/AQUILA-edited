@@ -152,6 +152,7 @@ impl App {
         let step = step(s);
         let len = crate::detailed_grid::Grid::new(s.global_snap.now,s.global_snap.swing,0,s.project.ppq.into(),step)
             .map_or(step,|grid|grid.next(pos).saturating_sub(pos).max(1));
+        let old = s.project.pattern_length(s.pattern);
         let snap = crate::history::Snap::pattern(s, s.pattern);
         crate::history::record(s, crate::history::STEP_EDIT, snap);
         let mut new = Vec::with_capacity(keys.len());
@@ -162,7 +163,7 @@ impl App {
             new.push(i);
         }
         s.piano.select_notes(s.pattern, ch, new);
-        s.piano.dirty = true;
+        crate::playlist::refit_pattern_clips(s, s.pattern, old);
         let to = pos + len;
         if s.song_mode {
             s.playlist.pos = to;
@@ -316,6 +317,23 @@ mod tests {
         app.key(&Key::Character("z".into()), true, false);
         assert!(notes(&app).is_empty(), "one undo removes the chord");
         assert_eq!(app.state.history.at(), at);
+    }
+
+    #[test]
+    fn step_edit_across_a_bar_keeps_the_new_note_in_song_playback() {
+        let mut app = app();
+        let pattern = app.state.pattern;
+        let old = app.state.project.pattern_length(pattern);
+        crate::playlist::arr_mut(&mut app.state).clips = vec![
+            os_model::Clip::new(0, old, 0, os_model::ClipSource::Pattern(pattern)),
+        ];
+        for _ in 0..=old / one_step(&app) {
+            tap(&mut app, KeyCode::KeyZ);
+        }
+        assert_eq!(notes(&app).last().unwrap().0, old);
+        assert!(crate::playlist::clips(&app.state)[0].length > old);
+        crate::history::undo(&mut app.state);
+        assert_eq!(crate::playlist::clips(&app.state)[0].length, old);
     }
 
     /// At Beat each note is a beat long and the position moves a beat; the start is where the position was, not

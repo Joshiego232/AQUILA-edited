@@ -250,6 +250,7 @@ pub(crate) fn preview(ui: &mut Ui, s: &State, n: u16, g: Rect, color: Color) {
     ui.c.polyline(&points, 1.5, if enabled { color } else { ui.t.text_dim });
 }
 fn draw_with_scope(ui: &mut Ui, s: &State, r: Rect, scope: Live, compact: bool) {
+    let language = crate::prefs::language::Language::current();
     let t=s.selected_mixer;
     let m=mixer::track(s,t);
     let pre=m.is_some_and(|m|m.parametric_pre);
@@ -291,10 +292,10 @@ fn draw_with_scope(ui: &mut Ui, s: &State, r: Rect, scope: Live, compact: bool) 
     let radius = if attached { 2.0 } else { 3.0 };
     let hov=ui.hit(button,Action::Mix(MHit::OpenEq),"Open the full Lemon Parametric EQ â€” same settings");
     ui.c.fill_rrect(button,radius,if hov{ui.t.button_hi}else{base});
-    ui.c.text_center(font,button,ui.t.text,"Open EQ");
+    ui.c.text_center(font,button,ui.t.text,language.text("Open EQ"));
     let hov=ui.hit(pos,Action::Mix(MHit::EqPosition),if pre{"EQ before all plugin slots. Click for Post."}else{"EQ after all plugin slots. Click for Pre."});
     ui.c.fill_rrect(pos,radius,if hov{ui.t.button_hi}else{base});
-    ui.c.text_center(font,pos,ui.t.text,if pre{"Pre"}else{"Post"});
+    ui.c.text_center(font,pos,ui.t.text,language.text(if pre{"Pre"}else{"Post"}));
     let active = m.is_none_or(|m| m.slot_on[usize::from(SLOT)]);
     if let Some(power) = power {
         let hover = ui.hit(power, Action::Mix(MHit::EqBypass), if active {
@@ -303,7 +304,7 @@ fn draw_with_scope(ui: &mut Ui, s: &State, r: Rect, scope: Live, compact: bool) 
             "Enable this channel's parametric EQ"
         });
         ui.c.fill_rrect(power, radius, if hover { ui.t.button_hi } else { base });
-        let label = if attached || power.w >= 44. { if active { "EQ On" } else { "EQ Off" } } else { "EQ" };
+        let label = if attached || power.w >= 44. { language.text(if active { "EQ On" } else { "EQ Off" }) } else { "EQ" };
         ui.c.text_center(Font::new(if compact { 11 } else { 10 }), power, if active { ui.t.text } else { ui.t.accent }, label);
     } else if !attached && !compact && button.x - pos.right() >= 18.0 {
         ui.c.text(Font::new(10), r.x + 55., r.y + 4., ui.t.text, "EQ");
@@ -354,7 +355,7 @@ fn draw_with_scope(ui: &mut Ui, s: &State, r: Rect, scope: Live, compact: bool) 
     }
     ui.c.pop_clip();
     ui.c.text(Font::new(9),g.x,g.bottom()+2.,ui.t.text,"20 Hz");
-    ui.c.text_center(Font::new(9),Rect::new(g.cx()-20.,g.bottom()+1.,40.,12.),ui.t.text,if active{"0 dB"}else{"Bypass"});
+    ui.c.text_center(Font::new(9),Rect::new(g.cx()-20.,g.bottom()+1.,40.,12.),ui.t.text,if active{"0 dB"}else{language.text("Bypass")});
     ui.c.text(Font::new(9),g.right()-30.,g.bottom()+2.,ui.t.text,"20 kHz");
 }
 

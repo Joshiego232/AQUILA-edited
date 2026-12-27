@@ -152,7 +152,28 @@ pub fn choose_range(s:&mut State,i:usize,(a,b):(u32,u32))->String {
     if pl::track_info(s,p).is_some_and(|t|t.locked || t.frozen.is_some()) {return "Unlock or unfreeze the comp track before choosing another take".into();}
     let (a,b)=(a.min(b).max(c.position),a.max(b).min(c.end()));
     if b<=a {return "The selected time range does not overlap this take".into();}
-    pl::snapshot_as(s,"Choose take for comp");replace(s,p,c,a,b);
+    let missing:Vec<_>=sections(s,p).into_iter().filter(|piece|piece.end()>a&&piece.position<b).filter(|piece| {
+        !pl::clips(s).iter().filter(|l|l.track!=p&&pl::source_kind(s,l.source)==PickKind::Audio&&l.source==piece.source&&l.position<piece.end()&&l.end()>piece.position).any(|l| {
+            let start=l.position.max(piece.position);
+            let ls=pl::window(s,l).0+pl::clip_to_src(s,l,(start-l.position) as f64);
+            let ps=pl::window(s,piece).0+pl::clip_to_src(s,piece,(start-piece.position) as f64);
+            (ls-ps).abs()<0.05
+        })
+    }).collect();
+    let count=(p+1..pl::TRACKS).take_while(|&r|pl::track_info(s,r).is_some_and(|t|t.grouped)).count();
+    if !missing.is_empty()&&(!capacity(s,missing.len())||p as usize+count+missing.len()>=pl::TRACKS as usize) {
+        return "Not enough empty tracks at the bottom for take lanes".into();
+    }
+    pl::snapshot_as(s,"Choose take for comp");
+    let mut numbers:Vec<u32>=(p+1..p+1+count as u16).filter_map(|r|pl::track_info(s,r)?.name.as_deref()?.strip_prefix("Take ")?.parse::<u32>().ok()).collect();
+    for mut piece in missing {
+        let mut number=1;while numbers.contains(&number) {number+=1;}numbers.push(number);
+        let lane=child(s,p);
+        pl::arr_mut(s).tracks[lane as usize].name=Some(format!("Take {number}"));
+        piece.track=lane;piece.muted=true;piece.set_id(0);
+        pl::arr_mut(s).clips.push(piece);
+    }
+    replace(s,p,c,a,b);
     s.playlist.sel.clear();
     "Comp updated; original take preserved".into()
 }
@@ -348,6 +369,26 @@ mod tests {
         let mut third=second;third.length=48;let i=pl::clips(s).len();pl::arr_mut(s).clips.push(third);
         recorded(s,i,1,None).unwrap();assert_eq!(pl::clips(s).len(),3);
         assert_eq!(pl::clips(s)[0],first);assert_eq!(pl::track_info(s,2).unwrap().name.as_deref(),Some("Take 3"));
+    }
+    #[test]
+    fn choosing_a_take_keeps_the_replaced_main_take_in_a_lane() {
+        let mut app=app();let s=&mut app.state;
+        s.project.channels[0].mixer_track=1;
+        let first=clip(0,384);pl::arr_mut(s).clips=vec![first.clone()];
+        let mut second=clip(1,384);second.position=0;
+        pl::arr_mut(s).clips.push(second.clone());recorded(s,1,1,None).unwrap();
+        assert_eq!(pl::track_info(s,1).unwrap().name.as_deref(),Some("Take 2"));
+        let i=pl::clips(s).iter().position(|c|c.track==1).unwrap();
+        assert!(choose_range(s,i,(0,384)).starts_with("Comp updated"));
+        assert_eq!(sections(s,0)[0].source,second.source);
+        let lane=pl::clips(s).iter().find(|c|c.track>0&&c.source==first.source).expect("first take must stay in a lane");
+        let lw=pl::window(s,&first);
+        assert!(lane.muted);assert_eq!(lane.length,first.length);assert_eq!(lane.position,first.position);
+        assert_eq!(lane.window,Some(lw));
+        assert_eq!(pl::track_info(s,lane.track).unwrap().name.as_deref(),Some("Take 1"));
+        let lane_i=pl::clips(s).iter().position(|c|c==lane).unwrap();
+        assert!(choose_range(s,lane_i,(0,384)).starts_with("Comp updated"));
+        assert_eq!(sections(s,0).len(),1);assert_eq!(sections(s,0)[0].source,first.source);
     }
     #[test]
     fn full_playlist_keeps_recording_and_comp_selection_outside_take_is_noop() {

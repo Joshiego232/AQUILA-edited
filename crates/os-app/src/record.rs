@@ -387,6 +387,8 @@ pub struct Rec {
     pub log: crate::score_log::Log,
     /// The history's done steps when the playback that is recording started: TOOLS ▸ Cancel recording goes back to it.
     since: Option<usize>,
+    /// Takes opened since that playback started: cancels them even when the history is full and done() stopped growing.
+    takes: usize,
     /// SONG mode: playback has passed a Stop recording marker (and no Start recording marker since), so notes are not
     /// recorded until playback stops or goes back (spec: audio/transport.md "Time markers in SONG mode").
     punched_out: bool,
@@ -710,9 +712,10 @@ impl App {
         self.invalidate();
     }
 
-    /// Play, with Recording precount's count-in when armed.
+    /// Play, with count-in when armed or on plain Play in Studio Song mode (clicks even if metronome is off afterwards).
     pub(crate) fn play_counted_if_armed(&mut self) {
-        let bars = if self.state.rec.armed && Opt::Precount.on() && !crate::record_lead::mode() { precount_bars() } else { 0 };
+        let wants = self.state.rec.armed || ((self.state.studio || self.studio_skin()) && self.state.song_mode);
+        let bars = if wants && Opt::Precount.on() && !crate::record_lead::mode() { precount_bars() } else { 0 };
         self.start_playback_counted(bars);
         if bars > 0 && self.transport.playing() {
             let p = &self.state.project;
@@ -1073,6 +1076,7 @@ impl App {
             snap
         };
         crate::history::record(s, RECORDED, snap);
+        s.rec.takes += 1;
         s.rec.take = Some(Take { pattern, has_performance: false, channels: Vec::new(), span: None, new: Vec::new(), controls: Vec::new(), clip: None });
     }
 
@@ -1215,6 +1219,7 @@ impl App {
         {
             if !self.state.rec.was_live {
                 self.state.rec.since = Some(self.state.history.done());
+                self.state.rec.takes = 0;
                 self.state.rec.was_live = true;
             }
             for note in count.held {
@@ -1326,6 +1331,7 @@ impl App {
         }
         if live && !self.state.rec.was_live {
             self.state.rec.since = self.state.rec.armed.then(|| self.state.history.done());
+            self.state.rec.takes = 0;
         }
         self.state.rec.was_live = live;
         let note_row = if self.state.song_mode && self.rec_live(Opt::Notes) {
@@ -1354,7 +1360,7 @@ impl App {
         if !r.armed || !(self.transport.playing() || r.count.is_some() || r.waiting) {
             return "Nothing is being recorded".into();
         }
-        let since = r.since;
+        let takes = r.takes;
         self.cancel_audio_replacement();
         self.smart_cancel();
         self.state.rec.held.clear();
@@ -1363,11 +1369,12 @@ impl App {
         self.state.rec.count = None;
         self.act(crate::app::Action::Stop);
         let mut undone = 0;
-        while since.is_some_and(|k| self.state.history.done() > k) && self.state.history.newest_done() == Some(RECORDED) {
+        while undone < takes && self.state.history.newest_done() == Some(RECORDED) {
             crate::history::undo(&mut self.state);
             undone += 1;
         }
         self.state.rec.since = None;
+        self.state.rec.takes = 0;
         self.state.piano.dirty = true;
         self.invalidate();
         match undone {
@@ -2361,6 +2368,28 @@ mod tests {
         assert!(app.state.rec.count.is_none(), "Stop ends it");
     }
 
+    /// Studio Song mode counts in on plain Play (even disarmed and with metronome off), showing the beats left in the LCD.
+    #[test]
+    fn studio_song_mode_counts_in_on_plain_play_without_arming_or_metronome() {
+        let mut app = app();
+        app.set_design(os_theme::design::Design::Lemon, false);
+        let mut c = Canvas::new(1710, 1011, 1.0).unwrap();
+        app.paint(&mut c, None);
+        assert!(app.state.studio);
+        app.state.song_mode = true;
+        crate::playlist::arr_mut(&mut app.state).clips.push(os_model::Clip::new(0, 384, 0, os_model::ClipSource::Pattern(1)));
+        if crate::metronome::on() { crate::metronome::toggle(); }
+        if !Opt::Precount.on() { Opt::Precount.toggle(); }
+        crate::record_lead::set_mode(false, true);
+        app.act(Action::Play);
+        let beats = precount_bars() * u32::from(app.state.project.bar().0);
+        assert_eq!(app.state.rec.count.as_ref().map(CountIn::left), Some(beats));
+        assert!(!app.state.rec.armed && !crate::metronome::on());
+        app.paint(&mut c, None);
+        app.act(Action::Stop);
+        assert!(app.state.rec.count.is_none());
+    }
+
     #[test]
     fn held_midi_note_crosses_the_count_in_and_joins_the_normal_take() {
         let mut app = app();
@@ -2473,6 +2502,23 @@ mod tests {
         assert_eq!(notes(&app), [(24, 72, 0)]);
         assert!(!app.transport.playing() && !app.state.rec.recording() && app.state.rec.armed);
         assert_eq!(app.state.history.newest_done(), Some(RECORDED), "the earlier take is still in the history");
+    }
+
+    #[test]
+    fn cancel_recording_undoes_the_take_when_history_is_full() {
+        let mut app = app();
+        let limit = usize::from(crate::prefs::number(&crate::prefs::MAX_UNDO_LEVELS));
+        let tempo = app.state.tempo;
+        for _ in 0..limit {
+            crate::history::record(&mut app.state, "Dummy", crate::history::Snap::Tempo(tempo));
+        }
+        assert_eq!(app.state.history.done(), limit);
+        app.toggle_record();
+        key(&mut app, KeyCode::KeyZ, true, 30.0, false);
+        key(&mut app, KeyCode::KeyZ, false, 100.0, false);
+        assert_eq!(notes(&app), [(24, 72, 0)]);
+        assert_eq!(app.cancel_recording(), "Recording canceled: 1 take undone");
+        assert!(notes(&app).is_empty());
     }
 
     /// Blend recorded notes: a second take keeps the notes it overlaps (spec §3).

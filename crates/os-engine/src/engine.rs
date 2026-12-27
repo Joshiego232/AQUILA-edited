@@ -1852,6 +1852,8 @@ pub struct Engine {
     out: Vec<f32>,
     varispeed: crate::varispeed::Varispeed,
     speed_ratio: f64,
+    practice: crate::practice::Practice,
+    practice_switch: Option<std::sync::Arc<crate::practice::Switch>>,
     out_pos: usize,
     pending_mix: Option<MixerTick>,
     device_callback_mix: bool,
@@ -1973,6 +1975,8 @@ pub struct Engine {
     capture_master_input: bool,
     /// The inserts whose sends to a track are kept apart from that track's own input: (the track, the inserts).
     capture_placed: Option<(usize, Vec<usize>)>,
+    /// True while diverted sends from placed inserts stay below `QUIET` during this tick.
+    placed_quiet: bool,
     capture_insert_output: bool,
     /// Plugin delay compensation: the pads not kept with the tracks, the head of the stream skipped, the values
     /// waiting for late audio (spec: audio/delay-compensation.md).
@@ -2728,9 +2732,11 @@ impl Engine {
                 let (beats, steps) = project.bar();
                 (beats.saturating_mul(steps), 16)
             }),
-            out: Vec::with_capacity(8192),
+            out: Vec::with_capacity(crate::practice::max_frames(rate) * 2),
             speed_ratio: project.varispeed_ratio(),
             varispeed: crate::varispeed::Varispeed::new(project.varispeed_ratio()),
+            practice: crate::practice::Practice::new(rate),
+            practice_switch: None,
             out_pos: 0,
             pending_mix: None,
             device_callback_mix: false,
@@ -2797,6 +2803,7 @@ impl Engine {
             record: None,
             capture_master_input: false,
             capture_placed: None,
+            placed_quiet: true,
             capture_insert_output: false,
             pdc,
             main_unity: main_volume == os_model::Project::MAIN_VOLUME_DEFAULT,
@@ -2834,6 +2841,11 @@ impl Engine {
     /// the next tick on; the tempo itself stays. An export never runs at half speed.
     pub fn set_half_speed(&mut self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         self.half = Some(flag);
+    }
+
+    /// Pitch-preserving practice speed and key shift for live playback (never affects plain exports).
+    pub fn set_practice(&mut self, switch: std::sync::Arc<crate::practice::Switch>) {
+        self.practice_switch = Some(switch);
     }
 
     /// Ticks of the count-in left to render (0: none, or over).
@@ -3656,6 +3668,7 @@ impl Engine {
         // Delay compensation starts afresh: empty pads, the head of the stream skipped again (spec:
         // audio/delay-compensation.md "AQUILA").
         self.pdc.restart();
+        self.practice.reset();
         self.device_outputs.restart();
         for t in &mut self.tracks {
             t.pad.clear();
@@ -3853,6 +3866,10 @@ impl Engine {
         for(row,p)in &mut old.mpe{if !self.mpe.iter().any(|v|v.0==*row){for b in p.shutdown(){old.inst_midi.push((*row,b));for &child in &old.channels[*row].stack{old.inst_midi.push((child,b));}}}}
 
         self.varispeed = std::mem::take(&mut old.varispeed);
+        self.practice_switch = self.practice_switch.take().or_else(|| old.practice_switch.take());
+        if old.practice.rate() == self.rate {
+            std::mem::swap(&mut self.practice, &mut old.practice);
+        }
         for (link,env) in &mut self.peak_links{if let Some((_,previous))=old.peak_links.iter().find(|(l,_)|l.source==link.source&&l.target==link.target){*env=*previous;}}
 
         self.looping = old.looping;
@@ -5013,6 +5030,7 @@ impl Engine {
         }
         self.params.slot_window = Some((part.offset, end));
         let song = if part.held { part.song } else { part.song.advanced(part.offset as u64, self.rate) };
+        self.placed_quiet = true;
         self.mix(len, &song);
         self.out.clear();
         self.out.extend_from_slice(&self.bus[0][..len * 2]);
@@ -5043,7 +5061,7 @@ impl Engine {
             };
             let limit = (TAIL_LIMIT_SECONDS * f64::from(self.rate) / self.clock.samples_per_tick()) as u64;
             let hardware_quiet = self.exporting || !self.device_outputs.sounding(&self.bus);
-            part.quiet &= quiet && hardware_quiet;
+            part.quiet &= quiet && self.placed_quiet && hardware_quiet;
             if end == part.len && ((part.quiet && !self.sampler_pending()) || part.tick >= self.end_tick + limit) {
                 self.tail_done = true;
             }
@@ -6492,6 +6510,7 @@ impl Engine {
             };
             send_mix_audio(&mut self.tracks[t], &buf, silent, frames, self.rate, &mut self.pad_buf, &mut add);
             if apart.is_some() {
+                self.placed_quiet &= placed.iter().all(|s| s.abs() < QUIET);
                 placed.resize(frames * 2, 0.0);
                 self.capture_mix_track(t, frames, &placed);
             }
@@ -7716,10 +7735,15 @@ fn schedule_controls_for(
                         if previous(play.from).is_some_and(|c|c.value>=64){
                             out.push((play.scaled_tick(play.origin+play.from as i64).max(0) as u64,os_model::target::channel(channel,ControlPoint::SUSTAIN),127));
                         }
-                        let end=play.from+play.len;
-                        if previous(end).is_some_and(|c|c.value>=64){
-                            let tick=(play.scaled_tick(play.origin+end as i64).max(0) as u64).min(play.starts_until);
-                            out.push((tick,os_model::target::channel(channel,ControlPoint::SUSTAIN),0));
+                        // A later placement can cut off the written pedal release.
+                        let end = play.from + play.len;
+                        let last = controls.iter().filter(|c| {
+                            let pos = u64::from(c.position);
+                            c.channel() == channel && c.param() == ControlPoint::SUSTAIN
+                                && pos < end && play.song_tick(pos) < play.starts_until
+                        }).max_by_key(|c| c.position);
+                        if last.is_some_and(|c| c.value >= 64) {
+                            out.push((play.starts_until, os_model::target::channel(channel, ControlPoint::SUSTAIN), 0));
                         }
                     }
                 }
@@ -9402,6 +9426,37 @@ mod tests {
         let high = render(&with_envelope(os_model::Envelope::PITCH, up));
         // An octave up while the note is held, falling back over the release: the 1.5 s tone ends sooner.
         assert!(last_sound(&plain) > 60_000 && last_sound(&high) + 8_000 < last_sound(&plain), "{} vs {}", last_sound(&plain), last_sound(&high));
+    }
+
+    #[test]
+    fn drawn_midi_curve_end_plays_in_the_same_bar_as_recorded_cc() {
+        for param in [ControlPoint::MODULATION, ControlPoint::BREATH, ControlPoint::EXPRESSION] {
+            let mut p = project(vec![], vec![
+                ControlPoint::new(360, 0, param, ControlPoint::RAMP | 80),
+                ControlPoint::new(408, 0, param, 0),
+            ]);
+            for mode in [PlayMode::Pattern(1), PlayMode::Song] {
+                assert_eq!(Engine::new(&p, &mut SampleLibrary::new(None), 48000, mode).end_tick(), 768);
+            }
+            p.patterns[0].length = Some(384);
+            assert_eq!(p.pattern_length(1), 384);
+        }
+    }
+
+    #[test]
+    fn overlapping_pattern_releases_pedal_at_takeover_before_the_original_release() {
+        let pattern = ClipSource::Pattern(1);
+        let mut next = os_model::Clip::new(96, 48, 0, pattern);
+        next.window = Some((216., 264.));
+        let mut p = song(vec![], vec![os_model::Clip::new(0, 384, 0, pattern), next]);
+        p.patterns[0].controls = vec![
+            ControlPoint::performance(24, 0, [0xb0, 64, 127]),
+            ControlPoint::performance(192, 0, [0xb0, 64, 0]),
+        ];
+        let pedal = os_model::target::channel(0, ControlPoint::SUSTAIN);
+        let mut events = schedule_controls(&p, PlayMode::Song);
+        events.sort_by_key(|e| e.0);
+        assert_eq!(events, [(24, pedal, 127), (96, pedal, 0)]);
     }
 
     #[test]
@@ -13045,6 +13100,46 @@ mod tests {
         let (silent_front, silent, _) = render(Some(0.), true);
         assert!(silent < 1e-6 && (silent_front - front).abs() < 1e-6, "a send at nothing is a sidechain only");
         assert!(render(Some(0.4), true).1 < 0.8 * own);
+    }
+
+    /// A placed insert's send no longer reaches the Master, so its effect tail still keeps rendering after the song ends.
+    #[test]
+    fn a_placed_inserts_effect_tail_keeps_rendering() {
+        use std::collections::VecDeque;
+        struct Echo(VecDeque<f32>);
+        impl crate::instrument::HostedEffect for Echo {
+            fn process_fx(&mut self, _: u32, left: &mut [f32], right: &mut [f32]) {
+                for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+                    let input = *l;
+                    self.0.push_back(input);
+                    let delayed = self.0.pop_front().unwrap_or(0.0);
+                    *l += delayed * 0.5;
+                    *r += delayed * 0.5;
+                }
+            }
+        }
+        let render = |placed: bool| {
+            let mut p = insert_project();
+            p.patterns[0].notes[0].length = 96;
+            let mut lib = SampleLibrary::default();
+            let mut e = Engine::new(&p, &mut lib, 48000, PlayMode::Pattern(1));
+            let delay = (e.frame_at_tick(e.end_tick()) as usize).max(24000);
+            e.set_effect(1, 0, std::sync::Arc::new(std::sync::Mutex::new(Echo(VecDeque::from(vec![0.0; delay])))));
+            if placed { e.capture_placed(0, vec![1]); }
+            e.set_track_capture(true);
+            let mut out = Vec::new();
+            while !e.render_ticks(64, &mut out) {}
+            let tracks = e.take_track_audio();
+            let end_frame = e.frame_at_tick(e.end_tick()) as usize;
+            let track = if placed { &tracks[1] } else { &tracks[0] };
+            let tail_peak = track.get(end_frame * 2..).unwrap_or(&[]).iter().fold(0f32, |m, v| m.max(v.abs()));
+            (track.len(), tail_peak, end_frame * 2)
+        };
+        let (plain_len, plain_tail, end_sample) = render(false);
+        let (placed_len, placed_tail, _) = render(true);
+        assert!(plain_len > end_sample && plain_tail > 0.01, "{plain_len} {end_sample} {plain_tail}");
+        assert_eq!(placed_len, plain_len);
+        assert!(placed_tail > 0.01, "tail was cut: {placed_tail}");
     }
 
     #[test]

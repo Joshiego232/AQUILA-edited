@@ -826,6 +826,17 @@ Keywords: detect sample tempo loop bpm stretch fit make it fit project tempo
 Ouvrez le menu d'un clip audio et choisissez Détecter le tempo de l'échantillon. La boîte de dialogue affiche le BPM détecté. Choisissez Oui pour définir le tempo du projet à cette valeur, ou Annuler pour garder le tempo actuel. Le changement de tempo soutient le projet Undo.
 Pour garder le tempo du projet et l'adapter au clip, utilisez les options Stretch / fit. Comparer l'ajustement automatique contre la mi-temps, le double temps, une source connue BPM, ou un nombre spécifié de barres ou de battements. Vérifiez le début et la fin de la boucle par rapport à la grille.
 
+### Pratiquer un morceau avec Split song
+<!-- article-id: Practice a song with Split song -->
+Keywords: split song page d'accueil piste stem séparation pratique vitesse tonalité ralentir accélérer transposer décompte count-in 1234 boucle loop this clip barre du haut règle
+Sur la page d'accueil vide, choisissez **Split song**. La même carte se trouve dans la feuille **+** au-dessus des en-têtes de pistes de la Playlist. Choisissez un fichier WAV, AIFF, FLAC, MP3, OGG ou M4A. AQUILA le place à la mesure 1 en mode Song, détecte son tempo et sa tonalité, règle le projet dessus et adapte le clip à la grille ; un premier temps en retard est décalé sur la grille sans couper l'anacrouse. La ligne d'état affiche le tempo et la tonalité détectés. **Stem separation** s'ouvre alors avec **4 stems**, **Assign to new Mixer tracks**, **Group Playlist tracks** et le clip source coupé déjà choisis. Sélectionnez les stems voulus et cliquez sur **Separate**. La première séparation à 4 stems télécharge le modèle de 166 Mo. L'import, le tempo et la tonalité forment une seule étape d'Undo.
+
+Les contrôles de pratique apparaissent dans la barre Studio après Split song. Ailleurs, cherchez **Practice speed and key** dans les fonctions (Ctrl+Shift+F) pour les afficher ou les masquer. La première paire règle la vitesse par pas de 5 % de 0.50x à 1.00x ; cliquez sur la valeur pour revenir à 1.00x. La seconde transpose d'un demi-ton de -6 st à +6 st ; cliquez sur la valeur pour revenir à 0 st. La hauteur reste la même quand la vitesse change. La lecture en mode Song et les deux exports de piste ci-dessous suivent ces réglages. Ouvrir ou commencer un autre projet les remet à 1.00x et 0 st. Les contrôles demandent une fenêtre assez large.
+
+Avec **Count-in (clicks only)** choisi dans le menu Recording lead-in (clic droit sur **1234**) ou **Count-in** activé dans Paramètres > Enregistrement, Play décompte 1 ou 2 mesures en mode Song dans Studio même quand rien n'est armé. La position attend et l'affichage montre les temps restants ; les clics sonnent même si le métronome est coupé ensuite. Stop annule le décompte. Désactivez le lead-in pour démarrer tout de suite.
+
+Dans la Playlist Studio, faites glisser dans la bande étroite du haut, au-dessus de la règle, pour dessiner une boucle. Faites glisser dans cette bande pour déplacer la boucle, ou sur ses bords pour la redimensionner. La partie basse de la règle place la position de lecture. Pour boucler un seul clip, faites un clic droit dessus et choisissez **Loop this clip** : pour les clips audio, il se trouve sous **Select & organize** ; les clips de motif et d'automatisation l'ont en haut du menu. Il règle la boucle sur la plage du clip, amène la tête de lecture au début du clip et passe en mode Song.
+
 ### Séparé provient d'un clip
 <!-- article-id: Separate stems from a clip -->
 Keywords: stem separation vocals drums bass other model download retry drum separation kick snare hi-hat toms ride crash
@@ -839,6 +850,13 @@ Le modèle facultatif DrumSep d’aufr33 et jarredou se télécharge séparémen
 
 Pour montrer ou cacher **Stem separation clip command**, ouvert **Paramètres > Visibilité > Playlist > Stem separation clip command**. Il est affiché par défaut et le réglage est enregistré par profil.
 Les tiges finies sont des fichiers audio séparés et des pistes Playlist. Conservez le dossier de données du projet avec la session lors du partage. Si la configuration échoue, choisissez à nouveau la séparation de Stem pour réessayer. Les détails sont écrits sur setup.log dans le dossier de séparation de Stem.
+
+### Exporter des stems, sans une piste, ou extraire le MIDI
+<!-- article-id: Export stems, minus a track, or extract MIDI -->
+Keywords: exporter stems sans cette piste playback backing track karaoké retirer piste extraire midi extract stem midi both audition dettato menu de piste
+Faites un clic droit sur un en-tête de piste de la Playlist et ouvrez **Export** pour trouver deux commandes. **Export stems...** prépare un export avec **Solo Playlist tracks** activé et WAV sélectionné. Il écrit un fichier WAV numéroté par piste audible de la Playlist, à partir de 01, dans un sous-dossier nommé d'après le fichier, terminé par **tracks**, à côté de l'export normal. Chaque fichier suit les insertions, envois, bus et Master de la piste, avec les états de contournement actuels des effets ; les clips muets et les pistes désactivées sont exclus. **Export minus this track...** prépare un seul mix WAV avec la piste Playlist cliquée coupée pour ce rendu seulement ; le projet garde ses états de mute et de solo. Son nom se termine par **- minus** et le nom de la piste. Les deux formulaires gardent Insert effects et Master effects activés, Tail sur Cut, et appliquent la vitesse et la tonalité de pratique si elles ne sont pas à 1.00x et 0 st. Changez le dossier, la plage ou le nom dans le formulaire d'export avant de lancer, comme d'habitude.
+
+Une fois qu'un clip audio a été extrait en MIDI, faites un clic droit sur l'en-tête de la piste de son clip audio d'origine et ouvrez **Stem / MIDI** pour choisir ce qui sonne : **Stem** joue l'audio seul, **MIDI** joue les pistes MIDI extraites seules, et **Both** les joue ensemble (l'état après l'extraction). Ce choix active ou désactive les pistes et peut être annulé par Undo. Le sous-menu n'apparaît que lorsque des pistes MIDI extraites existent pour cette piste audio. Utilisez **Extract MIDI...** dans le même menu de piste (ou **Audio processing > Extract MIDI** sur le clip) pour les créer ; le premier lancement propose Download & install (Dettato, jusqu'à 3 Go, connexion Internet requise ; fonctionne ensuite hors ligne). Il ajoute des pistes de motifs modifiables sous le clip, nommées d'après les parties détectées (par exemple Piano ou Drums), affectées à ML Pure Player et regroupées dans le Channel Rack. Le clip audio reste en place ; un seul Undo supprime l'extraction.
 
 ### Extrait MIDI d'un clip audio Playlist
 <!-- article-id: Extract MIDI from a Playlist audio clip -->
@@ -1867,6 +1885,20 @@ Ouvrir le navigateur > Téléchargement de plugins. Afficher ouvre des filtres p
 Cliquez sur l'étoile à côté d'un plugin pour l'enregistrer dans les favoris de téléchargement de votre profil. Ceux-ci sont séparés des favoris dans le sélectionneur de greffons installé. Plugin Downloads montre des paquets vérifiés pour votre plateforme. Cliquez sur la flèche de téléchargement pour obtenir l'installateur ou l'archive officiel directement. Utilisez la catégorie des suites Plugin pour parcourir les paquets. Compléter l'installation ou extraire l'archive du plugin, puis cliquez sur Scan Plugins.
 
 Les téléchargements directs sont vérifiés par rapport au total de contrôle du catalogue avant l'ouverture. Annuler arrête le téléchargement actuel. Les téléchargements ouvrent le dossier de paquetage. Cacher les contrôles de découverte sous Paramètres > Visibilité > Navigateur > Plugin Téléchargements de filtres et favoris. Les cacher montre le navigateur de catégorie non filtré et préserve vos favoris et vos choix sauvegardés. Cacher l'onglet entier ne supprime aucun plugin installé.
+
+### Jouer avec les plugins d’autres auteurs fournis avec AQUILA
+<!-- article-id: Play the plug-ins by others that come with AQUILA -->
+Keywords: plugins fournis inclus gratuits open source synthétiseurs effets CLAP VST3 licence crédits
+
+AQUILA apporte des plugins gratuits et open source faits par d’autres : synthétiseurs, réverbérations, délais, compresseurs, égaliseurs, outils pour guitare et plus encore. Ils se trouvent dans le sélecteur de plugins, parmi ceux d’AQUILA. Cherchez-les par leur nom, par leur auteur ou par ce qu’ils font.
+
+La première fois que vous en ajoutez un, AQUILA le décompresse dans votre profil, ce qui prend un instant. Rien n’est installé ailleurs et rien n’est à télécharger. Si vous avez installé votre propre copie, AQUILA utilise celle-ci.
+
+Chacun est la version de son auteur, inchangée, sous sa propre licence. **Help**, dans la fenêtre du plugin, ouvre sa page. Les crédits fournis avec AQUILA nomment tous les auteurs, licences et sources.
+
+Un morceau qui les utilise s’ouvre sur tout ordinateur avec AQUILA. Pour ne voir que ceux d’AQUILA et ceux que vous avez installés, désactivez **Settings > Plugins > Show the plug-ins by others that come with AQUILA**.
+
+Related: Find installed plugins | Discover free plugins | Host VST3, VST2, CLAP and built-in plugins
 
 ### Parcourez les échantillons, les favoris et le Pack Starter
 <!-- article-id: Browse samples, favorites and the Starter Pack -->

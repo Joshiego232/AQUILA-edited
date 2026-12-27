@@ -109,9 +109,15 @@ fn side(x: &[f32], sign: f32, peak: f32) -> Option<f32> {
         if near * 4 <= same {
             return Some(usual);
         }
+        // A wavering level must cover at least 2% of the samples at or over it, so a limiter's rare flat tops do not trip it.
+        let level = flat[0] - 2.0 * peak * w;
+        let at_or_over = x.iter().filter(|v| **v * sign >= level).count();
+        if flat.len() * 50 < at_or_over {
+            continue;
+        }
         // A wider waver that finds many more of them is nearer to the truth.
         if best.is_none_or(|b| flat.len() * 4 > b.0 * 5) {
-            best = Some((flat.len(), flat[0] - 2.0 * peak * w));
+            best = Some((flat.len(), level));
         }
     }
     best.map(|b| b.1)
@@ -345,6 +351,7 @@ fn join(x: &[f32], i: usize, j: usize, two: [&[f32]; 2], out: &mut Vec<(usize, f
 }
 
 /// Restores the clipped samples of frames `a..=b` of the channels `ch` at `rate`, channel `c` cut at `cuts[c]`.
+/// A clipped run that crosses `a` or `b` is restored whole per channel so no step is left at the edge.
 /// Returns how many there were; the others are not touched.
 pub fn restore(
     ch: &mut [Vec<f32>],
@@ -359,10 +366,23 @@ pub fn restore(
     let around = 2 * n;
     let mut work: Vec<Stretch> = Vec::new();
     for (c, (x, cut)) in ch.iter().zip(cuts).enumerate() {
-        work.extend(stretches(c, &x[a..=b], *cut, around, 32 * n).into_iter().map(|s| Stretch {
+        let (mut lo, mut hi) = (a, b);
+        if cut.hit(x[lo]) {
+            let sign = x[lo].signum();
+            while lo > 0 && cut.hit(x[lo - 1]) && x[lo - 1].signum() == sign {
+                lo -= 1;
+            }
+        }
+        if cut.hit(x[hi]) {
+            let sign = x[hi].signum();
+            while hi + 1 < x.len() && cut.hit(x[hi + 1]) && x[hi + 1].signum() == sign {
+                hi += 1;
+            }
+        }
+        work.extend(stretches(c, &x[lo..=hi], *cut, around, 32 * n).into_iter().map(|s| Stretch {
             ch: c,
-            from: s.from + a,
-            to: s.to + a,
+            from: s.from + lo,
+            to: s.to + lo,
         }));
     }
     // The longest first, so that no thread is left alone with one at the end.
@@ -553,6 +573,38 @@ mod tests {
         for short in [&[][..], &[0.5], &[0.1, 0.5, 0.5, 0.5, 0.1]] {
             assert_eq!(find(&[short]), [Ceiling::NONE]);
         }
+        // A long mix pushed hard into a look-ahead limiter has rare flat crests but is not clipped.
+        let mut rng = Rng::new(7);
+        let len = RATE as usize * 60;
+        let freqs = [110.0, 146.83, 196.0, 246.94, 329.63, 440.0];
+        let mut raw = vec![0.0f32; len];
+        let mut env = 0.0f32;
+        for (i, s) in raw.iter_mut().enumerate() {
+            let t = i as f64 / f64::from(RATE);
+            let mut v = 0.0f64;
+            for (k, &f) in freqs.iter().enumerate() {
+                v += (std::f64::consts::TAU * f * (1.0 + 0.002 * (t * (0.3 + k as f64 * 0.1)).sin()) * t).sin()
+                    * (0.5 + 0.5 * (t * (0.7 + k as f64 * 0.23)).sin());
+            }
+            v = v / freqs.len() as f64 + rng.gauss() * 0.04;
+            *s = v as f32;
+            env = env.max(s.abs());
+        }
+        let norm = env.max(1e-6);
+        let look = 64usize;
+        for db in [6.0f32, 9.0, 12.0] {
+            let drive = 10f32.powf(db / 20.0) / norm;
+            let ceil = 0.98f32;
+            let mut gain = 1.0f32;
+            let mut limited = Vec::with_capacity(len);
+            for i in 0..len {
+                let peak = raw[i..(i + look).min(len)].iter().fold(0.0f32, |m, v| m.max((v * drive).abs()));
+                let want = if peak > ceil { ceil / peak } else { 1.0 };
+                gain = if want < gain { want } else { gain + (want - gain) * 0.002 };
+                limited.push((raw[i] * drive * gain).clamp(-ceil, ceil));
+            }
+            assert_eq!(find(&[&limited]), [Ceiling::NONE], "limited +{db} dB");
+        }
     }
 
     #[test]
@@ -572,6 +624,27 @@ mod tests {
         let mut whole = vec![x.clone()];
         restore(&mut whole, 0, x.len() - 1, RATE, &cuts[..1], &Progress::default()).unwrap();
         assert!(ser(&whole[0][a..=b], &ch[0][a..=b]) > 25.0);
+        // A selection ending in the middle of a clipped run keeps that run whole so no step appears at `b`.
+        let m = music(3.0, RATE);
+        let (mx, mlevel) = cut(&m, -6.0);
+        let mcuts = find(&[&mx]);
+        let mut i = RATE as usize;
+        let mid = loop {
+            while i < mx.len() && !mcuts[0].hit(mx[i]) { i += 1; }
+            let start = i;
+            let sign = mx[start].signum();
+            while i < mx.len() && mcuts[0].hit(mx[i]) && mx[i].signum() == sign { i += 1; }
+            if i - start >= 12 { break (start, i, start + (i - start) / 2); }
+        };
+        let (rs, re, edge) = mid;
+        assert!(mx[edge].abs() >= mlevel);
+        let mut part = vec![mx.clone()];
+        let mut full = vec![mx.clone()];
+        restore(&mut part, rs.saturating_sub(200), edge, RATE, &mcuts, &Progress::default()).unwrap();
+        restore(&mut full, 0, mx.len() - 1, RATE, &mcuts, &Progress::default()).unwrap();
+        let max_inner = (rs..re - 1).map(|k| (full[0][k + 1] - full[0][k]).abs()).fold(0.0f32, f32::max);
+        let step = (part[0][edge + 1] - part[0][edge]).abs();
+        assert!(step <= max_inner + 1e-4, "edge step {step} > max inner step {max_inner}");
     }
 
     #[test]

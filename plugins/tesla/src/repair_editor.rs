@@ -25,6 +25,14 @@ type Repaired = (repair::Work, repair::Made);
 impl Drop for Logic {
     /// What was only being tried out does not play on without its window.
     fn drop(&mut self) {
+        if let Some(link) = self.shared.cleanup_link.lock().unwrap().clone() {
+            if link.applied.load(Ordering::Acquire) {
+                let applied = *link.applied_version.lock().unwrap();
+                let same = applied == Some(self.doc(|d| d.version));
+                link.unchanged_on_close.store(same, Ordering::Release);
+            }
+            link.window_open.store(false, Ordering::Release);
+        }
         self.repair_close();
     }
 }
@@ -39,6 +47,7 @@ impl Logic {
     fn repair_linked(&mut self) {
         use crate::cleanup_link::Tool;
         let Some(link) = self.link() else { return };
+        link.window_open.store(true, Ordering::Release);
         let tool = *link.tool.lock().unwrap();
         if let Some(Tool::Menu(tool)) = tool {
             self.run_tool(tool);
@@ -317,6 +326,7 @@ impl Logic {
         if link.applied.load(Ordering::Acquire) {
             // The clip has it: the document gets it too.
             self.repair_commit(made);
+            *link.applied_version.lock().unwrap() = Some(self.doc(|d| d.version));
             self.hint = link.message();
         } else if self.view.repair.is_some() {
             self.repair_fail(link.message());
@@ -681,7 +691,7 @@ mod repair_tests {
     fn a_clip_sent_for_a_tool_opens_at_it() {
         use crate::cleanup_link::Tool;
         let (_, original) = take(1.0);
-        for tool in [Tool::Declip, Tool::Declick, Tool::Menu(ToolCmd::Equalize), Tool::Menu(ToolCmd::VocalIsolate)] {
+        for tool in [Tool::Declip, Tool::Declick, Tool::Menu(ToolCmd::Equalize), Tool::Menu(ToolCmd::VocalIsolate), Tool::Menu(ToolCmd::Reverb), Tool::Menu(ToolCmd::Stretch)] {
             let (id, link) = crate::cleanup_link::create();
             *link.tool.lock().unwrap() = Some(tool);
             let saved = state::Saved { sample: (*original).clone(), ..Default::default() };
@@ -692,14 +702,24 @@ mod repair_tests {
             let mut l = Logic::new(params);
             paint(&mut l);
             let on = l.view.repair.as_ref().map(|p| (p.set.declip, p.set.declick));
-            let amp = l.view.amp.as_ref().map(|a| (a.eq.is_some(), a.voice.is_some()));
+            let amp = l.view.amp.as_ref().map(|a| (a.eq.is_some(), a.voice.is_some(), a.reverb.is_some(), a.stretch.is_some()));
             let wanted = match tool {
                 Tool::Declip => (Some((true, false)), None),
                 Tool::Declick => (Some((false, true)), None),
-                Tool::Menu(t) => (None, Some((t == ToolCmd::Equalize, t == ToolCmd::VocalIsolate))),
+                Tool::Menu(t) => (None, Some((t == ToolCmd::Equalize, t == ToolCmd::VocalIsolate, t == ToolCmd::Reverb, t == ToolCmd::Stretch))),
             };
             assert_eq!((on, amp), wanted, "{tool:?}");
-            l.view.amp = None;
+            if tool == Tool::Menu(ToolCmd::Reverb) {
+                assert!(!l.view.amp.as_ref().unwrap().reverb.as_ref().unwrap().tail);
+                l.close_amp(true);
+                assert_eq!(l.doc(|d| d.frames()), original.frames());
+            } else if tool == Tool::Menu(ToolCmd::Stretch) {
+                l.set_amp_value(AmpCtl::Time, 0.5);
+                assert_eq!(l.view.amp.as_ref().unwrap().stretch.as_ref().unwrap().time, 0.0);
+                l.view.amp = None;
+            } else {
+                l.view.amp = None;
+            }
             l.return_to_track(None);
             assert!(link.request.lock().unwrap().is_some(), "{tool:?} has a way back");
         }
