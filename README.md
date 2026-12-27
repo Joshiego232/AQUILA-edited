@@ -60,19 +60,17 @@ Tips pay for the tools AQUILA is developed with. They go to AQUILA's development
 
 ## New in this version
 
-- **Six instruments** made by synthesis: ML Analog, ML Keys, ML Organ, ML Pluck, ML Mallet and ML Drum Synth.
-- **Six effects**: ML Gate, ML Bus Comp, ML Saturator, ML Low End, ML Width and ML Rotor.
-- **155 effect chains** in the effect picker, for voices, drums, basses, guitars, pianos, strings, synths, whole mixes and masters. They use only effects that come with AQUILA.
-- **Audio repair** from a clip's menu: rebuild clipped peaks, redraw clicks, turn down noise and room echo.
-- **Function search** (Ctrl+Shift+F, or Cmd+Shift+F on a Mac) finds and runs anything AQUILA can do.
-- **A cleaner mixer** is what you see first. The other looks are one choice away.
-- **VST3 instruments and strict CLAP plug-ins** play without closing AQUILA.
-- **Stem separation** works inside AQUILA, without Python: vocals, drums, bass and instruments, or six stems with guitar and piano.
-- **Immersive mix.** Place the mixer's buses around the listener, then export an ADM BWF master or a stereo file for headphones.
+- **Karaoke with Autotune.** Drop a song: AQUILA takes the singer out, shows the words and the notes to sing, and gives your voice back in tune a few milliseconds later. At the end you get points, and an ordinary song to go on with.
+- **ML Denoise** takes the noise of the room from a voice, with one fader and no delay. Every vocal chain begins with it.
+- **ML Pedals**: plug in a guitar or a bass and play. Six amplifiers, four cabinets, a tuner and pedals, all computed, and 24 rigs to start from.
+- **Match.** ML Reference measures your mix against a song you love, then brings its balance, width and loudness as close to it as you want.
+- **Loops follow the song** in tempo and key as you drop them. The first loop of an empty song gives it its own.
+- **Split song** on the start page: vocals, drums, bass and instruments on tracks of their own, to practise slower or in another key, and the notes of each as MIDI.
+- **78 free plug-ins by others** come along: synthesizers, computed pianos, reverbs, compressors, guitar tools. They wait in the picker, credited and licensed.
 
 <p>
-  <img src="docs/assets/aquila/effect-chains.png" width="49%" alt="Effect chains in the effect picker">
-  <img src="docs/assets/aquila/immersive-mix.png" width="49%" alt="The immersive mix: buses placed around the listener">
+  <img src="docs/assets/aquila/karaoke.png" width="49%" alt="Karaoke: the notes to sing, the voice that meets them and the words">
+  <img src="docs/assets/aquila/pedals.png" width="49%" alt="ML Pedals: an amplifier, a cabinet and seven pedals">
 </p>
 
 ## Features
@@ -104,6 +102,7 @@ Tips pay for the tools AQUILA is developed with. They go to AQUILA's development
 - **Mixer input recording** into the arrangement, with take lanes and **comping** to build the best take from several passes.
 - **Time stretching and audio warping** to fit loops and recordings to the project tempo.
 - **Tesla audio editor** for detailed editing: fades, gain, time stretch and pitch shift, and repair of clipping, clicks, noise and reverb.
+- **Karaoke**: sing over any song with the singer taken out, words in time (`.lrc` or pasted) and your voice in tune as you sing.
 - **Vocal tools**: vocal tuning, vocal alignment, and **stem separation** on your computer, without Python (the model is a download of 136 or 166 MB).
 - **ARA** support for plugins such as Melodyne that edit audio directly in the project.
 
@@ -180,10 +179,10 @@ Every AQUILA install includes these, with no extra downloads.
 | --- | --- |
 | Channel strips | ML Vocals, ML Guitars, ML Drum Mix |
 | EQ and filters | ML EQ (with dynamic EQ and analyzer), ML Filter, Lemon Filter, ML Spacer, ML Low End (octave and harmonics for basses), ML Split (multiband crossover) |
-| Dynamics | ML Gate (with side chain), ML Bus Comp, ML 11766 (FET), ML LA2AA (optical), ML Press, ML Limiter, ML OTT, ML Transient Processor, ML Soft Clipper, ML De-Esser, Spectral Duck |
+| Dynamics | ML Denoise (noise suppressor), ML Gate (with side chain), ML Bus Comp, ML 11766 (FET), ML LA2AA (optical), ML Press, ML Limiter, ML OTT, ML Transient Processor, ML Soft Clipper, ML De-Esser, Spectral Duck |
 | Space | ML Reverb, ML Hall, ML Space (impulse responses), ML Delay, ML Multiband Delay, ML Orbit (8D) |
 | Modulation | ML Chorus, ML Rotor (turning speaker), Lemon Flanger, Lemon Phaser, ML Vocoder, Lemon Vocoder, ML Time Shaper, ML Riser |
-| Distortion | ML Tape, ML Saturator, ML Fast Distortion, ML Amp, ML Waveshaper, ML 12 Bit FX |
+| Distortion | ML Pedals (guitar and bass rig), ML Tape, ML Saturator, ML Fast Distortion, ML Amp (captures), ML Waveshaper, ML 12 Bit FX |
 | Pitch | ML Vocal Tune, ML Pitch Shift, ML Frequency Shift |
 | Stereo and utility | ML Patch (effects joined freely), ML Width (wide, and the same in mono), ML Stereo Enhancer, ML Stereo Shaper, ML Balance, ML Gain, ML Phase, Lemon Peak Controller, Lemon Formula Controller |
 | Listening and editing | ML Meter, ML Reference (A/B against a reference song), Lemon Drop (spectrum and waveform view), ML Tesla (audio editor), ML Video Player |
@@ -191,7 +190,7 @@ Every AQUILA install includes these, with no extra downloads.
 
 ### By others
 
-When built with `packaging/plugins/plugins.json`, AQUILA also packs 62 free, open-source CLAP and VST3 plug-in projects beside the program (synthesizers, pianos, organs, reverbs, delays, compressors, equalizers, distortion pedals, spectral and utility effects). Each sits packed until first use, then unpacks into your profile; any copy you installed yourself takes precedence. Every maker, source address and licence is listed in [CREDITS.md](CREDITS.md).
+When built with `packaging/plugins/plugins.json`, AQUILA also packs 78 free, open-source CLAP and VST3 plug-in projects beside the program (74 on Linux) (synthesizers, pianos, organs, reverbs, delays, compressors, equalizers, distortion pedals, spectral and utility effects). Each sits packed until first use, then unpacks into your profile; any copy you installed yourself takes precedence. Every maker, source address and licence is listed in [CREDITS.md](CREDITS.md).
 
 ## System requirements
 

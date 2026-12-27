@@ -3,6 +3,25 @@
   "intro": "What changed in AQUILA, and the recorded history of the Michael Lane edition it builds on, from 28 October 2026. Related iterations are grouped into user-facing changes. Dates describe development; public build numbers identify published milestones. Upstream development predates this edition.",
   "sections": [
     {
+      "date": "2026-12-27",
+      "title": "AQUILA · karaoke with Autotune, a noise suppressor, a guitar rig, Match and 78 free plug-ins",
+      "changes": [
+        "Karaoke with Autotune. Choose Karaoke on the start page, or search functions for it. AQUILA takes the singer out of a song, shows the notes to sing and the words, and sends your voice back in tune past the mixer, a few milliseconds after you sing it; the time is measured and shown. It measures how much of your loudspeakers the microphone hears and keeps your voice below the point where it would howl. Pasted words find their place in the song by themselves, .lrc files open and save, and you get points at the end. Leaving it leaves an ordinary song, with your voice on a track of its own.",
+        "ML Denoise takes the noise of the room from a voice with one fader. It learns the noise while nobody sings, adds no delay, and stands first in all 47 vocal chains.",
+        "ML Pedals is a guitar and bass rig that sounds at once: a tuner, a gate, a compressor and a drive, six amplifiers, four cabinets with a microphone to move, then chorus, phaser or tremolo, echo and room. It is computed from end to end and comes with 24 rigs of the same loudness.",
+        "Match, a page of ML Reference: press Measure my mix, and it brings the balance, the width and the loudness of your mix as close to a song you love as you want, with the two compared at the same loudness.",
+        "A loop dropped into the arrangement takes the song's tempo and, where the song has one, its key. The first loop of an empty song gives it its own. Settings › General › Samples and bouncing turns it off.",
+        "Split song, on the start page: vocals, drums, bass and instruments on tracks and mixer inserts of their own, in time with the grid. Practise slower or in another key, and extract the notes of a stem as MIDI. Export stems, or the song minus one track, with the speed and key you practise in.",
+        "78 free plug-ins by others come with AQUILA, 74 of them on Linux too: synthesizers, computed pianos, reverbs, delays, compressors, distortions and guitar tools. They stand in the plug-in picker, each with its author, licence and source in the credits.",
+        "The microphone is opened with blocks as short as the output's, so you hear yourself sooner while recording.",
+        "ML Analog, ML Keys, ML Organ, ML Pluck, ML Mallet, ML Drum Synth and other built-in instruments keep their sound in songs saved without the window, from the control socket or a script.",
+        "Cloned, moved, cut and merged tracks and clips keep their instrument, groups, fades, loops and automation. Pitched, reversed and chopped clips keep playing what they played. Sustain pedals, tempo changes and markers come out right in MIDI and WAV exports.",
+        "Studio starts on the pointer tool, follows the track you click, and gives dropped audio a mixer insert of its own. Export starts on the whole song and shows you the finished file.",
+        "A new installation starts in the computer's language, and the modern mixer, its equalizer and Match speak all ten languages.",
+        "A heart beside the star in the toolbar opens AQUILA's page on Ko-fi. Tips pay for the tools it is made with."
+      ]
+    },
+    {
       "date": "2026-12-26",
       "title": "AQUILA · six instruments, six effects, 155 chains, audio repair and function search",
       "changes": [

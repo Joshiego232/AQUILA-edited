@@ -1712,3 +1712,15 @@ Richiesta dell'owner: "cerca plugin open source con licenza adatta e integrali n
 - **`set_channel` con `sample_path`:** il campionatore ora segue il file. Prima il salvataggio rimetteva quello vecchio.
 - **Prove:** `linked_instruments_save_wrapped_and_reopen`, `instruments_saved_by_name_alone_play_again`, `a_moved_sample_is_saved_where_it_is_now`.
 - **Resta, senza finestra:** ML MIDI Out, ML Arcade e ML Patch non ripartono alla riapertura; nel file ci sono, e nella finestra suonano. `write_in` ignora l'errore di `store_hosted`: se un plug-in non dà le sue impostazioni, il salvataggio perde quelle di tutti gli altri (la finestra usa `store_for_save`).
+
+## 41. Versione grande: karaoke, ML Denoise, ML Pedals, Match, loop, 78 plug-in — 27 dicembre 2026
+Da `5bff4410` in poi lavora una sola sessione. Tutto è nel ramo `prova/ricerca-declipper` della cartella di lavoro `catene-vocali/codice`.
+
+- **Karaoke** (`crates/os-app/src/stage.rs`, `Action::Stage`): la schermata copre la finestra (`views::paint` disegna solo lei). La voce non passa dal mixer: `os_session::live_voice` prende il blocco del microfono in `capture::take_in` e lo somma all'uscita in `device.rs` (`Mix::block_at`), con ML Denoise, taglio dei fischi, SnapTune, compressore, eco e sala. Mentre si canta i buffer sono al massimo 128 (`audio_cfg::short`). Il numero accanto al microfono è misurato con i tempi dei due dispositivi.
+- **Fischio (Larsen):** con l'autotune nel giro non è un tono puro, quindi un filtro da solo non basta. `live_voice::Room` misura quanto della cassa arriva al microfono nei momenti in cui nessuno canta e tiene il ritorno 12 dB sotto il limite; se un suono resta fermo per quasi un secondo, abbassa la voce per 90 ms e guarda se il microfono la segue.
+- **Parole** (`os_model::lyrics`, campo `Timeline::lyrics`): `.lrc` letto e scritto; il testo senza tempi si dispone da solo sulle frasi del cantante (`lyrics::place`). Annulla passa da `Snap::Scoring`.
+- **ML Denoise** (`plugins/aquila-fx/src/denoise.rs`): nessun ritardo. Il rumore si impara solo quando nessuno canta, e lo dice l'intonazione (autocorrelazione), non lo spettro. È il primo effetto delle 47 catene vocali; il passo `Gate` delle ricette non c'è più, si chiama `Hush`.
+- **ML Pedals** (`pedals.rs`): 32 campioni di ritardo (sovracampionamento). I 24 suoni sono pareggiati da `the_rigs_are_as_loud_as_each_other`: se si tocca il suono, rifare i valori `level`.
+- **Loop:** `loop_fit.rs` e `loop_key.rs`; nelle prove l'adattamento automatico è spento (`FIT_DROPS`).
+- **Plug-in di altri:** 78 progetti, 74 su Linux. `collect.py check` ora chiede solo Mac e Windows. Lasciati fuori: grm-guitar e ampforge (cercano aggiornamenti in rete), ami-sampler (campioni di dischi commerciali), crunchy (caratteri Futura), penare (carattere senza licenza), kiss-of-shame (183 MB).
+- **Provato e lasciato fuori:** voce principale e cori separati. Il modello KARA_2 divide bene un coro da una voce (16 dB) e fallisce con le voci raddoppiate; senza modello si guadagnano 3–8 dB.

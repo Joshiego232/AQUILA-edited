@@ -204,7 +204,8 @@ fn pictures() {
     let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
     let Some(dir) = std::env::var_os("OS_SHOT_DIR").map(PathBuf::from) else { return };
     let save = |app: &mut App, name: &str| {
-        let mut canvas = Canvas::new(2880, 1800, 2.0).unwrap();
+        // As wide to their height as the other pictures of the project's page.
+        let mut canvas = Canvas::new(2880, 1702, 2.0).unwrap();
         app.paint(&mut canvas, None);
         canvas.pixmap.save_png(dir.join(name)).unwrap();
     };
@@ -214,8 +215,11 @@ fn pictures() {
     save(&mut app, "stage-1-empty.png");
     app.act(Action::Stage(Act::Open));
     let (mut app, _, _dir) = on_stage();
+    app.state.project.channels[0].name = Some("Tomorrow evening".into());
+    if let Some(stage) = app.state.stage.as_mut() && let Some(input) = stage.microphone.as_mut() { input.device = "USB microphone".into(); }
+    if let Some(insert) = app.state.stage.as_ref().and_then(|stage| stage.insert) && let Some(input) = app.state.mixer.recording.inputs.get_mut(&insert) { input.device = "USB microphone".into(); }
     save(&mut app, "stage-2-no-words.png");
-    crate::dialog::text::clipboard_set("Volevo te\nRimani qui con me stasera e raccontami che cosa hai visto\nDomani sera\nIo ti aspetto\n");
+    crate::dialog::text::clipboard_set("I was waiting\nStay a little longer and tell me what you saw tonight\nTomorrow evening\nI will be here\n");
     app.act(Action::Stage(Act::Paste));
     let ppq = f64::from(app.state.project.ppq);
     app.transport.pretend_at(5.0 * 2.0 * ppq, true);

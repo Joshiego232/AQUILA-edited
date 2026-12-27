@@ -14,14 +14,14 @@ Initialized controls	Contrôles initialisés	Controles inicializados	Initialisie
 Factory	D’usine	De fábrica	Werkspresets	De fábrica	Di fabbrica	팩토리	ファクトリー	出厂预设
 Back to folders	Retour aux dossiers	Volver a las carpetas	Zurück zu den Ordnern	Voltar às pastas	Torna alle cartelle	폴더로 돌아가기	フォルダーに戻る	返回文件夹
 Back to parent folder	Dossier parent	Volver a la carpeta superior	Übergeordneten Ordner öffnen	Voltar à pasta superior	Torna alla cartella superiore	상위 폴더로 돌아가기	親フォルダーに戻る	返回上一级文件夹
-Searching samples...	Recherche d’échantillons…	Buscando muestras…	Samples werden gesucht…	Buscando amostras…	Ricerca dei campioni…	샘플 검색 중…	サンプルを検索中…	正在搜索采样…
+Searching samples...	Recherche d’échantillons…	Buscando muestras…	Samples werden gesucht…	Buscando amostras…	Ricerca dei sample…	샘플 검색 중…	サンプルを検索中…	正在搜索采样…
 No matches	Aucun résultat	No hay coincidencias	Keine Treffer	Nenhum resultado	Nessun risultato	검색 결과 없음	一致する項目がありません	没有匹配项
 Load a plugin to browse parameters	Chargez un plugin pour afficher ses paramètres	Carga un plugin para ver sus parámetros	Plug-in laden, um seine Parameter anzuzeigen	Carregue um plugin para ver seus parâmetros	Carica un plugin per visualizzarne i parametri	파라미터를 보려면 플러그인을 불러오세요	パラメーターを表示するにはプラグインを読み込んでください	加载插件以浏览参数
 No favorites yet	Aucun favori pour le moment	Todavía no hay favoritos	Noch keine Favoriten	Nenhum favorito ainda	Ancora nessun preferito	즐겨찾기가 비어 있습니다	お気に入りはまだありません	暂无收藏
 Right-click an item to add it here	Faites un clic droit sur un élément pour l’ajouter ici	Haz clic derecho en un elemento para añadirlo aquí	Per Rechtsklick einen Eintrag hier hinzufügen	Clique com o botão direito em um item para adicioná-lo aqui	Fai clic destro su un elemento per aggiungerlo qui	항목을 우클릭하여 여기에 추가하세요	項目を右クリックしてここに追加します	右键单击项目即可添加到此处
 No items yet	Aucun élément pour le moment	Todavía no hay elementos	Noch keine Einträge	Nenhum item ainda	Ancora nessun elemento	항목이 없습니다	項目はまだありません	暂无项目
-No samples yet	Aucun échantillon pour le moment	Todavía no hay muestras	Noch keine Samples	Nenhuma amostra ainda	Ancora nessun campione	샘플이 없습니다	サンプルはまだありません	暂无采样
-Search samples...	Rechercher des échantillons…	Buscar muestras…	Samples suchen…	Buscar amostras…	Cerca campioni…	샘플 검색…	サンプルを検索…	搜索采样…
+No samples yet	Aucun échantillon pour le moment	Todavía no hay muestras	Noch keine Samples	Nenhuma amostra ainda	Ancora nessun sample	샘플이 없습니다	サンプルはまだありません	暂无采样
+Search samples...	Rechercher des échantillons…	Buscar muestras…	Samples suchen…	Buscar amostras…	Cerca sample…	샘플 검색…	サンプルを検索…	搜索采样…
 Search parameters...	Rechercher des paramètres…	Buscar parámetros…	Parameter suchen…	Buscar parâmetros…	Cerca parametri…	파라미터 검색…	パラメーターを検索…	搜索参数…
 Search themes or authors...	Rechercher des thèmes ou des auteurs…	Buscar temas o autores…	Designs oder Autoren suchen…	Buscar temas ou autores…	Cerca temi o autori…	테마 또는 제작자 검색…	テーマや作者を検索…	搜索主题或作者…
 Search plugins...	Rechercher des plugins…	Buscar plugins…	Plug-ins suchen…	Buscar plugins…	Cerca plugin…	플러그인 검색…	プラグインを検索…	搜索插件…
@@ -87,7 +87,7 @@ Download	Télécharger	Descargar	Download	Baixar	Scarica	다운로드	ダウン�
 Recent	Récents	Recientes	Zuletzt verwendet	Recentes	Recenti	최근 항목	最近使った項目	最近使用
 Collections	Collections	Colecciones	Sammlungen	Coleções	Raccolte	컬렉션	コレクション	集合
 Create a collection	Créer une collection	Crear una colección	Sammlung erstellen	Criar uma coleção	Crea una raccolta	컬렉션 만들기	コレクションを作成	创建集合
-Samples	Échantillons	Muestras	Samples	Amostras	Campioni	샘플	サンプル	采样
+Samples	Échantillons	Muestras	Samples	Amostras	Sample	샘플	サンプル	采样
 Parameters	Paramètres	Parámetros	Parameter	Parâmetros	Parametri	파라미터	パラメーター	参数
 Themes	Thèmes	Temas	Designs	Temas	Temi	테마	テーマ	主题
 Search folders	Dossiers de recherche	Carpetas de búsqueda	Suchordner	Pastas de busca	Cartelle di ricerca	검색 폴더	検索フォルダー	搜索文件夹
@@ -141,7 +141,7 @@ Reset practice speed (1.00x)	Réinitialiser la vitesse de pratique (1.00x)	Resta
 Speed up 5%	Accélérer de 5 %	Subir la velocidad un 5 %	5 % schneller	Acelerar 5 %	Accelera del 5%	5% 빠르게	5% 速くする	加快 5%
 Transpose down 1 semitone	Transposer d’un demi-ton vers le bas	Bajar 1 semitono	1 Halbton tiefer	Abaixar 1 semitom	Trasponi di 1 semitono in basso	1반음 내리기	1半音下げる	降低 1 个半音
 Reset practice key (0 st)	Réinitialiser la tonalité de pratique (0 st)	Restablecer la tonalidad de práctica (0 st)	Übungstonart zurücksetzen (0 st)	Redefinir a tonalidade de prática (0 st)	Reimposta la tonalità di pratica (0 st)	연습 키 초기화 (0 st)	練習キーをリセット (0 st)	重置练习调性 (0 st)
-Transpose up 1 semitone	Transposer d’un demi-ton vers le haut	Subir 1 semitono	1 Halbton höher	Subir 1 semitom	Trasponi di 1 semitone in alto	1반음 올리기	1半音上げる	升高 1 个半音
+Transpose up 1 semitone	Transposer d’un demi-ton vers le haut	Subir 1 semitono	1 Halbton höher	Subir 1 semitom	Trasponi di 1 semitono in alto	1반음 올리기	1半音上げる	升高 1 个半音
 Practice speed and key	Vitesse et tonalité de pratique	Velocidad y tonalidad de práctica	Übungsgeschwindigkeit und -tonart	Velocidade e tonalidade de prática	Velocità e tonalità di pratica	연습 속도 및 키	練習速度とキー	练习速度和调性
 Support AQUILA	Soutenir AQUILA	Apoyar AQUILA	AQUILA unterstützen	Apoiar o AQUILA	Sostieni AQUILA	AQUILA 후원하기	AQUILA を支援	支持 AQUILA
 Support AQUILA on Ko-fi	Soutenir AQUILA sur Ko-fi	Apoyar AQUILA en Ko-fi	AQUILA auf Ko-fi unterstützen	Apoiar o AQUILA no Ko-fi	Sostieni AQUILA su Ko-fi	Ko-fi에서 AQUILA 후원하기	Ko-fi で AQUILA を支援	在 Ko-fi 上支持 AQUILA

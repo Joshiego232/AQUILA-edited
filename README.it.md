@@ -60,19 +60,17 @@ Le mance pagano gli strumenti con cui AQUILA viene sviluppata. Vanno allo svilup
 
 ## Novità di questa versione
 
-- **Sei strumenti** fatti per sintesi: ML Analog, ML Keys, ML Organ, ML Pluck, ML Mallet e ML Drum Synth.
-- **Sei effetti**: ML Gate, ML Bus Comp, ML Saturator, ML Low End, ML Width e ML Rotor.
-- **155 catene di effetti** nel selettore effetti, per voci, batteria, bassi, chitarre, pianoforti, archi, sintetizzatori, mix interi e master. Usano solo effetti che arrivano con AQUILA.
-- **Riparazione audio** dal menu di una clip: ricostruisci i picchi clippati, ridisegna i click, abbassa rumore ed eco della stanza.
-- **Ricerca funzioni** (Ctrl+Shift+F, o Cmd+Shift+F su Mac) trova ed esegue tutto quello che AQUILA sa fare.
-- **Un mixer più pulito** è quello che vedi per primo. Gli altri aspetti si scelgono nelle impostazioni.
-- **Gli strumenti VST3 e i plug-in CLAP più rigorosi** non chiudono più AQUILA.
-- **Separazione degli stem** funziona dentro AQUILA, senza Python: voci, batteria, basso e strumenti, oppure sei stem con chitarra e pianoforte.
-- **Mix immersivo.** Disponi i bus del mixer intorno all'ascoltatore, poi esporta un master ADM BWF o un file stereo per le cuffie.
+- **Karaoke con autotune.** Trascina un brano: AQUILA toglie il cantante, mostra le parole e le note da cantare e ti restituisce la voce intonata dopo pochi millisecondi. Alla fine hai un punteggio, e un brano normale su cui continuare.
+- **ML Denoise** toglie il rumore della stanza da una voce, con un solo fader e senza ritardo. Ogni catena vocale comincia da qui.
+- **ML Pedals**: collega una chitarra o un basso e suona. Sei amplificatori, quattro casse, un accordatore e i pedali, tutti calcolati, con 24 suoni pronti.
+- **Match.** ML Reference misura il tuo mix rispetto a un brano che ami, poi ne avvicina bilanciamento, larghezza e volume quanto vuoi tu.
+- **I loop seguono il brano** nel tempo e nella tonalità appena li trascini. Il primo loop di un brano vuoto gli dà i suoi.
+- **Dividi brano** nella pagina iniziale: voce, batteria, basso e strumenti su tracce separate, per studiarli più lenti o in un'altra tonalità, e le note di ciascuno come MIDI.
+- **78 plug-in gratuiti di altri autori** arrivano insieme: sintetizzatori, pianoforti calcolati, riverberi, compressori, strumenti per chitarra. Ti aspettano nel selettore, con crediti e licenze.
 
 <p>
-  <img src="docs/assets/aquila/effect-chains.png" width="49%" alt="Catene di effetti nel selettore effetti">
-  <img src="docs/assets/aquila/immersive-mix.png" width="49%" alt="Il mix immersivo: bus disposti intorno all'ascoltatore">
+  <img src="docs/assets/aquila/karaoke.png" width="49%" alt="Karaoke: le note da cantare, la voce che le raggiunge e le parole">
+  <img src="docs/assets/aquila/pedals.png" width="49%" alt="ML Pedals: un amplificatore, una cassa e sette pedali">
 </p>
 
 ## Funzioni
@@ -104,6 +102,7 @@ Le mance pagano gli strumenti con cui AQUILA viene sviluppata. Vanno allo svilup
 - **Registrazione dall'ingresso del mixer** nell'arrangiamento, con corsie delle take e **comping** per costruire la take migliore da più passaggi.
 - **Time stretching e audio warping** per adattare loop e registrazioni al tempo del progetto.
 - **Editor audio Tesla** per modifiche di dettaglio: fade, guadagno, time stretch e pitch shift, e riparazione di clipping, click, rumore e riverbero.
+- **Karaoke**: canta su qualsiasi brano senza il suo cantante, con le parole a tempo (`.lrc` o incollate) e la voce intonata mentre canti.
 - **Strumenti vocali**: vocal tuning, allineamento vocale e **separazione degli stem** sul tuo computer, senza Python (il modello è un download di 136 o 166 MB).
 - **Supporto ARA** per plug-in come Melodyne che modificano l'audio direttamente nel progetto.
 
@@ -180,10 +179,10 @@ Ogni installazione di AQUILA include questi, senza download aggiuntivi.
 | --- | --- |
 | Channel strip | ML Vocals, ML Guitars, ML Drum Mix |
 | EQ e filtri | ML EQ (con EQ dinamico e analizzatore), ML Filter, Lemon Filter, ML Spacer, ML Low End (ottava e armoniche per i bassi), ML Split (crossover multibanda) |
-| Dinamica | ML Gate (con side chain), ML Bus Comp, ML 11766 (FET), ML LA2AA (ottico), ML Press, ML Limiter, ML OTT, ML Transient Processor, ML Soft Clipper, ML De-Esser, Spectral Duck |
+| Dinamica | ML Denoise (toglie il rumore), ML Gate (con side chain), ML Bus Comp, ML 11766 (FET), ML LA2AA (ottico), ML Press, ML Limiter, ML OTT, ML Transient Processor, ML Soft Clipper, ML De-Esser, Spectral Duck |
 | Spazio | ML Reverb, ML Hall, ML Space (risposte a impulsi), ML Delay, ML Multiband Delay, ML Orbit (8D) |
 | Modulazione | ML Chorus, ML Rotor (altoparlante rotante), Lemon Flanger, Lemon Phaser, ML Vocoder, Lemon Vocoder, ML Time Shaper, ML Riser |
-| Distorsione | ML Tape, ML Saturator, ML Fast Distortion, ML Amp, ML Waveshaper, ML 12 Bit FX |
+| Distorsione | ML Pedals (chitarra e basso), ML Tape, ML Saturator, ML Fast Distortion, ML Amp, ML Waveshaper, ML 12 Bit FX |
 | Pitch | ML Vocal Tune, ML Pitch Shift, ML Frequency Shift |
 | Stereo e utilità | ML Patch (effetti uniti liberamente), ML Width (largo, e uguale in mono), ML Stereo Enhancer, ML Stereo Shaper, ML Balance, ML Gain, ML Phase, Lemon Peak Controller, Lemon Formula Controller |
 | Ascolto e modifica | ML Meter, ML Reference (A/B contro un brano di riferimento), Lemon Drop (vista spettro e forma d'onda), ML Tesla (editor audio), ML Video Player |
