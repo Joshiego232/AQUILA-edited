@@ -1881,6 +1881,10 @@ mod tests {
         stand_in.desc = Descriptor { format: Format::Vst3, id: synth.vst3_component().unwrap().into(), vendor: "swtdr34mz".into(), ..stand_in.desc };
         stand_in.lib = std::sync::Arc::new(NativeStandInLib(stand_in.desc.clone(), true));
         let patch = ml_arcade::Patch { synth_id: synth.id.clone(), child_uid: stand_in.desc.uid(), state: vec![4, 2] }.write().unwrap();
+        let playing = |plugins: &Plugins, row: usize| {
+            let status = plugins.hosted[&row].plugin.lock().unwrap().host_extension().unwrap();
+            status.downcast::<ml_arcade::instrument::Status>().unwrap().playing
+        };
 
         let mut made = served();
         made.plugins.available.push(stand_in.clone());
@@ -1909,6 +1913,7 @@ mod tests {
             }
             assert_eq!((plugins.param_value(row, 0), plugins.param_value(fx, 0)), (Some(channel / 15.0), Some(0.3)), "{how}");
             assert_eq!(plugins.state(row + 1).as_ref(), Some(&patch), "{how}");
+            assert!(playing(plugins, row + 1), "ML Arcade's synth plays {how}");
         };
         let open = |s: &mut crate::session::Session| {
             s.plugins.available.push(stand_in.clone());
