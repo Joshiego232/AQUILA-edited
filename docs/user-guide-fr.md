@@ -1876,7 +1876,7 @@ AQUILA apporte des plugins gratuits et open source faits par d’autres : synth�
 
 La première fois que vous en ajoutez un, AQUILA le décompresse dans votre profil, ce qui prend un instant. Rien n’est installé ailleurs et rien n’est à télécharger. Si vous avez installé votre propre copie, AQUILA utilise celle-ci.
 
-Chacun est la version de son auteur, inchangée, sous sa propre licence. **Help**, dans la fenêtre du plugin, ouvre sa page. Les crédits fournis avec AQUILA nomment tous les auteurs, licences et sources.
+Chacun est la version de son auteur, inchangée, sous sa propre licence. **Help**, dans la fenêtre du plugin, ouvre sa page. Les crédits fournis avec AQUILA nomment tous les auteurs, licences et sources. Sur Mac et Windows, **Spectral Suite** demande de lui-même au site de son auteur s’il existe une version plus récente, à la première ouverture de sa fenêtre.
 
 Un morceau qui les utilise s’ouvre sur tout ordinateur avec AQUILA. Pour ne voir que ceux d’AQUILA et ceux que vous avez installés, désactivez **Settings > Plugins > Show the plug-ins by others that come with AQUILA**.
 

@@ -47,6 +47,8 @@ Nothing here comes with the program. A feature downloads its own files, from the
 
 They come with every download, just as their authors released them, and are loaded when you use them. Each has its own licence, and the link leads to its source. Thank you to everybody who made them.
 
+Spectral Suite asks its author's site for a newer version by itself when its window first opens, on Mac and Windows. AQUILA has no part in that, and cannot turn it off.
+
 <!-- plug-ins by others: written by packaging/plugins/collect.py -->
 | Plug-in | What it is | By | Licence |
 | --- | --- | --- | --- |
