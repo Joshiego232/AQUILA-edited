@@ -1052,13 +1052,17 @@ impl Fits {
     /// when it is no audio clip or its sample is not loaded.
     pub fn length(&self, c: &Clip, map: Option<&TempoMap>) -> Option<u32> {
         let ClipSource::Channel(ch) = c.source else { return None };
+        let moves = c.pitch_cents() != 0 && self.pitch_moves.contains(&ch);
+        self.length_at(c, map, if moves { os_engine::laws::cents_rate(f64::from(c.pitch_cents())) } else { 1.0 })
+    }
+
+    /// `length` as versions up to 2026.12.26.2 had it, which left the clip's own pitch out of it.
+    pub fn length_without_pitch(&self, c: &Clip, map: Option<&TempoMap>) -> Option<u32> { self.length_at(c, map, 1.0) }
+
+    fn length_at(&self, c: &Clip, map: Option<&TempoMap>, pitch_speed: f64) -> Option<u32> {
+        let ClipSource::Channel(ch) = c.source else { return None };
         let (t, ms) = self.channels.get(&ch).copied().flatten()?;
         let (w0, w1) = c.window.unwrap_or((0.0, ms));
-        let pitch_speed = if c.pitch_cents() != 0 && self.pitch_moves.contains(&ch) {
-            os_engine::laws::cents_rate(f64::from(c.pitch_cents()))
-        } else {
-            1.0
-        };
         // Scaled from the whole length, so a point that falls on half a tick stays a tie and rounds up as in FL.
         let tick = |w: f64| w * t / ms / pitch_speed;
         let own = tick(w1) - tick(w0);

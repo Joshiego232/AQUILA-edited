@@ -2162,8 +2162,9 @@ pub fn audio_fits(s: &State) -> Option<Fits> {
 /// An opened song, once its samples and instruments are ready. Audio clips were as long as at the song's own tempo in
 /// a song saved before they followed its Tempo track: past a faster point a whole clip (or one with a fade-out, or one
 /// on a voice that does not stop at its trim) stopped at its drawn end, while a trimmed clip on an instrument that ends
-/// voices at their trim played on to that trim or to the song's end. Each such clip holds what was heard of it, so
-/// opening does not change how the song sounds. No edit: the saved copy gets the same.
+/// voices at their trim played on to that trim or to the song's end. Up to 2026.12.26.2 a clip pitched down was drawn
+/// as long as at its sample's own pitch as well, and stopped there halfway. Each such clip holds what was heard of it,
+/// so opening does not change how the song sounds. No edit: the saved copy gets the same.
 pub(crate) fn keep_what_was_heard(app: &mut App) {
     let s = &app.state;
     let Some(fits) = audio_fits(s) else { return };
@@ -2179,14 +2180,15 @@ pub(crate) fn keep_what_was_heard(app: &mut App) {
     };
     let mut heard = Vec::new();
     for (a, arrangement) in s.project.arrangements.iter().enumerate() {
-        let Some(map) = fits.tempo(arrangement) else { continue };
+        let map = fits.tempo(arrangement);
         let fades = os_model::crossfade::playing(&s.project, &arrangement.clips, s.tempo);
         let song_end = arrangement.clips.iter().filter(|c| !c.muted).map(Clip::end).max().unwrap_or(0);
         for (i, c) in arrangement.clips.iter().enumerate() {
-            if c.muted || c.pitch_cents() < 0 { continue; }
+            if c.muted { continue; }
             let ClipSource::Channel(ch) = c.source else { continue };
             let Some((ticks, ms)) = fits.channels.get(&ch).copied().flatten() else { continue };
-            if fits.length(c, None) != Some(c.length) || fits.length(c, Some(&map)) <= Some(c.length) { continue; }
+            let drawn_by_an_older_one = [None, map.as_ref()].iter().any(|map| fits.length_without_pitch(c, *map) == Some(c.length));
+            if !drawn_by_an_older_one || fits.length(c, map.as_ref()) <= Some(c.length) { continue; }
             let has_stop = if c.reversed() {
                 c.window.is_some_and(|w| w.0 > 0.0)
             } else {
@@ -2199,8 +2201,9 @@ pub(crate) fn keep_what_was_heard(app: &mut App) {
             } else {
                 c.end()
             };
-            let passed = map.seconds_in(c.position, f64::from(limit - c.position)) / secs_per_tick(s) * ms / ticks
-                * crate::edit::playlist::clip_pitch_speed(&s.session, c);
+            let there = f64::from(limit - c.position);
+            let own = map.as_ref().filter(|_| !fits.beats.contains(&ch)).map_or(there, |map| map.seconds_in(c.position, there) / secs_per_tick(s));
+            let passed = own * ms / ticks * crate::edit::playlist::clip_pitch_speed(&s.session, c);
             let (from, to) = c.window.unwrap_or((0.0, ms));
             if passed + 1e-3 < to - from {
                 heard.push((a, i, if c.reversed() { (to - passed, to) } else { (from, from + passed) }));
@@ -11167,8 +11170,8 @@ mod tests {
 
     /// Songs saved before audio clips followed the Tempo track open as they were heard through the hosted sampler:
     /// past a faster point a whole clip or a faded trimmed clip stopped at its drawn end, while an unfaded trimmed clip
-    /// played to its trim or to the song's end. A pitched-down clip is left alone rather than shortened past what was
-    /// heard, and a song saved since opens as it is.
+    /// played to its trim or to the song's end. A clip pitched down an octave had played half its sample by then. A song
+    /// saved since opens as it is.
     #[test]
     fn older_songs_with_tempo_points_open_as_they_were_heard() {
         let (mut app, path) = faster_from_bar_nine("older", 16, 9);
@@ -11214,8 +11217,8 @@ mod tests {
         let expected = [
             (0, 6 * bar, None, 0),
             (8 * bar, 6 * bar, Some((0., 8000.)), 0),
-            // A pitched-down whole clip plays its sample at half speed, so fit_clips gives it twice the bars.
-            (8 * bar, 24 * bar, None, -1200),
+            // Half as much of the sample as the clip above in the same time.
+            (8 * bar, 6 * bar, Some((0., 4000.)), -1200),
             // Unfaded trimmed clip played past its old 3-bar box to the end of its trim at bar 20.
             (14 * bar, 6 * bar, Some((4000., 12000.)), 0),
             // Faded trimmed clip faded to silence at its old 3-bar box end.

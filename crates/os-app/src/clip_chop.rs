@@ -432,6 +432,39 @@ mod tests {
         assert_eq!((on(0), on(1)), (3, 1));
     }
 
+    /// Up to 2026.12.26.2 a clip pitched down was drawn, and stopped, as long as at its sample's own pitch: a song from
+    /// then opens as it was heard, with no clip longer than it was. A clip pitched down now gets all of its length.
+    #[test]
+    fn a_pitched_down_clip_of_an_older_song_opens_as_it_was_heard() {
+        let wav = ramp_wav("older-pitch");
+        for (rev, semis, trimmed) in [(false, -12, false), (true, -12, false), (false, -12, true), (true, -5, true)] {
+            let case = format!("reversed {rev}, {semis:+} semitones, trimmed {trimmed}");
+            let mut app = ramp_app(&wav, rev, semis, trimmed);
+            let new = crate::playlist::audio_fits(&app.state).unwrap();
+            let c = &mut arr_mut(&mut app.state.session).clips[0];
+            c.length = new.length_without_pitch(c, None).unwrap();
+            let (then, whole) = (c.clone(), new.length(c, None).unwrap());
+            assert!(whole > then.length, "{case}");
+            app.saved.0 = (*app.state.session.project).clone();
+            let heard = render(&app);
+            crate::playlist::keep_what_was_heard(&mut app);
+            crate::playlist::fit_audio(&mut app.state);
+            let c = clips(&app.state.session)[0].clone();
+            assert!(c.length.abs_diff(then.length) <= 1, "{case}: {} ticks, {} then", c.length, then.length);
+            assert_eq!(app.saved.0.arrangements[0].clips[0].window, c.window, "{case}: opening is no edit");
+            let now = render(&app);
+            let off = differ(&heard, &now, 0..heard.len().max(now.len()) / 2);
+            assert!(heard.iter().any(|v| v.abs() > 0.1) && off.len() <= 4, "{case}: {} frames differ, from {:?}", off.len(), off.first());
+            // Saved by this version it stays whole.
+            let c = &mut arr_mut(&mut app.state.session).clips[0];
+            *c = then;
+            crate::playlist::fit_audio(&mut app.state);
+            crate::playlist::keep_what_was_heard(&mut app);
+            assert_eq!(clips(&app.state.session)[0].length, whole, "{case}");
+        }
+        let _ = std::fs::remove_file(&wav);
+    }
+
     /// Cutting a faded audio clip leaves the fade-in on its first piece and the fade-out on its last, without
     /// repeating either at the cut: the pieces play what the whole clip played.
     #[test]
