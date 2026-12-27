@@ -305,3 +305,5 @@ Where they built the same thing differently, AQUILA chose one:
 AQUILA is based on [ML Studio by Michael Lane](https://github.com/Dorfhaus/ML-Studio) and [Lemon Studio by ItsAlphaNeon and contributors](https://github.com/ItsAlphaNeon/Lemon-Studio). Their full source history is preserved in this repository. ML Plasma is adapted from Gridline Plasma.
 
 AQUILA is free software under the GNU GPL v3 or later. The Windows build includes the ASIO SDK and is therefore under GPL v3 only. The [credits](CREDITS.md) list everything AQUILA uses, and how to ask for a change. See the [license](LICENSE) and the [third-party notices](THIRD-PARTY-NOTICES.txt) for the terms of every included component.
+
+AQUILA is developed with AI-assisted coding tools, and so was much of Lemon Studio, the project it started from. Many commits name the tool as co-author. A release goes out only after it has been built and has passed its tests on macOS, Windows and Linux.
