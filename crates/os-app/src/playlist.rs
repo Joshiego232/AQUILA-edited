@@ -471,6 +471,8 @@ pub enum Cmd {
     ClipAutomate(usize, bool),
     PatternMidiFile(usize),
     ClipEditSource(usize),
+    /// The channel that plays an audio clip, in its window.
+    ClipChannel(usize),
     ClipSelectSimilar(usize),
     LoopClip(usize),
     ClipRename(usize),
@@ -945,6 +947,18 @@ pub enum RenameFocus {
     Pattern,
 }
 
+/// Who says what Play plays, the pattern or the song.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub(crate) enum Plays {
+    /// It stays as it is, until a clip is put in the song by hand.
+    #[default]
+    AsItWas,
+    /// The work: the song, as it was last set.
+    Work(bool),
+    /// The display, where someone chose it.
+    Chosen,
+}
+
 pub struct PlaylistState {
     compound_brush: Option<compound::Brush>,
     compound_editor: Option<compound::Editor>,
@@ -956,6 +970,11 @@ pub struct PlaylistState {
     pub(crate) inspector_layouts: crate::attached_mixer::InspectorLayouts,
     /// The view at the placement and the first clip appended by the gesture.
     pub(crate) placement_edge: Option<(PlacementEdge, usize)>,
+    /// A clip was put in the arrangement by hand since `App::follow_work` last looked.
+    pub(crate) placed: bool,
+    pub(crate) plays: Plays,
+    /// The last press on a clip's setting in the inspector, for its double click.
+    pub(crate) last_setting: Option<(crate::clip_props::Setting, std::time::Instant)>,
     /// Rightmost reserved scroll position in bars, keyed by arrangement index.
     pub(crate) placement_room: Option<(usize, f32)>,
     pub warp: Option<crate::warp::Form>,
@@ -1190,6 +1209,9 @@ impl Default for PlaylistState {
             attached: None,
             inspector_layouts: Default::default(),
             placement_edge: None,
+            placed: false,
+            plays: Plays::AsItWas,
+            last_setting: None,
             placement_room: None,
             warp: None,
             warp_loading: None,
@@ -2456,6 +2478,10 @@ pub(crate) fn restore(s: &mut State, (c, m, t, a, st, references, lanes, links):
     s.playlist.folder_motion.clear();
     s.playlist_motion.borrow_mut().clear();
     if let Some((channels,vocals,docs))=links.audio{ s.project.channels=channels;s.project.vocal_edits=vocals;s.project.audio_edits=docs; }
+    // Clips that stay where they are stay selected: the inspector goes on showing what the step gave back.
+    let lies = |c: &Clip| (c.source, c.track, c.position, c.length);
+    let stay = clips(s).len() == c.len()
+        && s.playlist.sel.iter().all(|&i| clips(s).get(i).map(lies) == c.get(i).map(lies));
     let arr = arr_mut(s);
     arr.clips = c;
     arr.markers = m;
@@ -2481,7 +2507,7 @@ pub(crate) fn restore(s: &mut State, (c, m, t, a, st, references, lanes, links):
         ch.sound.style = style;
         ch.mixer_track = m;
     }
-    s.playlist.sel.clear();
+    if !stay { s.playlist.sel.clear(); }
     s.piano.dirty = true;
 }
 
@@ -2752,7 +2778,14 @@ fn push_placement(s: &mut State, clip: Clip, route_to_lane: bool) -> usize {
     }
     crate::attached_mixer::clear(s);
     s.piano.dirty = true;
+    s.playlist.placed = true;
     index
+}
+
+/// Whether the pattern being written has something to play and is nowhere in the song.
+pub(crate) fn loose_pattern(s: &State) -> bool {
+    s.project.pattern(s.pattern).is_some_and(|p| !p.notes.is_empty() || !p.controls.is_empty())
+        && !clips(s).iter().any(|c| c.source == ClipSource::Pattern(s.pattern))
 }
 
 fn copy_placement(template: &Clip, track: u16, tick: u32) -> Clip {
@@ -5547,6 +5580,7 @@ pub(crate) fn clip_menu_items(
                 PItem::sub("Normalize audio clips", crate::clip_normalize::Mode::ALL.into_iter()
                     .map(|mode| PItem::new(mode.label(), Cmd::Normalize(i, mode))).collect()),
                 PItem::new("Edit with ARA...", Cmd::AraMenu(i)),
+                PItem::new("Show channel settings", Cmd::ClipChannel(i)),
                 PItem::sep(),
                 PItem::new("Pitch one semitone down", Cmd::ClipPitch(i, -1)),
                 PItem::new("Pitch one semitone up", Cmd::ClipPitch(i, 1)),
@@ -6410,7 +6444,6 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
     let s = &mut app.state;
     s.playlist.popup = None;
     let g = PGeom::new(s, grid);
-    let mut track = g.track_at(y);
     if (g.rows.count < TRACKS || crate::attached_mixer::mirror_structure(s)) && y >= g.y_of(TRACKS) {
         // Under the last track.
         if right { crate::context::arrangement(app, None); return; }
@@ -6418,10 +6451,21 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
         // nothing anywhere in it.
         if !matches!(s.playlist.tool, PlTool::Draw | PlTool::Paint) || app.ctrl || app.shift || app.ralt || app.rshift { return; }
         if crate::attached_mixer::mirror_structure(s) {
-            let Some(row) = crate::attached_mixer::row_below(s) else { return };
-            track = row;
+            // One step with the track that it brings.
+            let before = s.history.begin_sequence();
+            if let Some(row) = crate::attached_mixer::row_below(s) { press_track(app, grid, right, row, placement_edge); }
+            return crate::history::end_sequence(&mut app.state, before, "Arranger fill paint clip");
         }
     }
+    let track = g.track_at(y);
+    press_track(app, grid, right, track, placement_edge);
+}
+
+/// `press_grid` on `track`.
+fn press_track(app: &mut App, grid: Rect, right: bool, track: u16, placement_edge: Option<PlacementEdge>) {
+    let (x, y) = app.mouse;
+    let s = &mut app.state;
+    let g = PGeom::new(s, grid);
     crate::attached_mixer::select_lane(s,track);
     if crate::attached_mixer::active(s) { s.playlist.track = track; }
     let tick = g.tick_at(x).max(0.0);
@@ -6692,8 +6736,8 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
         // Double-clicking an audio clip opens its channel's sampler and selects that channel in the rack (§9); a
         // pattern clip makes its pattern the current one and opens the piano roll (§2b, as FL does). Which modifier
         // opens what on an audio clip is General ▸ Input ▸ Manage shortcuts' (`crate::shortcuts::clip_double_click`):
-        // Show clip properties does nothing yet (no clip properties window); with neither row's modifier (a row set to
-        // "(disabled)"), the second click is a plain one.
+        // the clip's own settings are in the Studio skin's inspector, without which it is the channel; with neither
+        // row's modifier (a row set to "(disabled)"), the second click is a plain one.
         if !right && !resizing && !menu && !app.shift && matches!(tool, PlTool::Draw | PlTool::Paint | PlTool::Select) {
             let audio = audio_clip_row(s, &c);
             // An automation clip's channel opens its own window too.
@@ -6713,12 +6757,13 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
                 if double && opens != Some(None) {
                     // The clips sharing its source flash (spec: ui/animations.md §4.7).
                     s.motion.get_mut().flash(source_key(c.source));
-                    if let Some(row) = audio {
-                        if opens == Some(Some(crate::shortcuts::ClipOpen::Channel)) {
-                            s.playlist.sampler_rows.insert(row,c.track);
-                            s.rack.select_only(row);
-                            s.pending_open = Some(row);
-                            app.focus_channel(row);
+                    if audio.is_some() {
+                        if opens == Some(Some(crate::shortcuts::ClipOpen::Properties)) && crate::dock::active(s) {
+                            crate::prefs::set_check(&crate::inspector::OPEN, true);
+                            crate::prefs::set_check(&crate::clip_props::OPEN, true);
+                            s.playlist.sel = vec![ci];
+                        } else if crate::prefs::choice(&crate::shortcuts::CLIP_CHANNEL) != "(disabled)" {
+                            run(app, Cmd::ClipChannel(ci));
                         }
                     } else if let Some(row) = auto {
                         // Not a hosted plugin: its window is the channel window, opened now.
@@ -7072,6 +7117,7 @@ pub(crate) fn paint_to(app: &mut App, g: &PGeom, template: &Clip, visited: [i64;
     if pattern && clips(s).len() > initial_count {
         crate::attached_mixer::clear(s);
         s.piano.dirty = true;
+        s.playlist.placed = true;
     }
     if clips(s).len() > initial_count {
         s.playlist.remember_edge_placement(edge, initial_count);
@@ -9604,6 +9650,15 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             None
         }
         Cmd::ClipAutomate(i, pan) => crate::auto_targets::automate_clip(s, i, pan),
+        Cmd::ClipChannel(i) => {
+            if let Some((row, track)) = clips(s).get(i).and_then(|c| Some((audio_clip_row(s, c)?, c.track))) {
+                s.playlist.sampler_rows.insert(row, track);
+                s.rack.select_only(row);
+                s.pending_open = Some(row);
+                app.focus_channel(row);
+            }
+            None
+        }
         Cmd::ClipEditSource(i) => {
             s.piano.clip_session=None;
             if let Some(ClipSource::Pattern(n)) = clips(s).get(i).map(|c| c.source) {

@@ -1202,6 +1202,9 @@ impl ApplicationHandler<ShellEvent> for Shell {
         if !self.app.modal_open() && files.len()>1 && files.iter().all(|p|crate::views::browser::file_icon(&p.to_string_lossy())==crate::icons::Icon::FileAudio)
             && let Some(row)=crate::playlist_tracks::drops::header_at(&self.app){
             crate::playlist_tracks::drops::samples(&mut self.app,files.into_iter().map(|p|p.to_string_lossy().into_owned()).collect(),row);
+        }else if files.len()>1 && files.iter().all(|p|crate::views::browser::file_icon(&p.to_string_lossy())==crate::icons::Icon::FileAudio)
+            && let Some(strip)=self.app.mixer_drop_strip(){
+            crate::playlist_tracks::drops::on_mixer(&mut self.app,files,strip);
         }else if let Some((track,tick))=anchor.filter(|_|files.len()>1 &&
             files.iter().all(|p|crate::views::browser::file_icon(&p.to_string_lossy())==crate::icons::Icon::FileAudio)) {
             self.app.import_stems(files,track,tick);

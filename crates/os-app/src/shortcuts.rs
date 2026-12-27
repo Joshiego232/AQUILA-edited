@@ -44,10 +44,10 @@ pub const MIDI_NEVER: Combo = Combo { key: "midi_import_window_never", label: "D
 /// Double-click on audio clips: the clip's properties. Lemon Studio has no clip properties window yet, so a
 /// double-click with this row's modifier does nothing.
 pub const CLIP_PROPERTIES: Combo =
-    Combo { key: "audio_clip_double_click_properties", label: "Show clip properties", choices: CLIP_MODS, default: 2 };
+    Combo { key: "audio_clip_double_click_properties", label: "Show clip properties", choices: CLIP_MODS, default: 1 };
 /// The clip's channel settings: its channel selected in the rack and its sampler window opened.
 pub const CLIP_CHANNEL: Combo =
-    Combo { key: "audio_clip_double_click_channel", label: "Show channel settings", choices: CLIP_MODS, default: 1 };
+    Combo { key: "audio_clip_double_click_channel", label: "Show channel settings", choices: CLIP_MODS, default: 2 };
 
 /// The window's rows, top to bottom; `GROUPS` splits them.
 pub const ROWS: [&Combo; 9] = [
@@ -432,7 +432,7 @@ mod tests {
     #[test]
     fn the_rows_and_their_defaults() {
         let f = Form::applied();
-        assert_eq!(texts(&f), ["Alt+F8", "F8", "Ctrl+F8", "Shift+F8", "(none)", "Alt", "Shift", "Alt", "(none)"]);
+        assert_eq!(texts(&f), ["Alt+F8", "F8", "Ctrl+F8", "Shift+F8", "(none)", "Alt", "Shift", "(none)", "Alt"]);
         let labels: Vec<&str> = ROWS.iter().map(|c| c.label).collect();
         assert_eq!(labels, [
             "Toggle browser",
@@ -465,15 +465,15 @@ mod tests {
         // Show every time Alt to Shift: Don't show becomes Alt.
         f.pick(row(&MIDI_EVERY_TIME), 2);
         assert_eq!((f.text(4), f.text(5), f.text(6)), ("(none)", "Shift", "Alt"));
-        // Show clip properties Alt to (disabled): nothing else changes.
+        // Show clip properties (none) to (disabled): nothing else changes.
         let before = f.clone();
         f.pick(row(&CLIP_PROPERTIES), 0);
         assert_eq!(f.text(7), "(disabled)");
         assert_eq!(f.vals[..7], before.vals[..7]);
-        assert_eq!(f.text(8), "(none)");
-        // Then (disabled) to (none): Show channel settings, which held (none), becomes (disabled).
-        f.pick(row(&CLIP_PROPERTIES), 1);
-        assert_eq!((f.text(7), f.text(8)), ("(none)", "(disabled)"));
+        assert_eq!(f.text(8), "Alt");
+        // Then (disabled) to Alt: Show channel settings, which held Alt, becomes (disabled).
+        f.pick(row(&CLIP_PROPERTIES), 2);
+        assert_eq!((f.text(7), f.text(8)), ("Alt", "(disabled)"));
         // Every group still uses each value once.
         let mut start = 0;
         for (_, n) in GROUPS {
@@ -556,7 +556,7 @@ mod tests {
         pick(&mut app, &mut c, 7, 0);
         app.key(&winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape), false, false);
         assert!(app.state.dialogs.is_empty() && app.state.settings.open);
-        assert_eq!(prefs::choice(&CLIP_PROPERTIES), "Alt");
+        assert_eq!(prefs::choice(&CLIP_PROPERTIES), "(none)");
         app.open_shortcuts();
         app.paint(&mut c, None);
         let reset = hit_rect(&app, &Action::Dlg(DHit::ResetAll));
@@ -640,15 +640,15 @@ mod tests {
     /// Double-click on audio clips: the row with the held modifier wins; "(disabled)" never fires.
     #[test]
     fn audio_clip_double_click_rows() {
-        assert_eq!((clip_double_click(false), clip_double_click(true)), (Some(ClipOpen::Channel), Some(ClipOpen::Properties)));
+        assert_eq!((clip_double_click(false), clip_double_click(true)), (Some(ClipOpen::Properties), Some(ClipOpen::Channel)));
         let mut f = Form::applied();
         f.pick(7, 0);
-        f.pick(7, 1);
+        f.pick(7, 2);
         f.apply();
-        assert_eq!(texts(&f)[7..], ["(none)", "(disabled)"]);
-        assert_eq!((clip_double_click(false), clip_double_click(true)), (Some(ClipOpen::Properties), None));
-        f.pick(8, 2);
+        assert_eq!(texts(&f)[7..], ["Alt", "(disabled)"]);
+        assert_eq!((clip_double_click(false), clip_double_click(true)), (None, Some(ClipOpen::Properties)));
+        f.pick(8, 1);
         f.apply();
-        assert_eq!((clip_double_click(false), clip_double_click(true)), (Some(ClipOpen::Properties), Some(ClipOpen::Channel)));
+        assert_eq!((clip_double_click(false), clip_double_click(true)), (Some(ClipOpen::Channel), Some(ClipOpen::Properties)));
     }
 }

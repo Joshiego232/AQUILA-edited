@@ -10,11 +10,14 @@ use os_ui::{Color, Font, Rect};
 use super::mixer::studio::{self as strips, Parts};
 use super::{glyphs, rgb, FrameInfo};
 use crate::app::{Action, Live, State, Ui, Win};
+use crate::clip_props;
 use crate::playlist as pl;
 use crate::prefs::language::Language;
 
 const ROW: f32 = 27.0;
 const LINE: f32 = 1.0;
+/// A clip's setting.
+const SETTING: f32 = 23.0;
 
 /// Where it stands: between the library and the workspace, as tall as both.
 pub(crate) fn rect(s: &State) -> Option<Rect> {
@@ -40,14 +43,18 @@ pub(super) fn paint(ui: &mut Ui, s: &State, f: &FrameInfo, r: Rect) {
         (n, _) if n > 1 => (format!("{n}"), None),
         _ => (String::new(), None),
     };
-    let row = Rect::new(inner.x, inner.y, inner.w, ROW);
-    line(ui, row, language.text("Region"), &region, color, clip.filter(|_| selected.len() == 1).map(|_| Action::InspectRegion(selected[0])));
+    let mut row = Rect::new(inner.x, inner.y, inner.w, ROW);
+    let audio = clip_props::selected_audio(s);
+    let open = !audio.is_empty() && crate::prefs::check(&clip_props::OPEN);
+    let action = if audio.is_empty() { selected.first().filter(|_| selected.len() == 1) } else { audio.first() };
+    line(ui, row, language.text("Region"), &region, color, clip.and(action).map(|&i| Action::InspectRegion(i)), open);
+    if open { row = settings(ui, s, language, audio[0], row); }
     let track = s.playlist.track;
     let named = track < pl::track_count(s);
     let name = if named { pl::track_name(s, track) } else { String::new() };
     let color = pl::track_info(s, track).and_then(|t| t.color).map(rgb);
     let row = Rect::new(inner.x, row.bottom(), inner.w, ROW);
-    line(ui, row, language.text("Track"), &name, color.filter(|_| named), named.then_some(Action::InspectTrack(track)));
+    line(ui, row, language.text("Track"), &name, color.filter(|_| named), named.then_some(Action::InspectTrack(track)), false);
 
     // The channel, and where it goes.
     let area = Rect::span(inner.x, inner.right(), row.bottom(), inner.bottom());
@@ -77,8 +84,47 @@ fn channel_of(s: &State, row: u16) -> Option<u16> {
         .filter(|&n| n > 0 && n <= crate::mixer::inserts(s))
 }
 
-/// A line of what is selected: its kind, its colour and its name.
-fn line(ui: &mut Ui, r: Rect, kind: &str, name: &str, color: Option<Color>, action: Option<Action>) {
+/// The selected audio clips' own settings under their name, as the first has them; returns where they end.
+fn settings(ui: &mut Ui, s: &State, language: Language, clip: usize, above: Rect) -> Rect {
+    let t = ui.t;
+    let clip = &pl::clips(s)[clip];
+    let room = clip_props::room(s, clip);
+    let font = Font::new(12);
+    let area = Rect::new(above.x, above.bottom(), above.w, SETTING * (clip_props::Setting::ALL.len() + 1) as f32 + 9.0);
+    let mut y = area.y + 4.0;
+    for setting in clip_props::Setting::ALL {
+        let label = language.text(setting.label());
+        let value = setting.text(clip);
+        let r = Rect::new(area.x + 78.0, y + 2.0, area.w - 88.0, SETTING - 5.0);
+        let hot = ui.hit(r, Action::ClipSetting(setting), format!("{label}: {value}"));
+        let top = r.cy() - ui.c.line_height(font) / 2.0;
+        ui.c.text_clip(font, area.x + 10.0, top, r.x - area.x - 14.0, t.text_dim, label);
+        ui.c.fill_rrect(r, 4.0, if hot { t.button_hi } else { t.button });
+        let (from, to) = setting.bar(clip, room);
+        let (a, b) = (r.x + r.w * from.min(to), r.x + r.w * from.max(to));
+        ui.c.push_clip(Rect::span(a, b, r.y, r.bottom()));
+        ui.c.fill_rrect(r, 4.0, t.main().with_alpha(120));
+        ui.c.pop_clip();
+        let w = ui.c.text_width(font, &value);
+        ui.c.text(font, r.right() - 7.0 - w, top, t.text, &value);
+        y += SETTING;
+    }
+    let w = (area.w - 26.0) / 2.0;
+    for (i, (label, on, action)) in [("Mute", clip.muted, Action::ClipMuted), ("Reverse", clip.reversed(), Action::ClipReversed)].into_iter().enumerate() {
+        let r = Rect::new(area.x + 10.0 + (w + 6.0) * i as f32, y + 2.0, w, SETTING - 4.0);
+        let label = language.text(label);
+        let hot = ui.hit(r, action, label.to_owned());
+        ui.c.fill_rrect(r, 4.0, if on { t.main() } else if hot { t.button_hi } else { t.button });
+        let ink = if on { os_theme::design::ink_on(t.main()) } else { t.text };
+        ui.c.text_center(font, r, ink, label);
+    }
+    let (px, w) = (1.0 / ui.c.scale, area.w);
+    ui.c.fill_cell(Rect::new(area.x, area.bottom() - px, w, px), t.window_border);
+    area
+}
+
+/// A line of what is selected: its kind, its colour and its name; `open`: more of it is under it.
+fn line(ui: &mut Ui, r: Rect, kind: &str, name: &str, color: Option<Color>, action: Option<Action>, open: bool) {
     let t = ui.t;
     let live = action.is_some();
     let hot = action.is_some_and(|action| ui.hit(r, action, name.to_owned()));
@@ -96,6 +142,6 @@ fn line(ui: &mut Ui, r: Rect, kind: &str, name: &str, color: Option<Color>, acti
     ui.c.text_clip(font.bold(), x, y, r.right() - 22.0 - x, t.text, name);
     if live {
         let arrow = Rect::new(r.right() - 20.0, r.y, 12.0, r.h);
-        glyphs::draw(ui, &glyphs::RIGHT, arrow, 9.0, if hot { t.glyph } else { t.text_dim });
+        glyphs::draw(ui, if open { &glyphs::DOWN } else { &glyphs::RIGHT }, arrow, 9.0, if hot { t.glyph } else { t.text_dim });
     }
 }

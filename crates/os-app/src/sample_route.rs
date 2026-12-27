@@ -116,7 +116,7 @@ pub fn available_insert(s: &State) -> Option<(u16, bool)> {
         return None;
     }
     let last = mixer::inserts(s);
-    (1..=last).find(|&n| unused(s, n)).map(|n| (n, false))
+    (s.mixer.free_from.max(1)..=last).find(|&n| unused(s, n)).map(|n| (n, false))
         .or_else(|| (last < 4093).then(|| (last + 1, true)))
 }
 

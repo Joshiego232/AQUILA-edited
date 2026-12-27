@@ -33,6 +33,45 @@ fn below(s: &mut crate::app::State, from: u16) -> Option<u16> {
     pl::audio_drop_track(s,from,0,u32::MAX,&taken).or_else(||attached::row_below(s))
 }
 
+/// Whether track `row` waits for its first sound.
+fn waits(s: &crate::app::State, row: u16) -> bool {
+    super::writable(s,row) && !pl::clips(s).iter().any(|c|c.track==row)
+        && crate::playlist_links::mode(s,row)!=PlaylistTrackMode::Instrument
+        && crate::playlist_links::instrument(s,row).is_none() && crate::comping::parent(s,row).is_none()
+        && !pl::track_info(s,row).is_some_and(|t|t.folder || t.comp.is_some())
+}
+
+/// The track under all that have something, `TRACKS` where there is none left.
+pub(crate) fn under_all(s: &crate::app::State) -> u16 {
+    let rows=pl::Rows::new(s);
+    let first=rows.order.iter().rposition(|&row|!waits(s,row) || super::owner(s,row).is_some()).map_or(0,|i|i+1);
+    rows.order.get(first).copied().unwrap_or(pl::TRACKS)
+}
+
+/// Sounds let go on the mixer: each on a track and a mixer track of its own, at the song position. The first takes the
+/// strip it was let go on and the track that has it, as long as nothing plays there yet.
+pub(crate) fn on_mixer(app: &mut App, files: Vec<std::path::PathBuf>, strip: u16) {
+    if app.state.rec.recording() || app.audio_rec.is_some() {
+        app.state.message=Some("Finish recording before adding a track source".into());
+        return app.invalidate();
+    }
+    let s=&mut app.state;
+    let strip=if mixer::locked(s,strip){0}else{strip};
+    let own=(0..pl::TRACKS).find(|&row|strip>0 && super::owner(s,row)==Some(strip));
+    if attached::mirror_structure(s) {
+        let row=own.filter(|&row|waits(s,row)).or_else(||below(s,own.unwrap_or(0)));
+        let Some(row)=row else { s.message=Some("The Mixer has reached its track limit".into());return app.invalidate(); };
+        let paths=files.into_iter().map(|p|p.to_string_lossy().into_owned()).collect();
+        let (tick,front)=(s.playlist.pos,s.z.last()==Some(&Win::Mixer));
+        app.state.message=run(app,Command::Samples{paths,row,tick,mode:1});
+        if front {app.state.raise(Win::Mixer);}
+        return app.invalidate();
+    }
+    let row=own.filter(|&row|waits(s,row)).unwrap_or_else(||under_all(s));
+    let tick=s.playlist.pos;
+    app.import_sounds(files,row,tick,Some(strip));
+}
+
 /// Several sounds let go on one track's head: the first is its own, the others go one under another, each on a track
 /// and, as audio tracks, on a mixer track of its own.
 fn stems(app: &mut App, paths: Vec<String>, row: u16, tick: u32, mode: u8) -> Option<String> {
@@ -499,6 +538,69 @@ mod tests {
         super::super::piano(&mut a,3,false);
         assert_eq!(a.state.project.channels.len(),channels);
     }
+    /// Files let go on the mixer did nothing. Each gets a track and a mixer track, the first the strip under the pointer.
+    #[test]
+    fn sounds_let_go_on_the_mixer_get_a_track_and_a_strip_each() {
+        let _mode=MODE.lock().unwrap_or_else(|e|e.into_inner());
+        let _lock=crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e|e.into_inner());
+        crate::prefs::set_text(KEY,"");
+        let files:Vec<std::path::PathBuf>=(0..4).map(|_|wav()).collect();
+        let names=|range:std::ops::Range<usize>|files[range].iter().map(|p|p.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        for how in 0..4 {
+            let (studio,attached_view)=(how>1,how%2==1);
+            let said=format!("studio {studio}, attached {attached_view}");
+            let mut canvas=os_ui::Canvas::new(1600,1000,1.).unwrap();
+            let mut a=if studio {
+                let mut a=App::new(None);
+                crate::prefs::set_check(&crate::dock::ONE_WINDOW,true);
+                a.set_design(os_theme::design::Design::Lemon,false);
+                a.plugins=crate::plugins::Plugins::builtins();
+                a.start_no_tracks();
+                for _ in 0..3 {mixer::add_track(&mut a.state,None);}
+                a
+            } else {app()};
+            if attached_view {attached::toggle(&mut a);}
+            a.state.playlist.pos=384;
+            a.paint(&mut canvas,None);
+            a.state.raise(Win::Mixer);
+            a.paint(&mut canvas,None);
+            let strip=2;
+            let over=|a:&App,n:u16|a.hits.iter().rev().find(|h|h.win==Some(Win::Mixer)&&h.action==Action::Mix(mixer::MHit::Strip(n)))
+                .map(|h|(h.rect.cx(),h.rect.bottom()-6.0));
+            let outputs=|a:&App,from:usize|pl::clips(&a.state)[from..].iter().map(|c|{
+                let ClipSource::Channel(id)=c.source else {panic!("{said}")};
+                (c.track,a.state.project.channel(id).unwrap().mixer_track,c.position)
+            }).collect::<Vec<_>>();
+            let had=pl::clips(&a.state).len();
+            // Three on a strip where nothing plays: from there on, each on a track of its own.
+            a.mouse=over(&a,strip).unwrap_or_else(||panic!("{said}"));
+            assert_eq!(a.mixer_drop_strip(),Some(strip),"{said}");
+            let before=a.state.project.clone();
+            a.browser_drop(crate::views::browser::Item::Samples(names(0..3)),true);
+            let made=outputs(&a,had);
+            assert_eq!(made.len(),3,"{said}: {:?}",a.state.message);
+            assert!(made.iter().all(|m|m.2==384),"{said}");
+            assert_eq!(made[0].1,strip,"{said}");
+            for i in 0..2 {assert!(made[i].0<made[i+1].0 && made[i].1<made[i+1].1,"{said}: {made:?}");}
+            assert!(a.state.shown(Win::Mixer),"{said}");
+            let after=a.state.project.clone();
+            crate::history::undo(&mut a.state).unwrap();
+            assert_eq!(a.state.project,before,"{said}: one step");
+            crate::history::redo(&mut a.state).unwrap();
+            assert_eq!(a.state.project,after,"{said}");
+            // One more on the strip that plays now, from the Finder: it has its own.
+            a.paint(&mut canvas,None);
+            a.mouse=over(&a,strip).unwrap_or_else(||panic!("{said}: scrolled to {} of {}",a.state.selected_mixer,mixer::inserts(&a.state)));
+            a.drop_file(files[3].clone());
+            let all=outputs(&a,had);
+            assert_eq!(all.len(),4,"{said}: {:?}",a.state.message);
+            assert!(made.iter().all(|m|m.0!=all[3].0&&m.1!=all[3].1)&&all[3].1!=0,"{said}: {all:?}");
+            // A pattern or an effect is nothing to the mixer's sounds.
+            a.browser_drop(crate::views::browser::Item::Pattern(1),true);
+            assert_eq!(pl::clips(&a.state).len(),had+4,"{said}");
+        }
+    }
+
     #[test]
     fn workflow_header_drop_cancel_locks_and_destinations() {
         let _mode=MODE.lock().unwrap_or_else(|e|e.into_inner());

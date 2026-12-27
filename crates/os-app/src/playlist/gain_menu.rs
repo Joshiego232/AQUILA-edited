@@ -5,8 +5,8 @@
 use super::{Clip, Cmd, EditTarget, PItem, PickKind, Popup, State};
 
 pub(crate) const VISIBILITY: &str = "visible_playlist-gain-point-context-menus";
-pub(super) const MIN_DB: f32 = -60.0;
-pub(super) const MAX_DB: f32 = 24.0;
+pub(crate) const MIN_DB: f32 = -60.0;
+pub(crate) const MAX_DB: f32 = 24.0;
 const DB_SPAN: f32 = MAX_DB - MIN_DB;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -649,6 +649,8 @@ pub struct MixerUi {
     pub(crate) level_edits: std::collections::BTreeSet<u16>,
     pub insertion_hover: Option<(u16,(f32,f32),std::time::Instant)>,
     pub insertion_ready: bool,
+    /// The first insert that new sounds look for a free one from, while some are being let go on the mixer.
+    pub(crate) free_from: u16,
     /// Collapsed separators in the current project view, keyed by stable track identity.
     pub(crate) collapsed_sections: std::collections::BTreeSet<u64>,
     pub(crate) section_motion: crate::smooth::Folds<u64>,
@@ -748,7 +750,7 @@ pub const WAVE_LEN: usize = 600;
 
 impl Default for MixerUi {
     fn default() -> Self {
-        MixerUi { level_edits: Default::default(), insertion_hover:None,insertion_ready:false,collapsed_sections:Default::default(),section_motion:Default::default(),separator_arrow:SeparatorArrow::load(),slot_scroll: HashMap::new(), slots_shown: HashMap::new(), mini_eq: Default::default(), clipboard:None, recording: Default::default(), all_fx_bypassed: false, peak_view: Default::default(), sel: Vec::new(), layout: WIDE, traditional_layout: 3, meter_fader_balance: load_meter_fader_balance(), full_size: crate::prefs::text("mixer_full_size").and_then(|s|s.parse::<u8>().ok()).filter(|i|usize::from(*i)<FULL_SIZES.len()).unwrap_or(0), vintage_layout: if crate::settings_file::flag("vintage_full_mixer", false) { WIDE } else { TRADITIONAL }, rack_comfortable:crate::prefs::text("mixer_channel_strip_comfortable").as_deref()==Some("1"),rack_width:crate::prefs::text("mixer_channel_strip_width").and_then(|v|v.parse::<u16>().ok()).map_or(128.,|v|f32::from(v.clamp(96,320))),rack_min_height:Default::default(),mapped_page:Default::default(),rack_pages:Default::default(),rack_auto_width:Default::default(),rack_errors:Default::default(), strip_edit:None, pending: Vec::new(), meters: Vec::new(),
+        MixerUi { level_edits: Default::default(), insertion_hover:None,insertion_ready:false,free_from:0,collapsed_sections:Default::default(),section_motion:Default::default(),separator_arrow:SeparatorArrow::load(),slot_scroll: HashMap::new(), slots_shown: HashMap::new(), mini_eq: Default::default(), clipboard:None, recording: Default::default(), all_fx_bypassed: false, peak_view: Default::default(), sel: Vec::new(), layout: WIDE, traditional_layout: 3, meter_fader_balance: load_meter_fader_balance(), full_size: crate::prefs::text("mixer_full_size").and_then(|s|s.parse::<u8>().ok()).filter(|i|usize::from(*i)<FULL_SIZES.len()).unwrap_or(0), vintage_layout: if crate::settings_file::flag("vintage_full_mixer", false) { WIDE } else { TRADITIONAL }, rack_comfortable:crate::prefs::text("mixer_channel_strip_comfortable").as_deref()==Some("1"),rack_width:crate::prefs::text("mixer_channel_strip_width").and_then(|v|v.parse::<u16>().ok()).map_or(128.,|v|f32::from(v.clamp(96,320))),rack_min_height:Default::default(),mapped_page:Default::default(),rack_pages:Default::default(),rack_auto_width:Default::default(),rack_errors:Default::default(), strip_edit:None, pending: Vec::new(), meters: Vec::new(),
             alt_modules: crate::mixer_alt::load(), meter_cfg: Default::default(), meter_at: None, solo: None, wheel_grab: None, waveforms: false, waves: Vec::new(), extra: true,
             faders: FaderGroup::default(), move_grab: None, slot_clipboard: None }
     }

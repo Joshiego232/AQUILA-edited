@@ -831,6 +831,16 @@ impl App {
                 _=>{}
             }
         }
+        // The other samples picked with this one go along (spec §12).
+        let sounds: Vec<std::path::PathBuf> = match &item {
+            Item::Sample(path) => std::iter::once(path.clone()).chain(crate::browser_pick::other_samples(&self.state, path)).map(Into::into).collect(),
+            Item::Samples(paths) => paths.iter().map(Into::into).collect(),
+            Item::File(path) if view::file_icon(path) == crate::icons::Icon::FileAudio => vec![path.into()],
+            _ => Vec::new(),
+        };
+        if !sounds.is_empty() && let Some(strip) = self.mixer_drop_strip() {
+            return crate::playlist_tracks::drops::on_mixer(self, sounds, strip);
+        }
         let (x, y) = self.mouse;
         let win = self.top_hit(x, y).and_then(|h| h.win);
         let grid = self.pl_grid().filter(|g| g.contains(x, y) && win == Some(Win::Playlist));

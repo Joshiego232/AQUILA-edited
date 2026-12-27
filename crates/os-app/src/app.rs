@@ -341,6 +341,10 @@ pub enum Action {
     /// The Studio skin's inspector opens or closes (`crate::inspector`); what it shows opens its menu.
     Inspector,
     InspectRegion(usize),
+    /// A setting of the selected audio clips in the inspector, their mute and their direction.
+    ClipSetting(crate::clip_props::Setting),
+    ClipMuted,
+    ClipReversed,
     InspectTrack(u16),
     /// The song position goes to the beginning.
     ToStart,
@@ -1288,6 +1292,7 @@ pub enum Drag {
     Events(crate::events::Stroke),
     /// Vertical drag on the pattern name box steps the number (spec: ui/pattern-menu.md §1).
     PatternBox { y0: f32, p0: u16 },
+    ClipSetting { setting: crate::clip_props::Setting, x0: f32, starts: Vec<(usize, f32)>, moved: bool },
     /// Move a floating window (offset of the mouse from its top-left).
     Window { win: Win, dx: f32, dy: f32 },
     SettingsWindow { dx: f32, dy: f32 },
@@ -6393,6 +6398,28 @@ impl App {
         }
     }
 
+    /// Play plays what is being worked on, until someone chooses it in the display: the song once a clip is put in it by
+    /// hand, the pattern while the one being written is nowhere in it. What is heard now goes on until it stops.
+    pub(crate) fn follow_work(&mut self) {
+        use crate::playlist::Plays;
+        let s = &mut self.state;
+        if !s.studio || self.transport.state() != TransportState::Stopped { return; }
+        let placed = std::mem::take(&mut s.playlist.placed);
+        let song = match s.playlist.plays {
+            Plays::Chosen => return,
+            Plays::AsItWas if placed && !s.song_mode => true,
+            Plays::AsItWas => return,
+            // Something else turned it since, as a press on the song's ruler does.
+            Plays::Work(last) if last != s.song_mode => { s.playlist.plays = Plays::AsItWas; return; }
+            Plays::Work(_) => placed || !crate::playlist::loose_pattern(s),
+        };
+        s.playlist.plays = Plays::Work(song);
+        if s.song_mode != song {
+            s.song_mode = song;
+            self.invalidate();
+        }
+    }
+
     /// Periodic housekeeping; returns whether a repaint is needed.
     pub fn tick(&mut self) -> bool {
         if self.routing.as_mut().is_some_and(|p|p.refresh(&self.midi_play)){self.invalidate();}
@@ -6406,6 +6433,7 @@ impl App {
         if crate::note_props::follow(&mut self.state) {
             self.invalidate();
         }
+        self.follow_work();
         self.state.session.flush_written();
         crate::arranger::tick(self);
         crate::harmony::tick(self, std::time::Instant::now());
@@ -7352,24 +7380,37 @@ impl App {
     }
 
     pub(crate) fn import_stems(&mut self,files:Vec<PathBuf>,track:u16,tick:u32){
+        self.import_sounds(files,track,tick,None);
+    }
+
+    /// `on`: the strip of the mixer that they were let go on, 0 beside them all. There each goes to a track of its own,
+    /// under all others, and to a mixer track of its own, from that strip on.
+    pub(crate) fn import_sounds(&mut self,files:Vec<PathBuf>,track:u16,tick:u32,on:Option<u16>){
         let placement_edge = self.playlist_placement_edge(self.mouse.0);
         let mut failures=Vec::new();let mut from=track;let mut selected=Vec::new();
         let previous=self.state.history.begin_sequence();
+        self.state.mixer.free_from=on.unwrap_or(0);
         for path in &files {
             match crate::playlist::drop_audio_clip(&mut self.state,&path.to_string_lossy(),from,tick){
-                Ok(i)=>{from=crate::playlist::clips(&self.state)[i].track.saturating_add(1);selected.push(i);},
+                Ok(i)=>{
+                    from=if on.is_some(){crate::playlist_tracks::drops::under_all(&self.state)}
+                        else{crate::playlist::clips(&self.state)[i].track.saturating_add(1)};
+                    selected.push(i);
+                },
                 Err(reason)=>failures.push(format!("{}: {reason}",path.display())),
             }
         }
+        self.state.mixer.free_from=0;
         // Stems come with a mixer track each. On its own a sound that lands on the Master stays there, as ever.
         let s = &self.state;
         let loose: Vec<usize> = selected.iter().copied().filter(|&i| {
             matches!(crate::playlist::clips(s)[i].source, os_model::ClipSource::Channel(id) if s.project.channel(id).is_some_and(|ch| ch.mixer_track == 0))
         }).collect();
-        if selected.len() > 1 && let Some(&first) = loose.first() && crate::prefs::check(&crate::prefs::ROUTE_RACK_SAMPLES) {
+        if let Some(&first) = loose.first()
+            && (on.is_some() || selected.len() > 1 && crate::prefs::check(&crate::prefs::ROUTE_RACK_SAMPLES)) {
             self.state.playlist.sel = loose;
             crate::control::edit_app(self, "Import stems", crate::control::command::Region::Project, |app| {
-                app.state.selected_mixer = 0;
+                app.state.selected_mixer = on.unwrap_or(0);
                 crate::send_to_mixer::send(&mut app.state, crate::send_to_mixer::Of::Clip(first), false)
             });
         }
@@ -7377,11 +7418,23 @@ impl App {
         if let Some(&i) = selected.first() {
             self.state.playlist.remember_edge_placement(placement_edge, i);
         }
-        self.state.playlist.sel=selected;
-        // The next key is for what was dropped, whichever window was in front.
-        self.state.raise(Win::Playlist);
-        self.state.message=Some(format!("Imported {} of {} stems{}",
-            files.len()-failures.len(),files.len(),if failures.is_empty(){String::new()}else{format!(" — {}",failures.join(", "))}));
+        if on.is_some() {
+            // The mixer stays in front, at the first of them.
+            let channel = selected.first().map(|&i| crate::playlist::clips(&self.state)[i].source);
+            if let Some(os_model::ClipSource::Channel(id)) = channel && let Some(n) = self.state.project.channel(id).map(|ch| ch.mixer_track) {
+                crate::mixer::select(&mut self.state, n, false);
+            }
+            self.state.playlist.sel=selected;
+        } else {
+            self.state.playlist.sel=selected;
+            // The next key is for what was dropped, whichever window was in front.
+            self.state.raise(Win::Playlist);
+        }
+        self.state.message=Some(match (files.as_slice(), failures.as_slice()) {
+            ([file], []) => format!("Added audio clip {}", file.display()),
+            _ => format!("Imported {} of {} stems{}",
+                files.len()-failures.len(),files.len(),if failures.is_empty(){String::new()}else{format!(" — {}",failures.join(", "))}),
+        });
         self.invalidate();
     }
 
@@ -7481,6 +7534,9 @@ impl App {
         }
         if let Some(row)=crate::playlist_tracks::drops::header_at(self) {
             crate::playlist_tracks::drops::sample(self,path.to_string_lossy().into_owned(),row);return;
+        }
+        if let Some(strip) = self.mixer_drop_strip() {
+            return crate::playlist_tracks::drops::on_mixer(self, vec![path], strip);
         }
         if self.pl_grid.is_none_or(|g| !g.contains(x, y)) {
             self.state.message = Some("Drop audio files on the arranger to add audio clips".into());
@@ -9102,7 +9158,15 @@ impl App {
                 }
                 Drag::Scoring(gesture) => { crate::scoring::drag(self, gesture); return true; }
                 Drag::ClipPicker { source, origin, started, collapse } => {
-                    let started = started || (x - origin.0).hypot(y - origin.1) >= 5.0;
+                    let begins = !started && (x - origin.0).hypot(y - origin.1) >= 5.0;
+                    let started = started || begins;
+                    if started && self.armed.is_some() {
+                        // Out of a box, not of the list beside the arrangement, its name goes with the pointer.
+                        if begins { crate::clip_picker::take(&mut self.state, source); }
+                        if let Some((_, x, y)) = self.state.browser_drag { self.damage_rect(views::browser::ghost_rect(x, y)); }
+                        self.state.browser_drag = Some((crate::playlist::source_name(&self.state, source), x, y));
+                        self.damage_rect(views::browser::ghost_rect(x, y));
+                    }
                     if started {
                         self.state.playlist.picker_ui.destination = crate::clip_picker::destination(self, self.pl_grid);
                         self.drag = Some(Drag::ClipPicker { source, origin, started, collapse });
@@ -9668,6 +9732,16 @@ impl App {
                 Drag::AnalogConsoleDial(dial, start) => dial.set(self, (start - y) * crate::prefs::control_drag()),
                 Drag::MergeScroll { category, start, travel, max } =>
                     crate::project_merge::scroll_to(self, category, start, travel, max, y),
+                Drag::ClipSetting { setting, x0, starts, moved } => {
+                    if moved || (x - x0).abs() >= 2.0 {
+                        let s = &mut self.state;
+                        if !moved { crate::playlist::snapshot_as(s, crate::clip_props::SETTINGS_STEP); }
+                        crate::clip_props::change(s, setting, &starts, Some((x - x0) * if self.shift { 0.1 } else { 1.0 }));
+                        self.drag = Some(Drag::ClipSetting { setting, x0, starts, moved: true });
+                        self.damage_win(Win::Playlist);
+                        self.damage_live(Live::AttachedInspector);
+                    }
+                }
                 Drag::PatternBox { y0, p0 } => {
                     let (y0, p0): (f32, u16) = (y0.to_owned(), p0.to_owned());
                     let steps = ((y0 - y) / crate::patterns::DRAG_STEP).trunc() as i32;
@@ -10735,6 +10809,15 @@ impl App {
             } else if self.state.playlist.picker_ui.selected.contains(&source) {
                 self.drag = Some(Drag::ClipPicker { source, origin: self.mouse, started: false, collapse });
             }
+            return;
+        }
+        if self.state.studio && matches!(action, Some(Action::PatternPrev | Action::PlClips)) {
+            // Pulled out of its box, the display's or the one over the tracks, the pattern is a clip; let go where it
+            // was pressed, the box opens its menu.
+            let source = if action == Some(Action::PlClips) { crate::playlist::source(&self.state) }
+                else { os_model::ClipSource::Pattern(self.state.pattern.max(1)) };
+            self.drag = Some(Drag::ClipPicker { source, origin: self.mouse, started: false, collapse: false });
+            self.armed = action;
             return;
         }
         if let Some(a) = action {
@@ -11859,6 +11942,15 @@ impl App {
         })
     }
 
+    /// Where a sound let go now lands in the mixer: the strip, 0 beside them all.
+    pub(crate) fn mixer_drop_strip(&self) -> Option<u16> {
+        #[cfg(any(windows, target_os = "macos"))]
+        if self.plugin_window_under_cursor().is_some() { return None; }
+        if self.modal_open() { return None; }
+        let (x, y) = self.mouse;
+        self.mixer_drop_destination(x, y).or_else(|| (self.top_hit(x, y)?.win == Some(Win::Mixer)).then_some(0))
+    }
+
     fn mixer_menu_drop_hit(&self, x: f32, y: f32) -> Option<&Hit> {
         if matches!(self.drag, Some(Drag::MixerTrackCopy { .. })) {
             // MouseUp can arrive before the first frame that removes the closed submenu.
@@ -11927,12 +12019,19 @@ impl App {
             self.clear_binding_press();
         }
         if matches!(self.drag,Some(Drag::PianoKeys{..})){self.drag=None;}
-        if matches!(self.drag, Some(Drag::ClipPicker { .. })) {
-            self.drag = None;
-            self.pressed = None;
-            self.state.playlist.picker_ui.destination = None;
-            self.damage_win(Win::Playlist);
-        }
+        self.cancel_clip_source();
+    }
+
+    /// A clip source on its way to the arrangement goes back.
+    fn cancel_clip_source(&mut self) -> bool {
+        if !matches!(self.drag, Some(Drag::ClipPicker { .. })) { return false; }
+        self.drag = None;
+        self.pressed = None;
+        self.armed = None;
+        self.state.playlist.picker_ui.destination = None;
+        if self.state.browser_drag.take().is_some() { self.invalidate(); }
+        self.damage_win(Win::Playlist);
+        true
     }
 
     fn cancel_rack_rows(&mut self) -> bool {
@@ -12365,11 +12464,14 @@ impl App {
         if let Some(Drag::ClipPicker { source, started, collapse, .. }) = self.drag.clone() {
             self.drag = None;
             self.pressed = None;
-            self.armed = None;
+            let armed = self.armed.take();
             self.state.playlist.picker_ui.destination = None;
+            self.state.browser_drag = None;
             if started {
                 let destination = crate::clip_picker::destination(self, self.pl_grid);
                 crate::clip_picker::drop(self, source, destination);
+            } else if let Some(action) = armed {
+                self.act(action);
             } else if collapse {
                 self.state.playlist.picker_ui.selected = vec![source];
             }
@@ -13862,12 +13964,7 @@ impl App {
         if *key == Key::Named(NamedKey::Escape) && self.editors.cancel_sampler_track_step() {
             return;
         }
-        if matches!(key, winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape))
-            && matches!(self.drag, Some(Drag::ClipPicker { .. }))
-        {
-            self.drag = None;
-            self.pressed = None;
-            self.state.playlist.picker_ui.destination = None;
+        if matches!(key, winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape)) && self.cancel_clip_source() {
             return;
         }
 
@@ -15541,7 +15638,7 @@ impl App {
                     // Play toggles pause (the position is held in place); Stop rewinds.
                     TransportState::Playing => {self.smart_record_tick();self.smart_finish();self.transport.pause();},
                     TransportState::Paused => crate::warp::resume(self),
-                    TransportState::Stopped => self.play_from_stop(),
+                    TransportState::Stopped => { self.follow_work(); self.play_from_stop() }
                 }
             }
             Action::Stop => {
@@ -15569,6 +15666,7 @@ impl App {
             Action::PatSong(song) => {
                 let changed = s.song_mode != song;
                 s.song_mode = song;
+                s.playlist.plays = crate::playlist::Plays::Chosen;
                 // The running playback follows the switch: it restarts in the new mode (a paused one is stopped),
                 // so the playheads always show what is heard.
                 if changed { crate::warp::cancel_play(self); }
@@ -16087,6 +16185,30 @@ impl App {
                 self.state.playlist.popup = Some(crate::playlist::Popup { x: at.0, y: at.1, items, sub: None, scroll: [0; 2], cascade: Vec::new() });
             }
             Action::Inspector => crate::inspector::toggle(),
+            Action::InspectRegion(i) if crate::playlist::clips(s).get(i).is_some_and(|c| crate::clip_props::is_audio(s, c)) => {
+                crate::prefs::set_check(&crate::clip_props::OPEN, !crate::prefs::check(&crate::clip_props::OPEN));
+                self.invalidate();
+            }
+            Action::ClipSetting(setting) => {
+                let starts = crate::clip_props::starts(s, setting);
+                let now = crate::anim::now();
+                let double = s.playlist.last_setting.replace((setting, now))
+                    .is_some_and(|(last, at)| last == setting && now.duration_since(at).as_millis() < 400);
+                if starts.is_empty() { return; }
+                if double || self.alt {
+                    s.playlist.last_setting = None;
+                    crate::playlist::snapshot_as(s, crate::clip_props::SETTINGS_STEP);
+                    crate::clip_props::change(s, setting, &starts, None);
+                    return self.invalidate();
+                }
+                self.drag = Some(Drag::ClipSetting { setting, x0: self.mouse.0, starts, moved: false });
+            }
+            Action::ClipMuted => { crate::clip_props::mute(s); self.invalidate(); }
+            Action::ClipReversed => {
+                let clips = crate::clip_props::starts(s, crate::clip_props::Setting::Gain).into_iter().map(|(i, _)| i).collect::<Vec<_>>();
+                crate::clip_props::reverse(s, &clips);
+                self.invalidate();
+            }
             Action::InspectRegion(i) => {
                 let (x, y) = self.mouse;
                 s.playlist.popup = Some(crate::playlist::clip_menu(s, i, x, y));
@@ -45605,16 +45727,12 @@ app.state.cables.borrow_mut().animate(false);
             app.alt = false;
             app.state.session.pending_open.take()
         };
-        // The defaults: Alt is Show clip properties (no window yet), no modifier Show channel settings.
-        assert_eq!(double(&mut app, &mut c, true), None, "Show clip properties opens nothing yet");
-        assert_eq!(double(&mut app, &mut c, false), Some(row));
-        // Show channel settings to Alt (Show clip properties takes "(none)"): only Alt opens the sampler.
-        let mut f = Form::applied();
-        f.pick(8, 2);
-        f.apply();
+        // The defaults: no modifier is Show clip properties, Alt Show channel settings. The inspector has the clip's
+        // properties; in a skin without one it is the channel all the same.
         assert_eq!((crate::prefs::choice(&CLIP_PROPERTIES), crate::prefs::choice(&CLIP_CHANNEL)), ("(none)", "Alt"));
-        assert_eq!(double(&mut app, &mut c, false), None);
+        assert_eq!(double(&mut app, &mut c, false), Some(row));
         assert_eq!(double(&mut app, &mut c, true), Some(row));
+        let mut f = Form::applied();
         // Show channel settings "(disabled)": no double-click opens it.
         f.pick(8, 0);
         f.apply();

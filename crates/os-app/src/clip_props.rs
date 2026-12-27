@@ -23,7 +23,130 @@ pub fn selected_audio(s: &State) -> Vec<usize> {
     s.playlist.sel.iter().copied().filter(|&i| all.get(i).is_some_and(|c| is_audio(s, c))).collect()
 }
 
-fn is_audio(s: &State, c: &Clip) -> bool {
+/// An audio clip's own settings in the inspector, each with a bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Setting {
+    Gain,
+    Pitch,
+    Fine,
+    Pan,
+    FadeIn,
+    FadeOut,
+}
+
+pub const SETTINGS_STEP: &str = "Clip settings";
+/// Whether the inspector shows them under the clip's name.
+pub const OPEN: crate::prefs::Check = crate::prefs::Check { key: "studio_inspector_clip", label: "Clip settings", default: false };
+
+impl Setting {
+    pub const ALL: [Setting; 6] = [Setting::Gain, Setting::Pitch, Setting::Fine, Setting::Pan, Setting::FadeIn, Setting::FadeOut];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Setting::Gain => "Gain",
+            Setting::Pitch => "Pitch",
+            Setting::Fine => "Fine tune",
+            Setting::Pan => "Pan",
+            Setting::FadeIn => "Fade in",
+            Setting::FadeOut => "Fade out",
+        }
+    }
+
+    /// As it is on `c`: dB, semitones, cents, −100 to 100, milliseconds.
+    pub fn of(self, c: &Clip) -> f32 {
+        match self {
+            Setting::Gain => 20.0 * c.gain().log10(),
+            Setting::Pitch => c.pitch_semitones() as f32,
+            Setting::Fine => c.fine_cents() as f32,
+            Setting::Pan => c.clip_pan() * 100.0,
+            Setting::FadeIn => c.fade_in().map_or(0.0, |f| f.0),
+            Setting::FadeOut => c.fade_out().map_or(0.0, |f| f.0),
+        }
+    }
+
+    /// Sets it on `c`, a clip of `room` milliseconds: a fade reaches at most to where the other one starts.
+    fn set(self, c: &mut Clip, v: f32, room: f32) {
+        let fade = |v: f32, other: f32, tension: f32| Some((v.min(room - other), tension)).filter(|f| f.0 >= 1.0);
+        match self {
+            Setting::Gain => c.set_gain(10f32.powf((v * 10.0).round() / 200.0)),
+            Setting::Pitch => c.set_pitch_semitones(v.round() as i32),
+            Setting::Fine => c.set_fine_cents(v.round() as i32),
+            Setting::Pan => c.set_clip_pan(v / 100.0),
+            Setting::FadeIn => c.set_fade_in(fade(v, Setting::FadeOut.of(c), c.fade_in_tension())),
+            Setting::FadeOut => c.set_fade_out(fade(v, Setting::FadeIn.of(c), c.fade_out_tension())),
+        }
+    }
+
+    pub fn text(self, c: &Clip) -> String {
+        let v = self.of(c);
+        match self {
+            Setting::Gain if v.abs() < 0.05 => "0.0 dB".into(),
+            Setting::Gain => format!("{v:+.1} dB"),
+            Setting::Pitch | Setting::Fine if v == 0.0 => "0".into(),
+            Setting::Pitch | Setting::Fine => format!("{v:+.0}"),
+            Setting::Pan => crate::knobs::pan_text(c.clip_pan()),
+            _ if v >= 1000.0 => format!("{:.2} s", v / 1000.0),
+            _ => format!("{v:.0} ms"),
+        }
+    }
+
+    /// What its bar fills, from 0 to 1: from nothing to the setting.
+    pub fn bar(self, c: &Clip, room: f32) -> (f32, f32) {
+        let v = self.of(c);
+        let side = |most: f32| (0.5, (0.5 + v / most / 2.0).clamp(0.0, 1.0));
+        match self {
+            Setting::Gain | Setting::Pitch => side(24.0),
+            Setting::Fine | Setting::Pan => side(100.0),
+            Setting::FadeIn | Setting::FadeOut => (0.0, (v / room.max(1.0)).clamp(0.0, 1.0).cbrt()),
+        }
+    }
+
+    /// `v` after a drag of `px`: a short fade is as easy to set as a long one.
+    fn moved(self, v: f32, px: f32, room: f32) -> f32 {
+        use crate::playlist::gain_menu::{MAX_DB, MIN_DB};
+        match self {
+            Setting::Gain => (v + px * 0.15).clamp(MIN_DB, MAX_DB),
+            Setting::Pitch => v + px / 6.0,
+            Setting::Fine | Setting::Pan => v + px,
+            Setting::FadeIn | Setting::FadeOut => ((v / room.max(1.0)).cbrt() + px / 160.0).clamp(0.0, 1.0).powi(3) * room,
+        }
+    }
+}
+
+/// How long clip `c` is where it lies, in milliseconds.
+pub fn room(s: &State, c: &Clip) -> f32 {
+    crate::playlist::song_ms(s, c.position, f64::from(c.length)) as f32
+}
+
+/// The selected audio clips that may be changed, each as `setting` is on it.
+pub fn starts(s: &State, setting: Setting) -> Vec<(usize, f32)> {
+    let all = clips(&s.session);
+    selected_audio(s).into_iter()
+        .filter(|&i| !crate::playlist::track_info(s, all[i].track).is_some_and(|t| t.locked || t.frozen.is_some()))
+        .map(|i| (i, setting.of(&all[i])))
+        .collect()
+}
+
+/// `setting` of the clips `starts` after a drag of `px`; `None`: as a new clip has it. The undo step is the caller's.
+pub fn change(s: &mut State, setting: Setting, starts: &[(usize, f32)], px: Option<f32>) {
+    for &(i, from) in starts {
+        let Some(c) = clips(&s.session).get(i) else { continue };
+        let room = room(s, c);
+        let to = px.map_or(0.0, |px| setting.moved(from, px, room));
+        setting.set(&mut arr_mut(&mut s.session).clips[i], to, room);
+    }
+    s.piano.dirty = true;
+}
+
+/// Mutes the selected audio clips, or lets them be heard again, all as the first is not.
+pub fn mute(s: &mut State) {
+    let idx: Vec<usize> = starts(s, Setting::Gain).into_iter().map(|(i, _)| i).collect();
+    let Some(&first) = idx.first() else { return };
+    let on = !clips(&s.session)[first].muted;
+    arr_edit(s, SETTINGS_STEP, |s| for i in idx { arr_mut(&mut s.session).clips[i].muted = on; });
+}
+
+pub(crate) fn is_audio(s: &State, c: &Clip) -> bool {
     source_kind(&s.session, c.source) == PickKind::Audio
 }
 

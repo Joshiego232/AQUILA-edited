@@ -425,6 +425,12 @@ mod tests {
         app.hits.iter().any(|h| matches!(h.action, Action::NewTrack(_) | Action::NewTrackNone))
     }
 
+    /// A picture of the window for whoever looks at it, in the folder `AQUILA_SHOTS`.
+    fn shot(c: &Canvas, name: &str) {
+        let Ok(dir) = std::env::var("AQUILA_SHOTS") else { return };
+        c.pixmap.save_png(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
+    }
+
     fn click(app: &mut App, x: f32, y: f32) {
         app.mouse_move(x, y);
         app.mouse_down();
@@ -547,7 +553,7 @@ mod tests {
             app.paint(&mut c, None);
             assert_eq!(pl::clips(&app.state).iter().map(|c| c.track).collect::<Vec<_>>(), [0, 1, 0], "{said}");
             assert_eq!(pl::track_count(&app.state), 2, "{said}");
-            for _ in 0..if attached { 5 } else { 3 } { crate::history::undo(&mut app.state).unwrap(); }
+            for _ in 0..3 { crate::history::undo(&mut app.state).unwrap(); }
             assert_eq!((pl::clips(&app.state).len(), pl::track_count(&app.state)), (0, 0), "{said}");
             assert_eq!(app.state.project.mixer.len(), before.mixer.len(), "{said}");
             // The pointer draws nothing there, and the right button only has its menu.
@@ -555,6 +561,139 @@ mod tests {
             app.paint(&mut c, None);
             click(&mut app, grid.x + 40.0, grid.y + 60.0);
             assert!(pl::clips(&app.state).is_empty(), "{said}");
+        }
+    }
+
+    /// A pattern was put in the song and Play still played the pattern alone.
+    #[test]
+    fn play_plays_what_is_being_worked_on() {
+        use crate::playlist::PlTool;
+        let start = || {
+            let (mut app, mut c) = studio();
+            app.act(Action::NewTrackNone);
+            app.state.playlist.tool = PlTool::Paint;
+            app.paint(&mut c, None);
+            assert!(!app.state.song_mode);
+            (app, c)
+        };
+        let brush = |app: &mut App, c: &mut Canvas, x: f32| {
+            let grid = app.pl_grid().unwrap();
+            let before = pl::clips(&app.state).len();
+            click(app, grid.x + x, grid.y + 12.0);
+            app.paint(c, None);
+            assert_eq!(pl::clips(&app.state).len(), before + 1);
+        };
+        let note = |app: &mut App| {
+            let n = app.state.pattern;
+            crate::patterns::pat_mut(&mut app.state, n).notes.push(os_model::Note::step(0, 0));
+        };
+        let (mut app, mut c) = start();
+        note(&mut app);
+        app.tick();
+        assert!(!app.state.song_mode, "nothing is in the song yet");
+        brush(&mut app, &mut c, 40.0);
+        app.tick();
+        assert!(app.state.song_mode);
+        // A pattern of its own, written before it is in the song, is heard alone; then in the song.
+        app.state.pattern = 2;
+        app.tick();
+        assert!(app.state.song_mode, "still empty");
+        note(&mut app);
+        app.tick();
+        assert!(!app.state.song_mode);
+        // The song's ruler is the song's.
+        app.state.song_mode = true;
+        app.tick();
+        app.tick();
+        assert!(app.state.song_mode);
+        // What is chosen in the display stays.
+        app.act(Action::PatSong(false));
+        brush(&mut app, &mut c, 400.0);
+        app.tick();
+        assert!(!app.state.song_mode);
+
+        // What plays goes on; the next Play is the song's.
+        let (mut app, mut c) = start();
+        note(&mut app);
+        app.act(Action::Play);
+        assert!(app.transport.playing() && !app.transport.song());
+        brush(&mut app, &mut c, 40.0);
+        app.tick();
+        assert!(!app.state.song_mode && app.transport.playing());
+        app.act(Action::Stop);
+        app.act(Action::Play);
+        assert!(app.state.song_mode && app.transport.song());
+        app.act(Action::Stop);
+        // Another project begins as before.
+        app.leave_project();
+        assert_eq!(app.state.playlist.plays, pl::Plays::AsItWas);
+        // The other skins do as FL Studio does.
+        let (mut app, mut c) = start();
+        app.state.studio = false;
+        app.state.playlist.placed = true;
+        app.tick();
+        assert!(!app.state.song_mode);
+        app.paint(&mut c, None);
+    }
+
+    #[test]
+    fn the_pattern_is_pulled_out_of_its_box_into_the_song() {
+        for (attached, over_tracks) in [(false, false), (true, false), (false, true), (true, true)] {
+            let (mut app, mut c) = studio();
+            if attached { crate::attached_mixer::toggle(&mut app); }
+            app.paint(&mut c, None);
+            // The display's and the one over the tracks.
+            let (action, win) = if over_tracks { (Action::PlClips, Some(Win::Playlist)) } else { (Action::PatternPrev, None) };
+            let bx = app.hits.iter().find(|h| h.action == action && h.win == win).unwrap().rect;
+            // Where it was pressed it is its menu, as ever.
+            click(&mut app, bx.cx(), bx.cy());
+            assert_eq!((app.state.menu_open.take(), app.state.playlist.popup.take().is_some()),
+                ((!over_tracks).then_some(crate::views::menus::PATTERNS), over_tracks));
+            app.paint(&mut c, None);
+            let grid = app.pl_grid().unwrap();
+            let pull = |app: &mut App, c: &mut Canvas, y: f32| {
+                app.mouse_move(bx.cx(), bx.cy());
+                app.mouse_down();
+                app.mouse_move(bx.cx() + 2.0, bx.cy() + 20.0);
+                app.mouse_move(grid.x + 40.0, y);
+                app.paint(c, None);
+                assert!(app.state.menu_open.is_none());
+                assert_eq!(app.state.browser_drag.as_ref().map(|d| d.0.as_str()), Some("Pattern 1"));
+                shot(c, "pattern");
+                assert!(!asked(app));
+            };
+            pull(&mut app, &mut c, grid.y + 60.0);
+            app.key(&winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape), false, false);
+            app.mouse_up();
+            assert!(pl::clips(&app.state).is_empty() && app.state.browser_drag.is_none() && app.state.menu_open.is_none());
+            let before = app.state.project.clone();
+            pull(&mut app, &mut c, grid.y + 60.0);
+            let at = app.playlist_drop_position().unwrap().1;
+            app.mouse_up();
+            app.tick();
+            app.paint(&mut c, None);
+            let clip = pl::clips(&app.state).first().cloned().unwrap_or_else(|| panic!("attached {attached}: {:?}", app.state.message));
+            assert_eq!((clip.source, clip.position), (ClipSource::Pattern(1), at));
+            assert_eq!(pl::track_count(&app.state), clip.track + 1);
+            assert!(app.state.song_mode && app.state.browser_drag.is_none());
+            // Another beside it, on the same track.
+            let row = pl::PGeom::new(&app.state, grid).y_of(clip.track) + 12.0;
+            app.mouse_move(bx.cx(), bx.cy());
+            app.mouse_down();
+            app.mouse_move(grid.x + 500.0, row);
+            app.mouse_up();
+            assert_eq!(pl::clips(&app.state).len(), 2);
+            assert_eq!(pl::clips(&app.state)[1].track, clip.track);
+            crate::history::undo(&mut app.state).unwrap();
+            crate::history::undo(&mut app.state).unwrap();
+            assert_eq!((pl::clips(&app.state).len(), app.state.project.mixer.len()), (0, before.mixer.len()));
+            // Let go outside the arrangement it changes nothing.
+            app.paint(&mut c, None);
+            app.mouse_move(bx.cx(), bx.cy());
+            app.mouse_down();
+            app.mouse_move(bx.cx() + 30.0, bx.cy());
+            app.mouse_up();
+            assert!(pl::clips(&app.state).is_empty() && app.state.menu_open.is_none() && app.state.browser_drag.is_none());
         }
     }
 
@@ -584,6 +723,93 @@ mod tests {
         app.state.browser_drag = None;
         app.paint(&mut c, None);
         assert!(asked(&app));
+    }
+
+    /// A double click on an audio clip opened ML Sampler: what one wants there are the clip's own settings.
+    #[test]
+    fn an_audio_clips_settings_are_in_the_inspector() {
+        use crate::clip_props::Setting;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Loop.wav");
+        os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&path).unwrap(), 48_000, &[0.2; 48_000 * 8]).unwrap();
+        let (mut app, mut c) = studio();
+        crate::prefs::set_check(&crate::inspector::OPEN, false);
+        app.act(Action::NewTrackNone);
+        app.paint(&mut c, None);
+        let clip = pl::drop_audio_clip(&mut app.state, &path.to_string_lossy(), 0, 0).unwrap();
+        app.paint(&mut c, None);
+        let of = |app: &App, action: Action| app.hits.iter().rev().find(|h| h.action == action).map(|h| h.rect);
+        let double = |app: &mut App, c: &mut Canvas, alt: bool| {
+            let grid = app.pl_grid().unwrap();
+            let g = pl::PGeom::new(&app.state, grid);
+            app.alt = alt;
+            app.state.playlist.last_clip = None;
+            for _ in 0..2 { click(app, grid.x + 60.0, g.y_of(0) + 40.0); }
+            app.alt = false;
+            app.paint(c, None);
+        };
+        double(&mut app, &mut c, true);
+        assert!(app.state.pending_open.take().is_some() && of(&app, Action::ClipMuted).is_none());
+        double(&mut app, &mut c, false);
+        assert!(app.state.pending_open.is_none() && crate::inspector::shown(&app.state));
+        for setting in Setting::ALL { assert!(of(&app, Action::ClipSetting(setting)).is_some(), "{setting:?}"); }
+        let now = |app: &App| pl::clips(&app.state)[clip].clone();
+        let pull = |app: &mut App, setting: Setting, px: f32| {
+            let r = of(app, Action::ClipSetting(setting)).unwrap();
+            app.state.playlist.last_setting = None;
+            app.mouse_move(r.cx(), r.cy());
+            app.mouse_down();
+            for step in 1..=4 { app.mouse_move(r.cx() + px * step as f32 / 4.0, r.cy()); }
+            app.mouse_up();
+        };
+        // Each a drag and one step back.
+        for (setting, px, said) in [(Setting::Gain, 40.0, "+6.0 dB"), (Setting::Pitch, -30.0, "-5"), (Setting::Fine, 25.0, "+25"),
+            (Setting::FadeIn, 80.0, "500 ms"), (Setting::FadeOut, 80.0, "500 ms")] {
+            let before = now(&app);
+            pull(&mut app, setting, px);
+            assert_eq!(setting.text(&now(&app)), said);
+            assert_eq!(crate::history::undo(&mut app.state).as_deref(), Some(crate::clip_props::SETTINGS_STEP));
+            assert_eq!(now(&app), before, "{setting:?}");
+            crate::history::redo(&mut app.state).unwrap();
+        }
+        pull(&mut app, Setting::Pan, -50.0);
+        assert_eq!(now(&app).clip_pan(), -0.5);
+        app.paint(&mut c, None);
+        shot(&c, "clip");
+        // A press alone changes nothing, two put it back.
+        let (done, r) = (app.state.history.done(), of(&app, Action::ClipSetting(Setting::Gain)).unwrap());
+        app.state.playlist.last_setting = None;
+        click(&mut app, r.cx(), r.cy());
+        assert_eq!((app.state.history.done(), Setting::Gain.text(&now(&app)).as_str()), (done, "+6.0 dB"));
+        click(&mut app, r.cx(), r.cy());
+        assert_eq!(Setting::Gain.text(&now(&app)), "0.0 dB");
+        // The fades meet, they do not cross.
+        pull(&mut app, Setting::FadeIn, 900.0);
+        let (c1, room) = (now(&app), crate::clip_props::room(&app.state, &now(&app)));
+        assert!((Setting::FadeIn.of(&c1) + Setting::FadeOut.of(&c1) - room).abs() < 1.0);
+        for (action, on) in [(Action::ClipMuted, true), (Action::ClipMuted, false), (Action::ClipReversed, true)] {
+            let r = of(&app, action.clone()).unwrap();
+            click(&mut app, r.cx(), r.cy());
+            assert_eq!(if action == Action::ClipMuted { now(&app).muted } else { now(&app).reversed() }, on);
+        }
+        // Under a pattern's name there is nothing of the kind, and a locked track keeps its clip.
+        app.paint(&mut c, None);
+        pl::arr_mut(&mut app.state).tracks[0].locked = true;
+        let before = now(&app);
+        pull(&mut app, Setting::Gain, 40.0);
+        assert_eq!(now(&app), before);
+        pl::arr_mut(&mut app.state).tracks[0].locked = false;
+        pl::arr_mut(&mut app.state).clips.push(Clip::new(0, 384, 1, ClipSource::Pattern(1)));
+        app.state.playlist.sel = vec![clip + 1];
+        app.paint(&mut c, None);
+        assert!(of(&app, Action::ClipMuted).is_none());
+        // Its name folds them away.
+        app.state.playlist.sel = vec![clip];
+        app.paint(&mut c, None);
+        let r = of(&app, Action::InspectRegion(clip)).unwrap();
+        click(&mut app, r.cx(), r.cy());
+        app.paint(&mut c, None);
+        assert!(of(&app, Action::ClipMuted).is_none() && app.state.playlist.popup.is_none());
     }
 
     #[test]

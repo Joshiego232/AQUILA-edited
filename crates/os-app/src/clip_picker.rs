@@ -268,11 +268,16 @@ pub fn destination(app: &App, grid: Option<Rect>) -> Option<Destination> {
         Action::PlPickList => return Some(Destination::End),
         _ => {}
     }
-    let grid = grid.filter(|grid| grid.contains(x, y))?;
-    let geom = PGeom::new(&app.state, grid);
-    let track = geom.track_at(y);
-    let tick = pl::snap_place(&app.state, &geom, geom.tick_at(x), app.alt);
-    Some(Destination::Playlist { track, tick })
+    grid?;
+    app.playlist_drop_position().map(|(track, tick)| Destination::Playlist { track, tick })
+}
+
+/// `source` alone is on its way to the arrangement, from outside the list.
+pub(crate) fn take(s: &mut State, source: ClipSource) {
+    pl::close_compound_brush(s);
+    pl::pick_source(s, source);
+    s.playlist.picker = pl::source_kind(s, source);
+    s.playlist.picker_ui.selected = vec![source];
 }
 
 pub(crate) fn selected(s: &State, fallback: ClipSource) -> Vec<ClipSource> {
@@ -377,8 +382,13 @@ pub fn drop(app: &mut App, source: ClipSource, destination: Option<Destination>)
     let items = selected(s, source);
     match destination {
         Some(Destination::Playlist { track, tick }) => {
+            // Under the last linked track they bring theirs, in the same step.
+            let below = (track >= pl::TRACKS && crate::attached_mixer::mirror_structure(s)).then(|| s.history.begin_sequence());
+            let track = below.as_ref().and_then(|_| items.iter().filter_map(|_| crate::attached_mixer::row_below(s)).min()).unwrap_or(track);
             let before = pl::clips(s).len();
-            match pl::place_picker_sources(s, &items, track, tick) {
+            let placed = pl::place_picker_sources(s, &items, track, tick);
+            if let Some(below) = below { crate::history::end_sequence(s, below, "Drop clips from picker"); }
+            match placed {
                 Ok(()) if pl::clips(s).len() > before => {
                     s.playlist.remember_edge_placement(placement_edge, before);
                 }
