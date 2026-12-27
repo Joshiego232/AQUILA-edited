@@ -3462,7 +3462,7 @@ pub fn duplicate(s: &mut State) {
         Some((r0, r1)) if r1 > r0 => r1 - r0,
         _ => {
             // Whole bars, as FL duplicates sections.
-            let bar = bar(s);
+            let bar = PGeom::new(s, Rect::new(0., 0., 1., 1.)).meter_at(a).0.bar;
             (b - a).div_ceil(bar) * bar
         }
     };
@@ -10095,8 +10095,10 @@ pub fn quantize_starts(s: &mut State) -> String {
 }
 
 pub(crate) fn quantize_to(s: &mut State, snap:Snap, unit: u32) -> String {
-    let geom=(s.global_snap.swing!=0 || matches!(snap,Snap::Custom(..))).then(||PGeom::new(s,Rect::new(0.,0.,1.,1.)));
-    let target=|pos:u32|geom.as_ref().map_or_else(||pos.saturating_add(unit/2)/unit*unit,|g|g.snap_tick(snap,pos.into(),false));
+    let snap = if matches!(snap, Snap::None) { Snap::Beat } else { snap };
+    let geom = PGeom::new(s, Rect::new(0., 0., 1., 1.));
+    let target = |pos: u32| geom.snap_tick(snap, f64::from(pos), false);
+    let _ = unit;
     let idx: Vec<usize> = if s.playlist.sel.is_empty() { (0..clips(s).len()).collect() } else { s.playlist.sel.clone() };
     let idx: Vec<_> = idx.into_iter().filter(|&i| clips(s).get(i)
         .is_some_and(|c| target(c.position) != c.position)).collect();

@@ -956,6 +956,43 @@ use crate::edit::playlist::{arr_mut};
         assert_eq!(info(5).name, None);
     }
 
+    /// Quick quantize and duplicate count bars from the time signature in force at the clip.
+    #[test]
+    fn quantize_and_duplicate_follow_time_signature_markers() {
+        let mut app = app();
+        let ppq = u32::from(app.state.session.project.ppq);
+        crate::playlist::add_marker(
+            &mut app.state,
+            os_model::TimeMarker {
+                kind: os_model::TimeMarker::SIGNATURE,
+                numerator: 3,
+                denominator: 4,
+                ..os_model::TimeMarker::new(3072, "3/4")
+            },
+        );
+        app.state.playlist.snap = crate::snap::EditorSnap::Grid(crate::playlist::Snap::Bar);
+        {
+            let arr = arr_mut(&mut app.state.session);
+            arr.clips = vec![
+                Clip::new(3072, 3 * ppq, 0, ClipSource::Pattern(1)),
+                Clip::new(3360, 3 * ppq, 0, ClipSource::Pattern(1)),
+            ];
+        }
+        app.state.playlist.sel.clear();
+        let message = run(&mut app, crate::playlist::Cmd::QuantizeStarts).unwrap();
+        assert!(message.contains("already starts on the grid"), "{message}");
+
+        {
+            let arr = arr_mut(&mut app.state.session);
+            arr.clips = vec![Clip::new(3072, 3 * ppq, 0, ClipSource::Pattern(1))];
+        }
+        app.state.playlist.sel = vec![0];
+        app.state.project.playlist_loop = None;
+        run(&mut app, crate::playlist::Cmd::Duplicate);
+        assert_eq!(clips(&app.state.session).len(), 2);
+        assert_eq!(clips(&app.state.session)[1].position, 3360);
+    }
+
     /// The ▸ menu's Collapse all / Expand all grouped tracks set every group; undo puts them back.
     #[test]
     fn collapse_and_expand_all() {
