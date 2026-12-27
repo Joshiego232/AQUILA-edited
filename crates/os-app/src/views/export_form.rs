@@ -116,9 +116,36 @@ fn easy_formats(ui: &mut Ui, f: &ExportForm, g: Rect) {
         }
         kit::pill(ui.c, t, b, caption, Font::new(14), kit::State::new(hovered, false, f.o.formats[format]));
     }
-    let source = if f.song { "Whole song" } else { "Current pattern" };
-    ui.c.text(Font::new(13), g.x + 12.0, g.y + 75.0, t.text_dim,
-        &format!("{} · {} · {}", language.text(source), language.text("Stereo"), f.summary_text()));
+    let font = Font::new(13);
+    let strip = Rect::new(g.x + 12.0, g.y + 72.0, 180.0, 22.0);
+    let studio = t.style.studio();
+    if studio { crate::views::pane::face(ui, strip, t.button); } else { ui.c.fill_rrect(strip, if lemon(ui) { lk::r_btn(t).min(11.0) } else { 11.0 }, t.sunken); }
+    let segs = ef::SEGS[0].1;
+    let sw = strip.w / segs.len() as f32;
+    let chosen = f.seg(0);
+    for (i, seg) in segs.iter().enumerate() {
+        let b = Rect::new((strip.x + i as f32 * sw).round(), strip.y, sw.round(), strip.h);
+        let (enabled, off) = if i == 0 { (f.song_ok, "The arranger is empty") } else { (f.pat_ok, "The pattern has no notes") };
+        let hov = enabled && hit(ui, b, DHit::Form(FHit::Seg(0, i as u8)), if enabled { ef::SEG_HINTS[0] } else { off });
+        if studio {
+            if i == chosen || hov {
+                let color = if i == chosen { t.main() } else { t.button_hi };
+                ui.c.push_clip(b);
+                ui.c.fill_rect_gradient(strip, color.shade(0.045), color.shade(-0.035), 5.0);
+                ui.c.pop_clip();
+            }
+            let ink = if i == chosen { os_theme::design::ink_on(t.main()) } else if enabled { t.text } else { t.text_faint };
+            let name = language.text(seg);
+            let fit = ui.c.fit_font(font, name, b.w - 8.0);
+            ui.c.text_center(fit, b, ink, name);
+        } else {
+            kit::pill(ui.c, t, b, language.text(seg), font, kit::State::new(hov, false, i == chosen));
+            if !enabled { ui.veil(b, t.sunken); }
+        }
+    }
+    let lh = ui.c.line_height(font);
+    ui.c.text(font, strip.right() + 14.0, (strip.cy() - lh / 2.0).round(), t.text_dim,
+        &format!("{} · {}", language.text("Stereo"), f.summary_text()));
 }
 
 /// Source: Play, Range and Tail as segmented rows, then the length and size line.

@@ -322,7 +322,8 @@ impl App {
             let text = format!("Nothing to export: the arranger is empty and {} has no notes.", crate::patterns::name_of(s, s.pattern));
             return self.tell(Kind::Warning, TITLE, spans(&[&text]));
         }
-        let song = if song { song_ok } else { !pat_ok };
+        // In Studio, an arrangement always starts on Song even when the transport is on Pattern.
+        let song = if s.studio && song_ok { true } else if song { song_ok } else { !pat_ok };
         let mut o = Options { wav_depth: 1, mp3_kbps: 320, ..Options::default() };
         let mut other_options = Options::load();
         if mp3 {
@@ -466,7 +467,7 @@ impl App {
                 f.advanced = advanced;
                 f.regions=false;
             }
-            FHit::Seg(0, i) if advanced_controls && (if i == 0 { f.song_ok } else { f.pat_ok }) => {
+            FHit::Seg(0, i) if (if i == 0 { f.song_ok } else { f.pat_ok }) => {
                 f.song = i == 0;
                 f.regions &= f.song;
                 f.selection &= f.has_selection();
@@ -1227,6 +1228,45 @@ mod tests {
         g.pat_secs = 60.0;
         // 16-bit stereo 44.1 kHz: 176400 bytes a second.
         assert_eq!(g.summary_text(), "1:00 long, about 10 MB");
+    }
+
+    #[test]
+    fn studio_export_starts_on_song_switches_in_easy_mode_and_offers_reveal_button() {
+        let mut app = App::new(None);
+        app.set_design(os_theme::design::Design::Lemon, false);
+        crate::prefs::set_check(&crate::dock::ONE_WINDOW, true);
+        app.state.session.project = crate::locked::Locked::new(crate::app::test_project());
+        // Both a non-empty pattern and an arrangement exist, while transport is in Pattern mode.
+        app.state.project.patterns[0].notes.push(os_model::Note::step(0, 0));
+        crate::playlist::arr_mut(&mut app.state).clips.push(os_model::Clip::new(0, 384, 0, os_model::ClipSource::Pattern(1)));
+        app.state.song_mode = false;
+        let mut canvas = os_ui::Canvas::new(1600, 1000, 1.0).unwrap();
+        app.paint(&mut canvas, None);
+        app.open_export(false);
+        let f = form(&app).expect("Export form");
+        assert!(f.song && f.song_ok && f.pat_ok, "Studio Export must start on Song when an arrangement exists");
+        assert!(!f.advanced, "Easy view is default");
+
+        // Easy view exposes Song / Pattern and allows switching between them.
+        app.paint(&mut canvas, None);
+        assert!(app.hits.iter().any(|h| h.action == crate::app::Action::Dlg(DHit::Form(FHit::Seg(0, 0)))));
+        assert!(app.hits.iter().any(|h| h.action == crate::app::Action::Dlg(DHit::Form(FHit::Seg(0, 1)))));
+        click(&mut app, FHit::Seg(0, 1));
+        assert!(!form(&app).unwrap().song, "Easy view switches to Pattern");
+        click(&mut app, FHit::Seg(0, 0));
+        assert!(form(&app).unwrap().song, "Easy view switches back to Song");
+
+        // The completion note carries a button to reveal the exported file.
+        app.dialog_key(&Key::Named(NamedKey::Escape), false, false);
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("Mix.wav");
+        std::fs::write(&out, b"RIFF").unwrap();
+        app.tips.set_note_file(out.clone());
+        app.state.message = Some("Exported 0:07 to Mix.wav".into());
+        crate::tips::tick(&mut app);
+        assert_eq!(app.tips.note_file().as_deref(), Some(out.as_path()));
+        app.paint(&mut canvas, None);
+        assert!(app.hits.iter().any(|h| h.action == crate::app::Action::NoteAction));
     }
 
     fn form_below(app: &App) -> &ExportForm {

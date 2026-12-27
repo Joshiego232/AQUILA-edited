@@ -270,6 +270,7 @@ pub enum Action {
     RackSolo(usize),
     Step(usize, u32),
     PadStep(usize, u16, u32),
+    NoteAction,
     /// Channel rack: activity / select slot, mixer track box (drag), add channel, resize edges
     /// (`views::rack::EDGE_*` bits).
     RackSelect(usize),
@@ -2961,6 +2962,9 @@ impl App {
                             if let Some(f) = files.first() {
                                 let _ = crate::theme_library::show_in_folder(f);
                             }
+                        }
+                        if let Some(f) = files.first() {
+                            self.tips.set_note_file(f.clone());
                         }
                         let more = if files.len() > 1 { format!(" + {} more", files.len() - 1) } else { String::new() };
                         let output = files.first().and_then(|path| path.file_name()).map_or(Cow::Borrowed(name.as_str()), |file| file.to_string_lossy());
@@ -16038,6 +16042,13 @@ impl App {
                 }
                 if w == Win::PianoRoll {
                     piano::center_keys(s, self.piano_grid.map_or(700.0, |g| g.h));
+                }
+            }
+            Action::NoteAction => {
+                if let Some(path) = self.tips.note_file() {
+                    if let Err(e) = crate::theme_library::show_in_folder(&path) {
+                        self.state.message = Some(format!("Could not show file: {e}"));
+                    }
                 }
             }
             Action::Util(Util::Help) => self.open_web(crate::help_links::HELP_INDEX_URL),
