@@ -1829,3 +1829,12 @@ La 27.1 è stata annullata alle 19:29, su richiesta, per farci stare queste corr
 - **Resta come prima:** il doppio clic su una clip audio apre le sue impostazioni, che sono la finestra di ML Sampler (Manage shortcuts), e i file lasciati sul rack diventano canali.
 - **Velocità del karaoke:** una canzone di 60 s è pronta in 21 s su un MacBook Air M4 libero. Con una compilazione in corso ci mette fino a sei volte tanto.
 - **Prove:** `a_sound_dropped_on_an_empty_song_is_its_first_track`, `none_of_these_leaves_the_arrangement_free_until_another_song`, `a_new_song_is_empty_until_a_template_is_picked`, `what_the_program_asks_is_seen_on_the_stage`, `a_wireless_headset_neither_listens_nor_plays_ones_voice_unless_asked`, `an_empty_sampler_never_goes_in_place_of_the_audio`, `audio_on_a_header_stays_audio_with_a_mixer_track_each`. Con il modello vero: `a_real_song_gets_on_the_stage` (variabile `AQUILA_KARAOKE_SONG`).
+
+## 53. Misuratori fermi dopo un salto (per la 28.1) — 27 dicembre 2026
+
+- **Da dove viene:** un utente su YouTube, "why the Volume Meter is not reading, it only reads when you record vocal". Vero.
+- **Difetto:** saltando in un altro punto mentre suona, circa una volta su tre i misuratori restavano a zero per tanto quanto si era già ascoltato (al massimo una ventina di secondi). Lo stesso cambiando scheda audio o buffer durante l'ascolto. In registrazione il microfono scrive i livelli per un'altra strada, quindi leggeva.
+- **Causa:** `TrackPeaks` tiene i livelli già calcolati finché il dispositivo non arriva a quel fotogramma. Un flusso nuovo riconta da zero, ma quelli avanzati dal vecchio, coi numeri alti, restavano davanti in coda.
+- **Ora** (`TrackPeaks::begin`, e lo stesso in `os-session`): i fotogrammi di un flusso solo crescono; se tornano indietro ne è cominciato un altro, e gli avanzi vanno via. `AutomationFeedback::record` aveva lo stesso difetto quando il flusso si riapriva con le stesse impostazioni di riproduzione: i comandi automatizzati restavano fermi a vista.
+- **Nel trailer** le barre si muovono e il numero sopra il fader segna −∞: quelle immagini riempivano `db` e non `maximum`. Corretto in `readme_shots::meters`; chi rifà le immagini di un video deve riempire anche `maximum`.
+- **Prova:** `meters_read_on_after_a_jump_while_playing` (prima 0–2 letture su 60 dopo un salto, ora tutte). Usa il turno `TEST_RECORDING`: i suoi flussi prendevano l'ingresso delle prove di ascolto dal vivo.

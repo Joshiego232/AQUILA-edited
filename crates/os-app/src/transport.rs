@@ -310,9 +310,11 @@ struct AutomationFeedback {
 }
 impl AutomationFeedback {
     fn record(&mut self,generation:u64,frame:u64,rate:u32,engine:&Engine) {
-        if self.generation!=generation {*self=Self{generation,..Default::default()};}
+        let step=u64::from((rate/120).max(1));
+        // The frames go back where a stream was opened again: the values shown stood still until it had played as long.
+        if self.generation!=generation || frame+step<self.next {*self=Self{generation,..Default::default()};}
         if frame<self.next {return;}
-        self.next=frame+u64::from((rate/120).max(1));
+        self.next=frame+step;
         let mut values=self.spare.pop().unwrap_or_default();engine.automation_values(&mut values);
         self.ticks.push_back((frame,values));
         while self.ticks.len()>256 {if let Some((_,v))=self.ticks.pop_front(){self.spare.push(v);}}
@@ -330,8 +332,19 @@ impl AutomationFeedback {
 const PEAK_TICKS: usize = 4096;
 
 impl TrackPeaks {
+    /// Another stream begins at output frame `frame`, before those of the one it takes over from: what that one had
+    /// rendered ahead is not heard any more. It stayed in front, and the meters read nothing until the new stream had
+    /// played for as long, after every jump of a song that was playing.
+    fn begin(&mut self, frame: u64) {
+        if self.ticks.back().is_some_and(|(last, _)| *last > frame) {
+            self.spare.extend(self.ticks.drain(..).map(|(_, v)| v));
+            self.vu_spare.extend(self.vu_ticks.drain(..));
+        }
+    }
+
     /// The peaks the playback's tick at output frame `frame` left in `e`.
     fn tick(&mut self, frame: u64, e: &mut Engine) {
+        self.begin(frame);
         e.tune_learning(&mut self.tune_learning);
         let mut v = self.spare.pop().unwrap_or_default();
         v.clear();
@@ -4159,6 +4172,9 @@ pub(crate) mod tests {
         assert_eq!(feed.generation,2);assert!(feed.current.is_empty());
         for frame in (400..400*1000).step_by(400){feed.record(2,frame,48000,&engine);}
         assert!(feed.ticks.len()<=256);assert!(feed.spare.len()<=257);
+        // The stream opened again for other settings: its frames begin anew, and so do the values.
+        feed.record(2,0,48000,&engine);feed.record(2,200,48000,&engine);
+        assert_eq!(feed.ticks.iter().map(|t|t.0).collect::<Vec<_>>(),[0]);
         let transport=super::Transport::new(None);
         assert_eq!(transport.automation_values(),Some(Vec::new()),"stopped playback clears visual feedback");
     }
@@ -6744,6 +6760,15 @@ pub(crate) mod tests {
         t.now[0] = frame([0.0, 0.9], 0.0);
         assert_eq!(t.take(None), vec![[0.3, 0.9], [0.0, 0.0]], "stopped: everything, live notes' too");
         assert_eq!(t.spare.len(), 3, "their vectors are used again");
+        // Another stream: what the one before had ready goes, and its own is read as soon as it is heard.
+        t.ticks.extend([(90_000, vec![frame([0.8, 0.8], 0.0)]), (90_200, vec![frame([0.8, 0.8], 0.0)])]);
+        t.vu_ticks.extend([vec![[0.4, 0.4]], vec![[0.4, 0.4]]]);
+        t.begin(90_400);
+        assert_eq!((t.ticks.len(), t.vu_ticks.len()), (2, 2), "the same stream goes on");
+        t.begin(0);
+        assert_eq!((t.ticks.len(), t.vu_ticks.len(), t.vu_spare.len()), (0, 0, 2));
+        t.ticks.push_back((0, vec![frame([0.6, 0.6], 0.0)]));
+        assert_eq!(t.take(Some(200))[0], [0.6, 0.6]);
     }
 
     #[test]
@@ -6762,6 +6787,43 @@ pub(crate) mod tests {
         assert!(t.vu_fresh);
         assert_eq!(t.vu, vec![[0.05, 0.025]], "VU falls; it does not retain the interval peak");
         assert_eq!(t.vu_spare.len(), 2);
+    }
+
+    /// Playback that goes elsewhere while it plays is another stream, whose frames count from nothing: what the old one
+    /// had rendered ahead stood before it in the meters' queue, and they read nothing for as long as it had played.
+    #[test]
+    fn meters_read_on_after_a_jump_while_playing() {
+        // Its streams would take the input that other tests monitor.
+        let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+        let mut project = crate::app::test_project();
+        let ch = project.channels[0].index;
+        project.patterns = vec![os_model::Pattern { number: 1, notes: (0..64).map(|i| os_model::Note { length: 12, key: 60, ..os_model::Note::step(ch, i * 24) }).collect(), ..Default::default() }];
+        let t = Transport::new(None);
+        // Once the new stream is heard: how many readings, one for each frame of the window, are not silent.
+        let read = || {
+            wait_for(|| t.seconds() > 0.1);
+            let (mut feedback, mut vu, mut heard) = (Vec::new(), Vec::new(), 0);
+            for _ in 0..24 {
+                std::thread::sleep(Duration::from_millis(16));
+                if t.read_mixer_meters(&mut feedback, &mut vu).is_some() && feedback.first().is_some_and(|m| m.peaks[0] > 0.0) { heard += 1; }
+            }
+            heard
+        };
+        let mut readings = Vec::new();
+        for jump in 0..6 {
+            t.play(&project, PlayMode::Pattern(1), f64::from(jump * 96));
+            readings.push(read());
+        }
+        // Another buffer length or card opens the stream again where it was.
+        t.reopen();
+        std::thread::sleep(Duration::from_millis(150));
+        readings.push(read());
+        t.playback_settings_changed();
+        std::thread::sleep(Duration::from_millis(150));
+        readings.push(read());
+        t.stop();
+        println!("readings that heard something, of 24: {readings:?}");
+        assert!(readings.iter().all(|&n| n > 12), "{readings:?}");
     }
 
     /// Linux shared mode on a sound server that takes long blocks (a tenth of a second and more at a 4096-frame

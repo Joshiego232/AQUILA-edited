@@ -288,6 +288,8 @@ fn meters(app: &mut App) {
         let db = |v: f32| if v <= 0.0 { -100.0 } else { 20.0 * (v * 0.9).log10() };
         m.db = [db(l), db(r)];
         m.hold = [db(l) + 2.5, db(r) + 2.0];
+        // The number over the fader too: it said -∞ over a moving meter.
+        m.maximum = if l > 0.0 { m.hold[0].max(m.hold[1]) } else { crate::meters::SILENT };
         m.held = [0.3, 0.3];
     }
 }

@@ -355,8 +355,13 @@ struct TrackPeaks {
 const PEAK_TICKS: usize = 4096;
 
 impl TrackPeaks {
-    /// The peaks the playback's tick at output frame `frame` left in `e`.
+    /// The peaks the playback's tick at output frame `frame` left in `e`. Where the frames go back another stream begins:
+    /// what the one before had rendered ahead is not heard any more. It stayed in front, and the meters read nothing
+    /// until the new stream had played for as long.
     fn tick(&mut self, frame: u64, e: &mut Engine) {
+        if self.ticks.back().is_some_and(|(last, _)| *last > frame) {
+            self.spare.extend(self.ticks.drain(..).map(|(_, v)| v));
+        }
         let mut v = self.spare.pop().unwrap_or_default();
         v.clear();
         e.take_track_peaks(&mut v);
@@ -4081,6 +4086,13 @@ mod tests {
         merge(&mut t.now, &[[0.0, 0.9]]);
         assert_eq!(t.take(None), vec![[0.3, 0.9], [0.0, 0.0]], "stopped: everything, live notes' too");
         assert_eq!(t.spare.len(), 3, "their vectors are used again");
+        // Another stream begins: what the one before had ready goes.
+        t.ticks.push_back((90_000, vec![[0.8, 0.8]]));
+        let mut e = Engine::new(&crate::projects::test_project(), &mut SampleLibrary::default(), 48_000, PlayMode::Song);
+        t.tick(90_200, &mut e);
+        assert_eq!(t.ticks.len(), 2, "the same stream goes on");
+        t.tick(0, &mut e);
+        assert_eq!(t.ticks.iter().map(|(frame, _)| *frame).collect::<Vec<_>>(), [0]);
     }
 
     /// Linux shared mode on a sound server that takes long blocks (a tenth of a second and more at a 4096-frame
