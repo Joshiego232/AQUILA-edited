@@ -225,7 +225,7 @@ impl App {
 
     pub(crate) fn monitor_replacement(&self, project: &mut os_model::Project) {
         let Some(r) = self.audio_rec.as_ref().filter(|r| !r.editor && !r.ending
-            && r.mode == crate::record::AudioMode::ReplaceRecording) else {return};
+            && r.mode != crate::record::AudioMode::StackRecordings) else {return};
         let punch = r.loop_span.filter(|&(a,b)|a<=r.start_tick && r.start_tick<b).map_or(r.start_tick, |p|p.0);
         // Keep internal resampling sources audible. Only external input replaces its own playback.
         let lanes: Vec<_> = r.destination.iter().filter(|_| !r.input.device.is_empty())
@@ -1053,5 +1053,49 @@ mod preroll_tests{
             else{assert!(a.state.message.as_ref().is_some_and(|m|m.contains("Nothing was recorded")));}
         }
         assert!(root.starts_with(std::env::temp_dir())&&root.file_name().unwrap().to_string_lossy().starts_with("lemon-preroll-test-"));std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn second_take_mutes_first_take_while_monitoring_except_when_stacking() {
+        let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("Take1.wav");
+        os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&wav).unwrap(), 48_000, &vec![0.25; 96_000 * 4]).unwrap();
+        let mut a = App::new(None);
+        a.state.session.project = crate::locked::Locked::new(crate::app::test_project());
+        a.state.tempo = 120.0;
+        a.state.project.tempo = Some(120.0);
+        a.state.song_mode = true;
+        let bar = a.state.project.bar_ticks();
+        let idx = crate::playlist::drop_audio_clip(&mut a.state, wav.to_str().unwrap(), 0, 0).unwrap();
+        crate::playlist::arr_mut(&mut a.state).clips[idx].length = 2 * bar;
+        let dest = crate::mixer_recording::Destination {
+            attached: false, mixer: 1, row: 0, start: 0, length: 1, name: "Vocal".into(), color: None,
+        };
+        let input = Input { device: "Test ASIO".into(), asio: true, first: 0, stereo: true };
+        for (mode, should_mute) in [
+            (crate::record::AudioMode::CompTakes, true),
+            (crate::record::AudioMode::ReplaceRecording, true),
+            (crate::record::AudioMode::StackRecordings, false),
+        ] {
+            assert_eq!(a.rec_cmd(crate::record::RecCmd::AudioMode(mode)), None);
+            a.state.playlist.pos = bar;
+            a.one_click_begin(input.clone(), None, false).unwrap();
+            a.audio_rec.as_mut().unwrap().destination = Some(dest.clone());
+            let mut copy = a.state.project.clone();
+            a.monitor_replacement(&mut copy);
+            let monitored = &copy.arrangement().unwrap().clips[idx];
+            if should_mute {
+                assert_eq!(monitored.end(), bar, "{mode:?}: lead-in stays audible, overlapping take is silenced");
+            } else {
+                assert!(!monitored.muted && monitored.end() == 2 * bar, "{mode:?}: stacking keeps prior takes audible");
+            }
+            // Original project clip is untouched.
+            let original = &a.state.project.arrangement().unwrap().clips[idx];
+            assert!(!original.muted && original.end() == 2 * bar, "{mode:?}");
+            a.audio_rec = None;
+            a.state.rec.audio = false;
+        }
+        a.rec_cmd(crate::record::RecCmd::AudioMode(crate::record::AudioMode::CompTakes));
     }
 }
