@@ -660,42 +660,6 @@
   "keep": true
  },
  {
-  "id": "chow-multitool",
-  "name": "ChowMultiTool",
-  "by": "Jatin Chowdhury",
-  "about": "EQ, filters, waveshaper, band splitter, signal generator",
-  "licence": "GPL-3.0-only AND BSD-3-Clause AND MIT AND MPL-2.0 AND Apache-2.0 AND CC-BY-4.0",
-  "source": "https://github.com/Chowdhury-DSP/ChowMultiTool/tree/v1.1.0",
-  "version": "1.1.0",
-  "kind": "utility",
-  "files": {
-   "macos": {
-    "url": "https://github.com/Chowdhury-DSP/ChowMultiTool/releases/download/v1.1.0/ChowMultiTool-Mac-1.1.0.dmg",
-    "size": 30594689,
-    "sha256": "d56bd047d8d833306890ebc05102f1d4da31045d1986982caf571c98cdf3f747",
-    "take": [
-     "*.vst3"
-    ]
-   },
-   "windows-x86_64": {
-    "url": "https://github.com/Chowdhury-DSP/ChowMultiTool/releases/download/v1.1.0/ChowMultiTool-Win-64bit-1.1.0.exe",
-    "size": 7437272,
-    "sha256": "0ed347e15d244f2a115e0ecbfc219dbca1dd666ec371292d6a8c56f6deaaffbb",
-    "take": [
-     "*.vst3"
-    ]
-   },
-   "linux-x86_64": {
-    "url": "https://github.com/Chowdhury-DSP/ChowMultiTool/releases/download/v1.1.0/ChowMultiTool-Linux-x64-1.1.0.deb",
-    "size": 11107512,
-    "sha256": "69b6718b08a1072d1f27817dace1e07a689a2b8ce7cee9bc9530b107e2343803",
-    "take": [
-     "*.vst3"
-    ]
-   }
-  }
- },
- {
   "id": "dragonfly-reverb",
   "name": "Dragonfly Reverb",
   "by": "Michael Willis and Rob van den Berg",
@@ -1314,42 +1278,6 @@
   }
  },
  {
-  "id": "tonetinkerer",
-  "name": "ToneTinkerer",
-  "by": "Aleksandar Grbic (Tinkercaster / GuitarWiring)",
-  "about": "Guitar amps, pedals and cabinets with 23 ready sounds",
-  "licence": "MIT",
-  "source": "https://github.com/Tinkercaster/tonetinkerer/tree/v0.1.0",
-  "version": "0.1.0",
-  "kind": "distortion",
-  "files": {
-   "macos": {
-    "url": "https://github.com/Tinkercaster/tonetinkerer/releases/download/v0.1.0/ToneTinkerer-macOS.zip",
-    "size": 26584628,
-    "sha256": "9bb70805f834a7c200d47203d5cff19192237507f119fa6527d18b1e6916bbf6",
-    "take": [
-     "*.clap"
-    ]
-   },
-   "windows-x86_64": {
-    "url": "https://github.com/Tinkercaster/tonetinkerer/releases/download/v0.1.0/ToneTinkerer-Windows.zip",
-    "size": 14169705,
-    "sha256": "6ba9d1e8fc657f66527a54afbd5d39a27af42891a4a60d779d4a285821e21c27",
-    "take": [
-     "*.clap"
-    ]
-   },
-   "linux-x86_64": {
-    "url": "https://github.com/Tinkercaster/tonetinkerer/releases/download/v0.1.0/ToneTinkerer-Linux.tar.gz",
-    "size": 17039926,
-    "sha256": "2c7cff94907e920cd72ff33be441a093311078e86888c0ea7d8e770c50b5951f",
-    "take": [
-     "*.clap"
-    ]
-   }
-  }
- },
- {
   "id": "vitalium-verb",
   "name": "Vitalium Verb",
   "by": "Billy Messenger, after the reverb by Matt Tytel",
@@ -1525,42 +1453,6 @@
     "sha256": "dcb5960d882a294abf7a8af8796b9d9b2d647d38020e2a944c26070a4372e62e",
     "take": [
      "*.vst3"
-    ]
-   }
-  }
- },
- {
-  "id": "wolf-shaper",
-  "name": "Wolf Shaper",
-  "by": "Patrick Desaulniers (Wolf Plugins)",
-  "about": "A waveshaper whose curve you draw",
-  "licence": "GPL-3.0-or-later",
-  "source": "https://github.com/wolf-plugins/wolf-shaper/tree/v1.0.2",
-  "version": "1.0.2",
-  "kind": "distortion",
-  "files": {
-   "macos": {
-    "url": "https://github.com/wolf-plugins/wolf-shaper/releases/download/v1.0.2/wolf-shaper-v1.0.2-macos-universal.zip",
-    "size": 5980398,
-    "sha256": "19bba017c8eed9b697712d0f1e769ab30eb785534c152e6783017735fe73de03",
-    "take": [
-     "*.clap"
-    ]
-   },
-   "windows-x86_64": {
-    "url": "https://github.com/wolf-plugins/wolf-shaper/releases/download/v1.0.2/wolf-shaper-v1.0.2%2B20230515144200-windows-x64.zip",
-    "size": 5481008,
-    "sha256": "42a703a5f71b19855d9213d57f2261d2182c73c73d39730775188df3e4c47da9",
-    "take": [
-     "*.clap"
-    ]
-   },
-   "linux-x86_64": {
-    "url": "https://github.com/wolf-plugins/wolf-shaper/releases/download/v1.0.2/wolf-shaper-v1.0.2-linux-x64.zip",
-    "size": 5089663,
-    "sha256": "8b844e9b535d2b8a8a07fc6cec207beae8161f7d6da36e4a856a766aa441b848",
-    "take": [
-     "*.clap"
     ]
    }
   }

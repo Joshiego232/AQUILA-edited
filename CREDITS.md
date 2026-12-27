@@ -47,6 +47,8 @@ Nothing here comes with the program. A feature downloads its own files, from the
 
 They come with every download, just as their authors released them, and are loaded when you use them. Each has its own licence, and the link leads to its source. Thank you to everybody who made them.
 
+Spectral Suite asks its author's site for a newer version by itself when its window first opens, on Mac and Windows. AQUILA has no part in that, and cannot turn it off.
+
 <!-- plug-ins by others: written by packaging/plugins/collect.py -->
 | Plug-in | What it is | By | Licence |
 | --- | --- | --- | --- |
@@ -54,7 +56,6 @@ They come with every download, just as their authors released them, and are load
 | [Aeolus](https://github.com/Archie3d/aeolus_plugin/tree/v0.3.0) 0.3.0 | A pipe organ with four divisions, built up from harmonics | Arthur Benilov, after Fons Adriaensen | GPL-3.0-or-later AND AGPL-3.0-only AND CC-BY-4.0 AND OFL-1.1 |
 | [Airwindows Consolidated](https://github.com/baconpaul/airwin2rack/tree/3117e4a) 2026-12-23 | More than 500 small effects behind one window | Chris Johnson (Airwindows) and Paul Walker | AGPL-3.0-only AND MIT AND OFL-1.1 |
 | [Chorus Ex Machina](https://github.com/peastman/ChorusExMachina/tree/v1.3) 1.3 | A choir that sings the words you write | Peter Eastman | GPL-3.0-or-later |
-| [ChowMultiTool](https://github.com/Chowdhury-DSP/ChowMultiTool/tree/v1.1.0) 1.1.0 | EQ, filters, waveshaper, band splitter, signal generator | Jatin Chowdhury | GPL-3.0-only AND BSD-3-Clause AND MIT AND MPL-2.0 AND Apache-2.0 AND CC-BY-4.0 |
 | [CloudReverb](https://github.com/xunil-cloud/CloudReverb/tree/v0.5) 0.5 | Huge, endless reverbs and modulated echoes | xunil-cloud (BensonC), after Valdemar Erlingsson | GPL-3.0-only AND AGPL-3.0-only AND MIT AND BSD-3-Clause AND BSD-2-Clause AND OFL-1.1 |
 | [Dexed](https://github.com/asb2m10/dexed/tree/v1.1.1) 1.1.1 | Six-operator FM synthesizer that reads sysex voice banks | Pascal Gauthier, Raph Levien and contributors | GPL-3.0-or-later AND AGPL-3.0-only |
 | [dm-Repeat](https://github.com/davemollen/dm-Repeat/tree/v0.1.1) 0.1.1 | Delay with 1 to 24 repeats that can speed up or slow down | Dave Mollen | GPL-3.0-only |
@@ -100,7 +101,6 @@ They come with every download, just as their authors released them, and are load
 | [TapeMachine 2](https://github.com/dusk-audio/dusk-audio-plugins/tree/tapemachine-2-v1.0.14) 1.0.14 | Two studio tape machines with four tapes and several speeds | Dusk Audio (marc-korte) | GPL-3.0-or-later |
 | [TetraOP](https://github.com/tiagolr/tetraop/tree/v1.0.4) 1.0.4 | Four wavetable operators that modulate each other | Tilr (TiagoLr) | GPL-3.0-only AND AGPL-3.0-only |
 | [Tommy](https://github.com/tehguitarist/Tommy/tree/v1.4.3) 1.4.3 | Mild overdrive that keeps the guitar's own tone | Leigh Pierce (tehguitarist) | AGPL-3.0-only |
-| [ToneTinkerer](https://github.com/Tinkercaster/tonetinkerer/tree/v0.1.0) 0.1.0 | Guitar amps, pedals and cabinets with 23 ready sounds | Aleksandar Grbic (Tinkercaster / GuitarWiring) | MIT |
 | [Ultramaster KR-106](https://github.com/kayrockscreenprinting/ultramaster_kr106/tree/v2.5.13) 2.5.13 | Six-voice polyphonic synth with arpeggiator and chorus | Karl LaRocca (Kayrock) and David Mansfield | GPL-3.0-only AND AGPL-3.0-only |
 | [Unracked](https://github.com/stevelittlefish/unracked-vst/tree/v1.0.3) 1.0.3 | Grains, macro oscillators and resonant body modules | Little Fish Audio (Stephen Brown), after Émilie Gillet | GPL-3.0-or-later |
 | [Valentine](https://github.com/tote-bag-labs/valentine/tree/v1.0.1) 1.0.1 | A compressor for making things loud and dirty | Jose Diaz Rohena (Tote Bag Labs) | GPL-3.0-only |
@@ -108,7 +108,6 @@ They come with every download, just as their authors released them, and are load
 | [WetChorus](https://github.com/yonie/WetChorus/tree/v1.1.1) 1.1.1 | Chorus and vibrato after a guitar amplifier of the 1970s | Ronald Klarenbeek (Yonie) | MIT AND BSD-3-Clause |
 | [WetDelay](https://github.com/yonie/WetDelay/tree/v1.4.1) 1.4.1 | Simple delay with the grain of early digital units | Ronald Klarenbeek (Yonie) | MIT AND BSD-3-Clause |
 | [WetReverb](https://github.com/yonie/WetReverb/tree/v1.3.1) 1.3.1 | Reverb with five programs, from vocals to endless space | Ronald Klarenbeek (Yonie) | MIT AND BSD-3-Clause |
-| [Wolf Shaper](https://github.com/wolf-plugins/wolf-shaper/tree/v1.0.2) 1.0.2 | A waveshaper whose curve you draw | Patrick Desaulniers (Wolf Plugins) | GPL-3.0-or-later |
 | [YSFX](https://github.com/JoepVanlier/ysfx/tree/v0.0.47) 0.0.47 | Plays effects and instruments written as JSFX scripts | Jean Pierre Cimalando and Joep Vanlier | AGPL-3.0-only |
 | [ZamAudio plug-ins](https://github.com/zamaudio/zam-plugins/tree/4.5) 4.5 | Nineteen direct compressors, equalizers, delays and reverb | Damien Zammit | GPL-2.0-or-later AND GPL-3.0-or-later AND ISC |
 | [ÆLAPSE](https://github.com/smiarx/aelapse/tree/v1.0.1) 1.0.1 | A tape delay into a spring reverb | smiarx (S-audio) | GPL-3.0-only |
