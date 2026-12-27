@@ -255,7 +255,7 @@ pub(crate) fn instrument_added(app: &mut App, row: u16, pattern: u16) {
     notes.color = notes.color.or(color);
     let bar = s.project.bar_ticks();
     let at = s.playlist.pos / bar.max(1) * bar;
-    let drums = channel.is_some_and(|ch| s.project.channels[ch].plugin.as_deref() == Some("ML Drums"));
+    let drums = channel.is_some_and(|ch| crate::rack::is_drum_kit(s, ch));
     if drums {
         // ML Drums opens the 1-bar step sequencer: place four 1-bar clips so the engine plays every bar.
         for i in 0..4u32 {
@@ -454,6 +454,81 @@ mod tests {
         assert!(color.is_some() && app.state.project.pattern(app.state.pattern).unwrap().color == color);
         assert!(!app.state.rec.armed);
         assert!(!empty(&app.state));
+    }
+
+    /// The step sequencer shows Kick, Snare and Hat under one another, and a click on step `step` of each gives its pad
+    /// a note there.
+    fn click_pads(app: &mut App, c: &mut Canvas, step: u32, when: &str) {
+        app.state.raise(Win::ChannelRack);
+        app.paint(c, None);
+        let rows = crate::rack::DRUM_PADS.map(|(key, name)| {
+            let hit = app.hits.iter().rev().find(|h| h.action == Action::PadStep(0, key, step));
+            hit.unwrap_or_else(|| panic!("{name} has no row {when}")).rect
+        });
+        assert!(rows[0].bottom() <= rows[1].y && rows[1].bottom() <= rows[2].y, "{when}: {rows:?}");
+        for ((key, name), r) in crate::rack::DRUM_PADS.into_iter().zip(rows) {
+            app.mouse_move(r.cx(), r.cy());
+            app.mouse_down();
+            app.mouse_up();
+            app.paint(c, None);
+            let at = step * crate::rack::per_step(&app.state);
+            let notes = &app.state.project.pattern(app.state.pattern).unwrap().notes;
+            assert!(notes.iter().any(|n| (n.key, n.position) == (key, at)), "{name} takes no step {when}: {notes:?}");
+        }
+    }
+
+    /// The Drums card's kit in a new song, with the first step of each pad on, saved from the window as `song`.
+    fn saved_drums(song: &std::path::Path) -> (App, Canvas) {
+        let (mut app, mut c) = studio();
+        app.act(Action::NewTrack(Kind::Drums));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !app.plugins.hosted.contains_key(&0) {
+            app.tick();
+            app.plugin_tick();
+            assert!(std::time::Instant::now() < until, "{:?}", app.state.message);
+        }
+        click_pads(&mut app, &mut c, 0, "in a new song");
+        app.save_to(song.to_path_buf());
+        assert!(app.state.message.as_deref().is_some_and(|m| m.starts_with("Saved")), "{:?}", app.state.message);
+        (app, c)
+    }
+
+    /// A save puts ML Drums in the wrapper, and the open song takes what the file holds: its channel no longer says "ML
+    /// Drums" by itself.
+    #[test]
+    fn saving_a_song_leaves_the_drum_kits_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, mut c) = saved_drums(&dir.path().join("Beat.lmn"));
+        click_pads(&mut app, &mut c, 1, "after the save");
+    }
+
+    /// Whoever saved it: the window, or a session without one (`--serve`), which does not write the kit's CLAP id.
+    #[test]
+    fn a_song_opened_again_has_the_drum_kits_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let [window, served] = ["Window.lmn", "Served.lmn"].map(|name| dir.path().join(name));
+        saved_drums(&window);
+        let transport = os_session::transport::Transport::new(None);
+        let mut s = crate::session::Session::new(crate::app::test_project(), transport, crate::settings_file::store());
+        s.plugins = crate::plugins::Plugins::builtins();
+        crate::project_io::open_headless(&mut s, &window).unwrap();
+        for _ in 0..2000 {
+            crate::control::server::serve_tick(&mut s);
+            if s.loading.is_none() { break; }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(s.plugins.hosted.contains_key(&0), "the kit plays without a window");
+        crate::project_io::save(&mut s, &served).0.unwrap();
+        for (song, when) in [(window, "in a song the window saved"), (served, "in a song saved without a window")] {
+            let (mut app, mut c) = studio();
+            app.open(song);
+            app.sync_wrapped();
+            assert_eq!(app.plugins.descriptor(0).map(|d| d.name).as_deref(), Some("ML Drums"), "{when}");
+            let notes = app.state.project.pattern(app.state.pattern).unwrap().notes.iter();
+            let steps: Vec<_> = notes.map(|n| (n.key, n.position)).collect();
+            assert_eq!(steps, [(36, 0), (37, 0), (38, 0)], "{when}");
+            click_pads(&mut app, &mut c, 1, when);
+        }
     }
 
     /// The first instrument of a song that began with none goes with its undo, channel and plug-in too.

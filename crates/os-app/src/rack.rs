@@ -727,8 +727,11 @@ fn ch_index(s: &State, r: usize) -> Option<u16> {
 /// 36 = Kick, 37 = Snare, 38 = Hat; legacy 60..=62 also trigger those pads).
 pub const DRUM_PADS: [(u16, &str); 3] = [(36, "Kick"), (37, "Snare"), (38, "Hat")];
 
+/// Whether row `r` plays ML Drums. A save puts the kit in the wrapper, in the open song too: its channel then goes by
+/// the wrapper's name, and the kit's own is inside.
 pub(crate) fn is_drum_kit(s: &State, r: usize) -> bool {
-    s.project.channels.get(r).is_some_and(|c| c.plugin.as_deref() == Some("ML Drums"))
+    let name = s.project.channels.get(r).and_then(crate::project_plugins::plugin_title);
+    name.as_deref() == Some(ml_drums::NAME)
 }
 
 pub(crate) fn pad_matches(note_key: u16, pad_key: u16) -> bool {

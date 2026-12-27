@@ -89,12 +89,14 @@ pub(super) fn inventory(state: &crate::app::State, project: &Project) -> Vec<Tra
                     if sources.contains(&id) && !placed_channels.contains(&ch.index) {
                         return None;
                     }
+                    // Its own name: `ch.plugin` is the wrapper's once the song is saved.
+                    let instrument = crate::project_plugins::plugin_title(ch);
                     [
                         ch.name.as_deref(),
                         ch.sample_path
                             .as_deref()
                             .and_then(|s| s.rsplit(['/', '\\']).next()),
-                        ch.plugin.as_deref(),
+                        instrument.as_deref(),
                     ]
                     .into_iter()
                     .flatten()

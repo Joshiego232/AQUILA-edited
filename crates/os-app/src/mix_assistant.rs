@@ -4689,6 +4689,31 @@ mod tests {
         );
     }
 
+    /// A save puts an instrument in the wrapper, and its channel takes the wrapper's name. The role that the
+    /// instrument's own name gives the track stays.
+    #[test]
+    fn mix_assistant_keeps_an_instruments_role_once_the_song_is_saved() {
+        let (mut project, _) = song();
+        let app = App::new(None);
+        let role = |project: &Project| {
+            let tracks = setup::inventory(&app.state, project);
+            tracks.into_iter().find(|t| t.id == 1).unwrap().role
+        };
+        project.mixer[1].name = None;
+        let channel = &mut project.channels[0];
+        channel.kind = os_model::ChannelKind::Plugin;
+        channel.name = Some("Beat".into());
+        channel.sample_path = None;
+        channel.plugin = Some(ml_drums::NAME.into());
+        assert_eq!(role(&project), Role::Drums);
+        let drums = crate::plugins::builtin().into_iter().find(|p| p.desc.id == ml_drums::ID).unwrap();
+        let saved = crate::project_plugins::plugin_ref(&drums.desc, Vec::new());
+        let channel = &mut project.channels[0];
+        channel.plugin = Some(os_flp::wrapper::WRAPPER.into());
+        channel.plugin_state = Some(os_flp::wrapper::encode(None, &saved));
+        assert_eq!(role(&project), Role::Drums);
+    }
+
     fn process(app: &mut App) {
         let start = Instant::now();
         while app.mix_assistant.busy() && start.elapsed() < Duration::from_secs(180) {
