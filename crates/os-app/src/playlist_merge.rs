@@ -12,7 +12,7 @@ use os_model::{AutoMode, AutoPoint, ChannelKind, Clip, ClipSource};
 use crate::app::State;
 use crate::control::command::{ClipIn, Command, ControlIn, LockIn, NoteIn};
 use crate::playlist::{ARRANGER_EDIT, merge::refusal};
-use crate::edit::playlist::{clips, track_info};
+use crate::edit::playlist::{arr_mut, clips, track_info};
 
 /// What a merge works out before it applies: the clips it replaces, each group's start, end and track.
 struct Plan {
@@ -404,64 +404,44 @@ pub fn clone_tracks(s: &mut State, tracks: &[u16]) -> Option<String> {
         return Some("Clone tracks: select a clip on each track to clone".into());
     }
     crate::playlist::clip_ids(s);
-    // The tracks below each clone move down by the clones above them.
-    let mut first = Vec::new();
-    let mut moved = Vec::new();
-    for (k, &t) in ts.iter().enumerate() {
-        let at = t + k as u16 + 1;
-        first.push(Command::InsertPlaylistTrack { at: at + 1 });
-        let mut set = crate::playlist::track_cmd(at);
-        if let (
-            Command::SetPlaylistTrack { name, color, enabled, grouped, motion, press, trigger_sync, position_sync, queue, tolerant, clip_lock, .. },
-            Some(info),
-        ) = (&mut set, track_info(&s.session, t))
-        {
-            *name = info.name.clone();
-            *color = info.color.and_then(|c| crate::control::command::color_text(Some(c)));
-            *enabled = Some(info.enabled);
+    let infos: Vec<(os_model::PlaylistTrack, bool)> = ts
+        .iter()
+        .map(|&t| {
+            let info = track_info(&s.session, t).cloned().unwrap_or_else(|| os_model::PlaylistTrack::new(u32::from(t) + 1));
             // The clone sits right below: in the original's group when the original is a member of one or leads one
             // (an ungrouped track there would take the leader's members over).
-            *grouped = Some(info.grouped || track_info(&s.session, t + 1).is_some_and(|n| n.grouped));
-            let p = info.perf;
-            (*motion, *press, *trigger_sync, *position_sync) = (Some(p.motion), Some(p.press), Some(p.trigger_sync), Some(p.position_sync));
-            (*queue, *tolerant) = (Some(p.queue), Some(p.tolerant));
-            *clip_lock = info.clip_lock.and_then(|src| match src {
-                ClipSource::Pattern(n) => Some(LockIn { pattern: Some(n), channel: None }),
-                ClipSource::Channel(i) => s.session.project.channels.iter().find(|c| c.index == i).map(|c| LockIn { pattern: None, channel: Some(c.id.0) }),
-            });
+            let grouped = info.grouped || track_info(&s.session, t + 1).is_some_and(|n| n.grouped);
+            (info, grouped)
+        })
+        .collect();
+    crate::playlist::snapshot(s);
+    let first = clips(&s.session).len();
+    let mut copies = Vec::new();
+    for (k, (&t, (info, grouped))) in ts.iter().zip(infos.iter()).enumerate() {
+        let clone_row = t + k as u16 + 1;
+        let source_row = clone_row - 1;
+        crate::playlist::insert_track(s, clone_row);
+        {
+            let tr = &mut arr_mut(&mut s.session).tracks[usize::from(clone_row)];
+            tr.name = info.name.clone();
+            tr.color = info.color;
+            tr.enabled = info.enabled;
+            tr.grouped = *grouped;
+            tr.perf = info.perf;
+            tr.clip_lock = info.clip_lock;
         }
-        first.push(set);
-        moved.push((t + k as u16, at));
+        for mut c in clips(&s.session).iter().filter(|c| c.track == source_row).cloned().collect::<Vec<_>>() {
+            c.track = clone_row;
+            c.set_id(0);
+            c.compound = None;
+            copies.push(c);
+        }
     }
     let n = ts.len();
-    let then = move |s: &State, _: &[serde_json::Value]| -> Vec<Command> {
-        let p = &s.session.project;
-        let all = clips(&s.session);
-        let mut list: Vec<ClipIn> = all.iter().map(|c| ClipIn::of(c, p)).collect();
-        // Copies of grouped clips form groups of their own, as Shift+drag copies do (`regroup_copies`).
-        let mut used: Vec<u16> = all.iter().map(Clip::group).collect();
-        let mut groups = std::collections::HashMap::new();
-        for &(from, to) in &moved {
-            for c in all.iter().filter(|c| c.track == from) {
-                let mut c = c.clone();
-                if c.group() != 0 {
-                    let g = *groups.entry(c.group()).or_insert_with(|| {
-                        let g = crate::edit::playlist::free_group(&used);
-                        used.push(g);
-                        g
-                    });
-                    c.set_group(g);
-                }
-                let mut copy = ClipIn::of(&c, p);
-                (copy.id, copy.track) = (None, to + 1);
-                list.push(copy);
-            }
-        }
-        vec![Command::SetClips { clips: list }]
-    };
-    if let Err(e) = crate::control_ui::command_then(s, ARRANGER_EDIT, first, then) {
-        return Some(e);
-    }
+    arr_mut(&mut s.session).clips.extend(copies);
+    crate::playlist::regroup_copies(s, first);
+    s.piano.dirty = true;
+    s.session.dirty = true;
     Some(if n == 1 { "Cloned 1 track".into() } else { format!("Cloned {n} tracks") })
 }
 
@@ -759,6 +739,33 @@ use crate::edit::playlist::{arr_mut};
         assert_eq!(copies.len(), 2);
         assert!(copies[0] == copies[1] && copies[0] != 7 && copies[0] != 0, "{copies:?}");
         assert!(all.iter().filter(|c| c.track == 4).all(|c| c.group() == 7));
+    }
+
+    /// Cloning a track keeps the instrument lanes on the tracks that own them, and copies every clip setting:
+    /// stretch, range gain, name, colour and its own automation.
+    #[test]
+    fn clone_keeps_lane_bindings_and_clip_settings() {
+        let mut app = app();
+        let arr = app.state.session.project.arrangement().unwrap().number;
+        app.state.session.project.instrument_lanes = vec![(0, arr, 0, 1), (1, arr, 1, 1), (2, arr, 2, 1)];
+        {
+            let all = arr_mut(&mut app.state.session);
+            all.clips[0].pattern_speed = 0.5;
+            all.clips[0].gain_regions = vec![os_model::ClipGainRegion { start: 0.0, end: 96.0, db: -6.0 }];
+            all.clips[0].name = Some("Looped".into());
+            all.clips[0].color = Some(os_model::Rgb { r: 0x12, g: 0x34, b: 0x56 });
+            all.clips[0].independent_automation = true;
+        }
+        let orig = clips(&app.state.session)[0].clone();
+        assert_eq!(clone_tracks(&mut app.state, &[0]), Some("Cloned 1 track".into()));
+        let lanes: Vec<(u16, u16)> = app.state.session.project.instrument_lanes.iter().map(|v| (v.2, v.0)).collect();
+        assert_eq!(lanes, vec![(0, 0), (2, 1), (3, 2)], "lanes stay with their instruments");
+        let copy = clips(&app.state.session).into_iter().find(|c| c.track == 1 && c.position == orig.position).expect("copy on the clone");
+        assert_eq!(copy.pattern_speed, 0.5, "stretch copied");
+        assert_eq!(copy.gain_regions, orig.gain_regions, "range gain copied");
+        assert_eq!(copy.name, orig.name, "name copied");
+        assert_eq!(copy.color, orig.color, "colour copied");
+        assert!(copy.independent_automation, "independent automation copied");
     }
 
     /// The ▸ menu's Collapse all / Expand all grouped tracks set every group; undo puts them back.

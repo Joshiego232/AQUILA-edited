@@ -2939,7 +2939,7 @@ pub(crate) fn free_group(used: &[u16]) -> u16 {
 
 /// Copies of grouped clips (`from..` in the clip list) form new groups of their own, numbered as Shift+G numbers
 /// a new group (§3a).
-fn regroup_copies(s: &mut State, from: usize) {
+pub(crate) fn regroup_copies(s: &mut State, from: usize) {
     compound::assign_copies(s, from);
     let arr = arr_mut(s);
     let mut used: Vec<u16> = arr.clips[..from.min(arr.clips.len())].iter().map(Clip::group).collect();
