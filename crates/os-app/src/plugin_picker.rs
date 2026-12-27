@@ -84,6 +84,21 @@ pub(crate) fn set_category(app: &mut App, effect: bool, category: Option<&'stati
     app.invalidate();
 }
 
+/// Instruments that make no sound until given a sample, SoundFont, library download or MIDI target.
+fn silent_until_fed(name: &str) -> bool {
+    matches!(
+        name,
+        "Lemon Drum Sampler"
+            | "Lemon Slicer"
+            | "Lemon SoundFont Player"
+            | "ML Pure Player"
+            | "ML Chop"
+            | "ML Sampler"
+            | "ML Arcade"
+            | "ML MIDI Out"
+    )
+}
+
 fn entries(s:&State,effect:bool)->Vec<&Entry>{
     let v=&s.plugin_picker;
     if (effect && matches!(v.target,Target::AttachedInstrument|Target::PlaylistInstrument(_)|Target::LaneInstrument(..)|Target::Gen(_)|Target::Replace(_)|Target::Stack(_))) || (!effect && matches!(v.target,Target::Fx(_)|Target::ClipFx(..)))
@@ -105,7 +120,7 @@ fn entries(s:&State,effect:bool)->Vec<&Entry>{
         let label = crate::command_search::fold(&e.label);
         if words.is_empty() || label == q { 0 } else if words.iter().all(|word| label.split_whitespace().any(|part| part == *word)) { 1 } else if words.iter().all(|word| label.contains(word)) { 2 } else { 3 }
     };
-    rows.sort_by_cached_key(|e| (far(e),match v.sort {1=>e.vendor.to_lowercase(),2=>e.category.to_lowercase(),_=>String::new()},e.label.to_lowercase()));
+    rows.sort_by_cached_key(|e| (far(e), !effect && silent_until_fed(&e.name), match v.sort {1=>e.vendor.to_lowercase(),2=>e.category.to_lowercase(),_=>String::new()}, e.label.to_lowercase()));
     rows
 }
 /// The names of the plug-ins that the search finds now.
@@ -781,5 +796,25 @@ mod tests{
         open(&mut a,Target::Fx(Some(3)));assert!(entries(&a.state,false).is_empty());
         let effect=entries(&a.state,true)[0].index;
         act(&mut a,Hit::Tile(true,effect));act(&mut a,Hit::Choose);assert!(a.state.project.mixer.iter().find(|m|m.index==a.state.selected_mixer).unwrap().slots[3].is_some());
+    }
+
+    #[test]
+    fn playable_instruments_come_before_silent_ones() {
+        let mut a = app();
+        a.set_design(os_theme::design::Design::Lemon, false);
+        let mut c = Canvas::new(1400, 900, 1.0).unwrap();
+        a.paint(&mut c, None);
+        open(&mut a, Target::PlaylistInstrument(0));
+        a.paint(&mut c, None);
+        if let Ok(out) = std::env::var("AQUILA_P7_SHOT") {
+            let _ = std::fs::create_dir_all(&out);
+            c.pixmap.save_png(std::path::Path::new(&out).join("instruments-picker.png")).unwrap();
+        }
+        let list = found(&a.state, false);
+        assert!(!list.is_empty());
+        assert!(!silent_until_fed(&list[0]), "first preselected instrument must make sound: {}", list[0]);
+        let first_silent = list.iter().position(|n| silent_until_fed(n)).expect("silent instruments listed");
+        assert!(list[first_silent..].iter().all(|n| silent_until_fed(n)), "all silent instruments follow playable ones: {list:?}");
+        assert!(list[..first_silent].iter().all(|n| !silent_until_fed(n)));
     }
 }
