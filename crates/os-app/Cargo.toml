@@ -30,6 +30,7 @@ os-engine.workspace = true
 os-hostlink.workspace = true
 os-theme = { path = "../os-theme" }
 os-ui = { path = "../os-ui" }
+os-plugkit = { path = "../os-plugkit" }
 os-clap = { path = "../os-clap" }
 os-native = { path = "../os-native" }
 os-host.workspace = true

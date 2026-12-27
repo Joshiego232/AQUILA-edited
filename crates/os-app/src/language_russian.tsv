@@ -382,3 +382,43 @@ Open menus on hover	Открывать меню при наведении
 Double-click resets faders and knobs	Двойной щелчок сбрасывает фейдеры и ручки
 Load sample in new channel...	Загрузить сэмпл в новый канал...
 Copy used samples to the project folder	Копировать использованные сэмплы в папку проекта
+Compare	Сравнить
+Match	Сопоставить
+Curve	Кривая
+Amount	Количество
+Balance	Баланс
+Width	Ширина
+Loudness	Громкость
+Minimum	Минимальная
+Linear	Линейная
+Before	До
+After	После
+Phase	Фаза
+Reference	Референс
+Latency	Задержка
+samples	отсчётов
+Load / relink…	Загрузить / привязать…
+Clear	Очистить
+Your mix	Ваш микс
+A/B follows the DAW transport	A/B следует транспорту DAW
+YOUR MIX	ВАШ МИКС
+REFERENCE RAW	РЕФЕРЕНС ИСХОДНЫЙ
+MATCH GAIN	УСИЛЕНИЕ ПОДБОРА
+Measuring…	Измерение…
+Start is past the end of this reference. Reduce Start.	Начало за концом этого референса. Уменьшите «Начало».
+Play your mix for at least 0.4 s to establish the level match.	Воспроизведите микс не менее 0,4 с для выравнивания уровня.
+Use last on Master • loudness match freezes while listening to Reference	Ставьте последним на мастер • совмещение громкости замирает при прослушивании референса
+Monitoring only: offline exports always keep your mix. Files stay linked.	Только прослушивание: офлайн-экспорт всегда сохраняет ваш микс. Файлы остаются привязанными.
+Load a song, play your mix, then compare.	Загрузите песню, воспроизведите микс и сравните.
+Loading reference…	Загрузка референса…
+Ready. Reference gain is capped using source peaks (-1 dBFS target).	Готово. Усиление референса ограничено по пикам исходника (цель -1 dBFS).
+Missing file. Use Load / relink to locate the song.	Файл отсутствует. Используйте «Загрузить / привязать», чтобы найти песню.
+Could not load reference:	Не удалось загрузить референс:
+Reference file exceeds 256 MiB.	Файл референса превышает 256 МиБ.
+Use audio between 8–192 kHz, up to 20 minutes.	Используйте аудио 8–192 кГц длительностью до 20 минут.
+Reference contains invalid samples.	Референс содержит недопустимые сэмплы.
+The song is silent.	Песня беззвучна.
+The song is too short to measure.	Песня слишком коротка для измерения.
+Load or relink reference song	Загрузить или привязать песню-референс
+Ref trim	Подстройка референса
+Level match	Выравнивание уровня

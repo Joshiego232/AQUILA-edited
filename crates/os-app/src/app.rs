@@ -2270,6 +2270,10 @@ impl std::ops::DerefMut for App {
 /// Window-level requests the shell must carry out after an event.
 impl App {
     pub fn new(path: Option<PathBuf>) -> App {
+        fn plugkit_words(source: &str) -> String {
+            crate::prefs::language::Language::current().text(source).to_owned()
+        }
+        os_plugkit::set_translator(plugkit_words);
         #[cfg(test)]
         TESTED.with(|tested| if !tested.replace(true) { os_theme::keep_to_this_thread(); });
         crate::prefs::sync_control_speeds();

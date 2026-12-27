@@ -4354,6 +4354,7 @@ dependencies = [
  "os-model",
  "os-native",
  "os-paths",
+ "os-plugkit",
  "os-session",
  "os-smf",
  "os-stems",

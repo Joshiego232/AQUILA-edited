@@ -21,7 +21,10 @@ use crate::matching::{BAND_CENTERS_HZ, BAND_COUNT};
 use crate::SharedRef;
 
 pub(crate) fn tr(source: &str) -> String {
-    source.to_string()
+    if let Some(rest) = source.strip_prefix("Could not load reference: ") {
+        return format!("{} {rest}", os_plugkit::text("Could not load reference:"));
+    }
+    os_plugkit::text(source)
 }
 
 pub static SPEC: Spec = Spec {
@@ -182,21 +185,9 @@ fn value_text(k: usize, v: i32) -> String {
     match k {
         0 | 1 => format!("{:.1} s", v as f64 / 10.),
         2 => format!("{:+.1} dB", v as f64 / 10.),
-        3 | 5 | 6 | 7 => {
-            if v == 0 {
-                "Off".into()
-            } else {
-                "On".into()
-            }
-        }
+        3 | 5 | 6 | 7 => tr(if v == 0 { "Off" } else { "On" }),
         4 => format!("{v}%"),
-        8 => {
-            if v == 0 {
-                "Minimum".into()
-            } else {
-                "Linear".into()
-            }
-        }
+        8 => tr(if v == 0 { "Minimum" } else { "Linear" }),
         _ => String::new(),
     }
 }

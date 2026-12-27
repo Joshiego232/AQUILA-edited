@@ -279,6 +279,28 @@ mod deeper_tests {
     }
 
     #[test]
+    fn reference_match_words_translate_in_every_interface_language() {
+        for words in [
+            "Compare", "Match", "Amount", "Balance", "Width", "Loudness", "Minimum", "Linear",
+            "Before", "After", "Reference", "Curve", "Latency", "samples", "Load / relink…",
+            "Clear", "Your mix", "YOUR MIX", "REFERENCE RAW", "MATCH GAIN", "Measuring…",
+            "The song is silent.", "The song is too short to measure.",
+            "Load or relink reference song", "Ref trim", "Level match",
+            "Start is past the end of this reference. Reduce Start.",
+            "Play your mix for at least 0.4 s to establish the level match.",
+            "Use last on Master • loudness match freezes while listening to Reference",
+            "Monitoring only: offline exports always keep your mix. Files stay linked.",
+            "Load a song, play your mix, then compare.", "Loading reference…",
+            "Ready. Reference gain is capped using source peaks (-1 dBFS target).",
+            "Missing file. Use Load / relink to locate the song.",
+        ] {
+            for i in 1..10 {
+                assert_ne!(Language(i).text(words), words, "missing translation for {words}, language {i}");
+            }
+        }
+    }
+
+    #[test]
     fn modern_mixer_words_translate_in_every_interface_language() {
         for words in [
             "All FX", "ALL FX", "FX OFF", "Slot", "ON", "OFF", "BYP", "OPEN", "Post", "Pre",
