@@ -1772,3 +1772,10 @@ Da `5bff4410` in poi lavora una sola sessione. Tutto è nel ramo `prova/ricerca-
 - **ML Video Player** (`attach_effects`): in una canzone salvata senza finestra, e senza id, l'audio del video andava sul Master invece che sulla traccia del lettore. Anche qui ora basta il nome. Prova: quella dell'audio del video in `scoring/video.rs`.
 - **Sidechain automatico, da capo a fondo:** `automatic_sidechains_survive_a_save_without_a_window` salva senza finestra, apre nella finestra, salva lì e riapre.
 - **Canali senza un nome loro** (canzoni importate): `owner_name` e il menu "Send VST3 output notes to" danno il nome dello strumento. `os-app` usa `plugin_title` di `os-session`, senza più una copia. Prova: `a_channel_without_a_name_goes_by_its_instruments`.
+
+## 47. ML Sampler un semitono sotto — 27 dicembre 2026
+
+- **Difetto:** un cut group, "cut by" o lo swing dati dal piano di controllo abbassavano il campionatore di 100 cent. Nella finestra lo facevano un annulla su un canale e lo slider Fine tuning, che arrivava sempre 100 cent più in basso. C'era dal 10 ottobre.
+- **Causa:** `sampler_param` mandava i cent (−100…100), ma il plug-in conta i valori a passi dal più basso: Fine tuning è 0…200. Zero cent finivano in fondo.
+- **Regola:** `set_param_named` vuole il valore nella scala di `ParamInfo`, che per i nostri parametri interi parte sempre da 0, anche quando il minimo del plug-in è negativo.
+- **Prova:** `a_samplers_fine_tuning_is_the_channels`, dal piano di controllo e nella finestra.

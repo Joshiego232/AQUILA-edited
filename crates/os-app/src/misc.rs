@@ -153,7 +153,8 @@ pub fn put(misc: &mut ChannelMisc, m: M, v: f32) {
 pub fn sampler_param(misc: &ChannelMisc, m: M) -> Option<(&'static str, f64)> {
     Some(match m {
         M::Root => ("Root note", f64::from(misc.root)),
-        M::Fine => ("Fine tuning", f64::from(misc.fine)),
+        // The plug-in counts a stepped value from its lowest one: -100 cents are 0, and none are 100.
+        M::Fine => ("Fine tuning", f64::from(misc.fine + 100)),
         M::MainPitch => ("Affected by the main pitch", f64::from(flag(misc.main_pitch))),
         M::AddKey => ("Add root note to key", f64::from(flag(misc.add_key))),
         _ => return None,

@@ -2247,6 +2247,56 @@ mod tests {
 
     /// Mixer tracks added in the app are saved (before the hidden last track) and come back on reopening; deleting a
     /// track keeps the hidden track last (spec: flp/events/mixer.md "Adding tracks").
+    /// A sampler plays as many cents off as its channel says, and a cut group or the swing leaves them alone, over the
+    /// control plane and in the window. No cents used to arrive as -100: a semitone lower.
+    #[test]
+    fn a_samplers_fine_tuning_is_the_channels() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let [sample, song] = ["Tone.wav", "Song.lmn"].map(|name| dir.path().join(name));
+        let data: Vec<u8> = (0..4800).flat_map(|i| (((f64::from(i) * 0.0576).sin() * 9000.0) as i16).to_le_bytes()).collect();
+        let size = data.len() as u32;
+        let mut wav = [&b"RIFF"[..], &(36 + size).to_le_bytes(), b"WAVEfmt ", &16u32.to_le_bytes(), &1u16.to_le_bytes(), &1u16.to_le_bytes(),
+            &48_000u32.to_le_bytes(), &96_000u32.to_le_bytes(), &2u16.to_le_bytes(), &16u16.to_le_bytes(), b"data", &size.to_le_bytes()].concat();
+        wav.extend(data);
+        std::fs::write(&sample, wav).unwrap();
+        let cents = |plugins: &Plugins, row: usize| {
+            let id = plugins.param_infos(row).into_iter().find(|p| p.name == "Fine tuning").unwrap().id;
+            (plugins.param_value(row, id).unwrap() * 200.0 - 100.0).round() as i32
+        };
+
+        let mut made = served();
+        serve(&mut made);
+        ask(&mut made, "apply", json!({"command": {"op": "add_channel", "name": "Tone", "sample": sample}}));
+        let row = made.project.channels.len() - 1;
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !made.plugins.hosted.contains_key(&row) {
+            serve(&mut made);
+            assert!(std::time::Instant::now() < until, "the sampler never started");
+        }
+        let channel = made.project.channels[row].id.0;
+        assert_eq!(cents(&made.plugins, row), 0, "a new channel");
+        for (key, value) in [("cut", json!(1)), ("cut_by", json!(1)), ("swing", json!(0.5)), ("truncate_swing", json!(true))] {
+            ask(&mut made, "apply", json!({"command": {"op": "set_channel", "channel": channel, key: value}}));
+            serve(&mut made);
+            assert_eq!(cents(&made.plugins, row), 0, "after {key}");
+        }
+        ask(&mut made, "save", json!({"path": song}));
+
+        let mut window = open_in_a_window(&song);
+        while !window.plugins.hosted.contains_key(&row) {
+            window.tick();
+            assert!(std::time::Instant::now() < until, "the sampler never started in the window");
+        }
+        assert_eq!(cents(&window.plugins, row), 0, "opened in the window");
+        for fine in [30, -40, 100, -100, 0] {
+            crate::misc::set(&mut window, row, crate::misc_page::M::Fine, fine as f32);
+            assert_eq!((cents(&window.plugins, row), window.state.project.channels[row].misc.fine), (fine, fine), "set on the Misc page");
+            crate::misc::follow(&mut window, row);
+            assert_eq!(cents(&window.plugins, row), fine, "after an undo");
+        }
+    }
+
     /// ML Spacer, ML Gate and ML Bus Comp follow the one track that sends to theirs as a sidechain, without being told
     /// which. They still do when a song saved without a window is opened in one, and when the window has saved it.
     #[test]
