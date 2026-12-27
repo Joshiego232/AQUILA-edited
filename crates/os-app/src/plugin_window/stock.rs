@@ -92,7 +92,7 @@ pub(super) fn accent(name: &str, p: &Palette) -> Color {
         "ML Soft Clipper" | "ML Fast Distortion" | "ML Waveshaper" | "ML Tape" | "ML Amp" | "ML Saturator" => {
             0xf58d79
         }
-        "ML EQ" | "ML Filter" | "ML Split" | "ML Spacer" | "ML Gate" => 0x67d9c0,
+        "ML EQ" | "ML Filter" | "ML Split" | "ML Spacer" | "ML Gate" | "ML Denoise" => 0x67d9c0,
         "ML Chorus" | "ML Time Shaper" | "TIME-12" | "ML Phase" | "ML Frequency Shift"
         | "ML Riser" | "ML Low End" => 0xb9a3f6,
         "ML Vocal Tune" | "ML Tuner" | "ML Pitch Shift" | "ML Vocoder" | "ML Vocals" => 0xf39ec7,

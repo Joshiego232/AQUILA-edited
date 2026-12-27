@@ -13,8 +13,8 @@
 /// One effect of a chain.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
-    /// Turns the voice down where it stays under this level (dB): room noise and breath between the words.
-    Gate(f64),
+    /// Takes the noise of the room away, in percent. It comes first: everything after it would make the noise louder.
+    Hush(f64),
     /// Moves the pitch and the timbre, in semitones.
     Shift { pitch: i32, timbre: f64 },
     /// Pulls the voice to the notes: at 100 % at once, at 50 % as a gentle help.
@@ -128,88 +128,88 @@ pub mod more;
 
 pub const RECIPES: [Recipe; 29] = [
     Recipe { name: "Trap – Triplet Hall", words: "travis scott", steps: &[
-        Tune(100.), Eq(&[LowCut(85.), High(4.5, 8000.)]), fet(R8, 7., 7., -9.3), level(-19., 7.8), DeEss(75.), double(9., 20.),
+        Hush(40.), Tune(100.), Eq(&[LowCut(85.), High(4.5, 8000.)]), fet(R8, 7., 7., -9.3), level(-19., 7.8), DeEss(75.), double(9., 20.),
         echo(TRIPLET, 30., 25., PingPong), hall(3.2, 20., 28.)] },
     Recipe { name: "Melodic Rap – Smooth Plate", words: "drake", steps: &[
-        Tune(65.), Eq(&[LowCut(90.), Bell(-3., 380.), High(2.5, 12000.)]), opto(35., 34.), level(-15., 2.8), DeEss(75.),
+        Hush(40.), Tune(65.), Eq(&[LowCut(90.), Bell(-3., 380.), High(2.5, 12000.)]), opto(35., 34.), level(-15., 2.8), DeEss(75.),
         echo(TRIPLET, 15., 10., Centre), plate(2.2, 15., 18.)] },
     Recipe { name: "Synthwave – Bright Chamber", words: "the weeknd", steps: &[
-        Tune(85.), Eq(&[Low(-6., 160.), High(5., 10000.)]), fet(R4, 4., 5., -8.6), opto(30., 37.), DeEss(75.), double(6., 10.),
+        Hush(40.), Tune(85.), Eq(&[Low(-6., 160.), High(5., 10000.)]), fet(R4, 4., 5., -8.6), opto(30., 37.), DeEss(75.), double(6., 10.),
         echo(QUARTER, 25., 15., Centre), chamber(2.6, 35., 22.)] },
     Recipe { name: "Alt Pop – Close Whisper", words: "billie eilish", steps: &[
-        Tune(70.), Eq(&[LowCut(90.), Bell(-3., 300.)]), opto(32., 34.), lift(13.3), DeEss(85.), room(0.8, 10., 10.)] },
+        Hush(40.), Tune(70.), Eq(&[LowCut(90.), Bell(-3., 300.)]), opto(32., 34.), lift(13.3), DeEss(85.), room(0.8, 10., 10.)] },
     Recipe { name: "Rap – Dry and Forward", words: "kendrick lamar", steps: &[
-        Gate(-48.), Tune(50.), Eq(&[LowCut(80.), Bell(2.5, 3200.)]), fet(R8, 7., 5., -8.6), level(-21., 5.9), DeEss(75.),
+        Hush(40.), Tune(50.), Eq(&[LowCut(80.), Bell(2.5, 3200.)]), fet(R8, 7., 5., -8.6), level(-21., 5.9), DeEss(75.),
         Drive { push: 6., mix: 10. }, echo(Time::Ms(110.), 10., 8., Centre)] },
     Recipe { name: "Pop Rap – Dotted Echo Plate", words: "post malone", steps: &[
-        Tune(85.), Eq(&[Low(-6., 160.), High(4., 10000.)]), fet(R8, 7., 7., -9.8), opto(40., 35.), Tape { hot: 3., dark: 20. },
+        Hush(40.), Tune(85.), Eq(&[Low(-6., 160.), High(4., 10000.)]), fet(R8, 7., 7., -9.8), opto(40., 35.), Tape { hot: 3., dark: 20. },
         echo(DOTTED, 25., 15., PingPong), plate(3.2, 20., 25.)] },
     Recipe { name: "Pop – Silky Chamber", words: "ariana grande", steps: &[
-        Tune(90.), Eq(&[Bell(-2., 220.), Bell(3., 3500.)]), level(-19., 8.8), DeEss(85.), double(5., 15.),
+        Hush(40.), Tune(90.), Eq(&[Bell(-2., 220.), Bell(3., 3500.)]), level(-19., 8.8), DeEss(85.), double(5., 15.),
         echo(QUARTER, 20., 12., Centre), chamber(3.2, 25., 24.)] },
     Recipe { name: "Hip-Hop – Gritty Long Hall", words: "kanye west", steps: &[
-        Tune(100.), Eq(&[LowCut(180.), High(3., 5000.)]), fet(R12, 4., 4., -6.4), DeEss(75.), Drive { push: 12., mix: 25. },
+        Hush(40.), Tune(100.), Eq(&[LowCut(180.), High(3., 5000.)]), fet(R12, 4., 4., -6.4), DeEss(75.), Drive { push: 12., mix: 25. },
         echo(QUARTER, 35., 20., Centre), hall(4.5, 10., 30.)] },
     Recipe { name: "Rap – Hard and Fast", words: "eminem", steps: &[
-        Gate(-50.), Tune(40.), Eq(&[LowCut(90.), Bell(-3., 220.)]), fet(R8, 7., 7., -10.1), level(-25., 9.5), DeEss(70.),
+        Hush(40.), Tune(40.), Eq(&[LowCut(90.), Bell(-3., 220.)]), fet(R8, 7., 7., -10.1), level(-25., 9.5), DeEss(70.),
         echo(TRIPLET, 8., 5., Centre)] },
     Recipe { name: "Trap – Airy Hall", words: "young thug", steps: &[
-        Tune(100.), Eq(&[LowCut(80.), High(4., 12000.)]), fet(R4, 6., 6., -7.5), DeEss(75.), Excite(18.), echo(TRIPLET, 20., 15., Centre),
+        Hush(40.), Tune(100.), Eq(&[LowCut(80.), High(4., 12000.)]), fet(R4, 6., 6., -7.5), DeEss(75.), Excite(18.), echo(TRIPLET, 20., 15., Centre),
         hall(2.8, 15., 20.)] },
     Recipe { name: "Alt R&B – Warm Tape", words: "frank ocean", steps: &[
-        Tune(65.), Eq(&[Low(3., 100.), High(4., 10000.)]), opto(30., 36.), Tape { hot: 2., dark: 20. }, double(4., 10.),
+        Hush(40.), Tune(65.), Eq(&[Low(3., 100.), High(4., 10000.)]), opto(30., 36.), Tape { hot: 2., dark: 20. }, double(4., 10.),
         chamber(2.5, 10., 15.)] },
     Recipe { name: "R&B – Breathy Plate", words: "sza", steps: &[
-        Tune(80.), Eq(&[LowCut(90.), High(3., 8000.)]), level(-17., 3.9), opto(31., 35.), DeEss(85.), double(5., 8.),
+        Hush(40.), Tune(80.), Eq(&[LowCut(90.), High(3., 8000.)]), level(-17., 3.9), opto(31., 35.), DeEss(85.), double(5., 8.),
         plate(2.4, 10., 16.)] },
     Recipe { name: "Cinematic – Vintage Hall", words: "lana del rey", steps: &[
-        Tune(60.), Eq(&[Low(-6., 160.), High(5., 12000.)]), opto(48., 40.), Tape { hot: 3., dark: 45. },
+        Hush(40.), Tune(60.), Eq(&[Low(-6., 160.), High(5., 12000.)]), opto(48., 40.), Tape { hot: 3., dark: 45. },
         echo(Time::Ms(95.), 10., 15., Centre), hall(4.2, 10., 32.)] },
     Recipe { name: "Soul – Classic Plate", words: "adele", steps: &[
-        Tune(50.), Eq(&[Bell(-2., 280.), Bell(-2.5, 3000.), High(2., 10000.)]), opto(32., 36.), DeEss(75.),
+        Hush(40.), Tune(50.), Eq(&[Bell(-2., 280.), Bell(-2.5, 3000.), High(2., 10000.)]), opto(32., 36.), DeEss(75.),
         plate(2.6, 10., 20.)] },
     Recipe { name: "Funk – Bright Slap", words: "bruno mars", steps: &[
-        Tune(75.), Eq(&[LowCut(80.), Bell(3., 3000.)]), fet(R4, 4., 5., -7.6), DeEss(75.), Excite(10.),
+        Hush(40.), Tune(75.), Eq(&[LowCut(80.), Bell(3., 3000.)]), fet(R4, 4., 5., -7.6), DeEss(75.), Excite(10.),
         echo(Time::Ms(120.), 10., 12., Centre), plate(2., 10., 15.)] },
     Recipe { name: "Acoustic – Natural Room", words: "ed sheeran", steps: &[
-        Tune(60.), Eq(&[LowCut(95.), Bell(-1.5, 400.)]), opto(30., 34.), ride(5.4), room(1.2, 10., 8.)] },
+        Hush(40.), Tune(60.), Eq(&[LowCut(95.), Bell(-1.5, 400.)]), opto(30., 34.), ride(5.4), room(1.2, 10., 8.)] },
     Recipe { name: "Pop – Airy and Tight", words: "justin bieber", steps: &[
-        Tune(80.), Eq(&[LowCut(90.), High(4., 10000.)]), fet(R4, 3., 5., -8.3), level(-15., 3.3), DeEss(75.), double(6., 12.),
+        Hush(40.), Tune(80.), Eq(&[LowCut(90.), High(4., 10000.)]), fet(R4, 3., 5., -8.3), level(-15., 3.3), DeEss(75.), double(6., 12.),
         echo(EIGHTH, 15., 10., Centre), plate(1.8, 10., 14.)] },
     Recipe { name: "Dance – Polished Plate", words: "dua lipa", steps: &[
-        Tune(85.), Eq(&[LowCut(80.), Bell(-3., 300.), High(2.5, 6000.)]), fet(R4, 7., 7., -9.3), opto(35., 36.), DeEss(75.),
+        Hush(40.), Tune(85.), Eq(&[LowCut(80.), Bell(-3., 300.), High(2.5, 6000.)]), fet(R4, 7., 7., -9.3), opto(35., 36.), DeEss(75.),
         plate(2.2, 10., 20.)] },
     Recipe { name: "Drill – Deep Tape", words: "pop smoke", steps: &[
-        Gate(-48.), Tune(75.), Eq(&[LowCut(75.), High(3.5, 5000.)]), level(-23., 9.3), DeEss(75.), Tape { hot: 4., dark: 20. },
+        Hush(40.), Tune(75.), Eq(&[LowCut(75.), High(3.5, 5000.)]), level(-23., 9.3), DeEss(75.), Tape { hot: 4., dark: 20. },
         double(8., 15.), echo(TRIPLET, 12., 8., Centre)] },
     Recipe { name: "Lo-Fi Rap – Worn Echo", words: "xxxtentacion", steps: &[
-        Tune(60.), Eq(&[LowCut(120.), HighCut(6500.)]), fet(All, 7., 5., -15.8), Drive { push: 14., mix: 45. },
+        Hush(40.), Tune(60.), Eq(&[LowCut(120.), HighCut(6500.)]), fet(All, 7., 5., -15.8), Drive { push: 14., mix: 45. },
         echo(EIGHTH, 40., 25., Worn)] },
     Recipe { name: "Emo Rap – Wide Doubles", words: "lil peep", steps: &[
-        Tune(95.), Eq(&[LowCut(80.), High(4., 12000.)]), fet(R4, 7., 7., -3.3), DeEss(75.), double(12., 35.), hall(3.8, 10., 28.)] },
+        Hush(40.), Tune(95.), Eq(&[LowCut(80.), High(4., 12000.)]), fet(R4, 7., 7., -3.3), DeEss(75.), double(12., 35.), hall(3.8, 10., 28.)] },
     Recipe { name: "Pop Rap – Bright Hall", words: "the kid laroi", steps: &[
-        Tune(100.), Eq(&[LowCut(85.), High(5., 8000.)]), level(-19., 4.9), opto(38., 37.), DeEss(80.),
+        Hush(40.), Tune(100.), Eq(&[LowCut(85.), High(5., 8000.)]), level(-19., 4.9), opto(38., 37.), DeEss(80.),
         echo(QUARTER, 22., 15., Centre), hall(2.4, 10., 18.)] },
     Recipe { name: "Rage – Distorted Ping-Pong", words: "playboi carti", steps: &[
-        Tune(100.), Eq(&[Bell(-4., 250.), Bell(3., 4000.)]), fet(R8, 7., 7., -5.1), DeEss(75.), Drive { push: 13., mix: 30. },
+        Hush(40.), Tune(100.), Eq(&[Bell(-4., 250.), Bell(3., 4000.)]), fet(R8, 7., 7., -5.1), DeEss(75.), Drive { push: 13., mix: 30. },
         double(10., 18.), echo(TRIPLET, 30., 15., PingPong)] },
     Recipe { name: "Alt Rap – Pitched Down", words: "tyler, the creator", steps: &[
-        Shift { pitch: -4, timbre: -2. }, Tune(50.), Eq(&[LowCut(80.)]), Drive { push: 8., mix: 60. }, opto(45., 38.),
+        Hush(40.), Shift { pitch: -4, timbre: -2. }, Tune(50.), Eq(&[LowCut(80.)]), Drive { push: 8., mix: 60. }, opto(45., 38.),
         room(1.2, 10., 10.)] },
     Recipe { name: "Electronic – Robot", words: "daft punk", steps: &[
-        Tune(100.), Robot, Eq(&[Low(2., 100.), High(5., 8000.)]), fet(R12, 7., 5., -4.9), double(15., 30.),
+        Hush(40.), Tune(100.), Robot, Eq(&[Low(2., 100.), High(5., 8000.)]), fet(R12, 7., 5., -4.9), double(15., 30.),
         echo(QUARTER, 40., 25., Centre)] },
     Recipe { name: "Pop – Powerful Hall", words: "rihanna", steps: &[
-        Tune(80.), Eq(&[LowCut(85.), High(4., 8000.)]), level(-15., 2.7), opto(30., 37.), DeEss(75.), double(7., 10.),
+        Hush(40.), Tune(80.), Eq(&[LowCut(85.), High(4., 8000.)]), level(-15., 2.7), opto(30., 37.), DeEss(75.), double(7., 10.),
         echo(QUARTER, 20., 15., Centre), hall(2.6, 10., 18.)] },
     Recipe { name: "R&B – Crisp Plate", words: "chris brown", steps: &[
-        Tune(85.), Eq(&[LowCut(90.)]), fet(R4, 3., 5., -8.3), level(-17., 3.4), DeEss(75.), echo(QUARTER, 25., 12., Centre),
+        Hush(40.), Tune(85.), Eq(&[LowCut(90.)]), fet(R4, 3., 5., -8.3), level(-17., 3.4), DeEss(75.), echo(QUARTER, 25., 12., Centre),
         plate(2., 10., 15.)] },
     Recipe { name: "Hip-Hop – Warm Room", words: "mac miller", steps: &[
-        Gate(-50.), Tune(60.), Eq(&[LowCut(80.), Bell(1.5, 3200.)]), opto(38., 36.), level(-15., 1.2), Tape { hot: 2., dark: 20. },
+        Hush(40.), Tune(60.), Eq(&[LowCut(80.), Bell(1.5, 3200.)]), opto(38., 36.), level(-15., 1.2), Tape { hot: 2., dark: 20. },
         echo(TRIPLET, 15., 10., Centre), room(1.8, 10., 12.)] },
     Recipe { name: "R&B – Mellow Chamber", words: "khalid", steps: &[
-        Tune(70.), Eq(&[Bell(-2.5, 250.), Bell(3., 3500.)]), opto(35., 35.), level(-13., 2.8), DeEss(80.), chamber(2.2, 10., 18.)] },
+        Hush(40.), Tune(70.), Eq(&[Bell(-2.5, 250.), Bell(3., 3500.)]), opto(35., 35.), level(-13., 2.8), DeEss(80.), chamber(2.2, 10., 18.)] },
 ];
 
 /// An effect with its knobs and how much of it is heard. Knobs hold what parameter-list presets hold: the stored value
@@ -233,9 +233,7 @@ impl Recipe {
 pub fn set(step: &Step) -> Set {
     let whole = |effect, knobs| Set { effect, knobs, texts: &[], preset: None, mix: 1. };
     match *step {
-        Gate(threshold) => whole("ML Limiter", vec![
-            ("Noise threshold", limiter_level(threshold)), ("Noise gain", limiter_level(-14.)), ("Noise release time", limiter_time(90.)),
-        ]),
+        Hush(amount) => whole("ML Denoise", vec![("Amount", amount)]),
         Shift { pitch, timbre } => whole("ML Pitch Shift", vec![
             ("Semitones", f64::from(pitch + 24)), ("Formants", 1.), ("Formant shift", timbre * 10. + 120.),
         ]),

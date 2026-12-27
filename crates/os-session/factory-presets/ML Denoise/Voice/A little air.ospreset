@@ -1,0 +1,3 @@
+OSPRESET 1
+plugin=ML Denoise	id=clap:org.aquila.ml-denoise	format=clap	body=params
+Amount = 30

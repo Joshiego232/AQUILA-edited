@@ -13,6 +13,15 @@ use crate::*;
 
 type Presets = &'static [(&'static str, &'static [(&'static str, &'static str)])];
 
+const DENOISE: Presets = &[
+    ("Default", &[]),
+    ("Voice/A little air", &[("amount", "30")]),
+    ("Voice/Loud room", &[("amount", "70")]),
+    ("Speech/Podcast", &[("amount", "60")]),
+    ("Speech/Next to a computer", &[("amount", "80")]),
+    ("Guitar/Amplifier hiss", &[("amount", "45")]),
+];
+
 const GATE: Presets = &[
     ("Default", &[]),
     ("Drums/Tight snare", &[("threshold", "-28"), ("hysteresis", "6"), ("range", "-60"), ("attack", "0.1 ms"), ("hold", "40 ms"), ("release", "90 ms"), ("low_cut", "150 Hz")]),
@@ -99,6 +108,7 @@ fn files<E: Effect>(presets: Presets) -> BTreeMap<String, String> {
 fn the_factory_presets_are_the_ones_written_here() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/os-session/factory-presets");
     let all = [
+        (denoise::SPEC.name, files::<denoise::Denoise>(DENOISE)),
         (gate::SPEC.name, files::<gate::Gate>(GATE)),
         (bus_comp::SPEC.name, files::<bus_comp::BusComp>(BUS_COMP)),
         (saturator::SPEC.name, files::<saturator::Saturator>(SATURATOR)),

@@ -10,6 +10,7 @@ use os_ui::Canvas;
 
 use crate::*;
 use bus_comp::BusComp;
+use denoise::Denoise;
 use gate::Gate;
 use low_end::LowEnd;
 use rotor::Rotor;
@@ -158,6 +159,8 @@ fn holds<E: Effect>(hidden: &[&str], and: &[(&str, &str)]) {
 }
 
 #[test]
+fn the_denoiser_holds() { holds::<Denoise>(&[], &[("amount", "100")]); }
+#[test]
 fn the_gate_holds() { holds::<Gate>(&[], &[("mode", "Duck"), ("look", "5 ms")]); }
 #[test]
 fn the_bus_compressor_holds() { holds::<BusComp>(&[], &[("threshold", "-30"), ("clip", "On")]); }
@@ -179,6 +182,180 @@ fn the_ids_are_their_own() {
 }
 
 // ---- The gate --------------------------------------------------------------------------------------------------------
+
+/// Somebody sings: a glottal wave with some vibrato through three formants, in phrases with a breath between them; each
+/// begins with a t. `held`: one long note.
+fn voice(hz: f64, seconds: f64, held: bool) -> Vec<f32> {
+    let rate = f64::from(RATE);
+    let frames = (seconds * rate) as usize;
+    let mut formants = [(650.0, 90.0, 1.0), (1150.0, 110.0, 0.6), (2700.0, 170.0, 0.35)].map(|(f, w, g)| (f, w, g, 0.0f64, 0.0f64));
+    let hiss = noise(77, 0.6, frames);
+    let (mut turn, mut before) = (0.0f64, 0.0f64);
+    let sung: Vec<f32> = (0..frames).map(|n| {
+        let t = n as f64 / rate;
+        let (phrase, at) = ((t / 0.9) as usize, t % 0.9);
+        let open = if held { (t / 0.05).min(1.0) } else if at < 0.03 { 0.0 } else { ((at - 0.03) / 0.02).min(1.0) * ((0.62 - at) / 0.05).clamp(0.0, 1.0) };
+        let note = if held { 1.0 } else { [1.0, 1.122, 1.26, 0.944][phrase % 4] };
+        turn = (turn + hz * note * (1.0 + 0.006 * (TAU * 5.4 * t).sin()) / rate).fract();
+        // It falls by 12 dB an octave, as folds that close softly do.
+        let wave = if turn < 0.6 { (TAU / 2.0 * turn / 0.6).sin().powi(2) } else { 0.0 };
+        let push = (wave - before) * open;
+        before = wave;
+        let sung: f64 = formants.iter_mut().map(|(f, w, g, a, b)| {
+            let r = (-TAU / 2.0 * *w / rate).exp();
+            let y = push * *g + 2.0 * r * (TAU * *f / rate).cos() * *a - r * r * *b;
+            (*b, *a) = (*a, y);
+            y
+        }).sum();
+        sung as f32
+    }).collect();
+    // The t lies some 9 dB under the vowel.
+    as_loud(&sung, 1.0).iter().zip(&hiss).enumerate().map(|(n, (v, h))| {
+        let at = (n as f64 / rate % 0.9) as f32;
+        v + if !held && at < 0.012 { h * (-at / 0.004).exp() } else { 0.0 }
+    }).collect()
+}
+
+/// A room: noise that falls towards the highs, and some hum.
+fn room(gain: f32, frames: usize) -> Vec<f32> {
+    let mut low = 0.0f32;
+    noise(9, 1.0, frames).into_iter().enumerate().map(|(n, x)| {
+        low += (x - low) * 0.15;
+        gain * (1.6 * low + 0.35 * x + 0.5 * (TAU * 50.0 * n as f64 / f64::from(RATE)).sin() as f32)
+    }).collect()
+}
+
+fn as_loud(v: &[f32], gain: f64) -> Vec<f32> { let by = (gain / rms(v)) as f32; v.iter().map(|x| x * by).collect() }
+fn mixed(a: &[f32], b: &[f32]) -> Vec<f32> { a.iter().zip(b).map(|(a, b)| a + b).collect() }
+
+#[test]
+#[ignore = "prints what tells a voice from a room"]
+fn what_tells_a_voice() {
+    let mut show = |name: String, sound: Vec<f32>| {
+        let mut effect = made::<Denoise>(RATE, &[]);
+        let mut seen: Vec<f32> = sound.chunks(256).map(|part| { let _ = play(&mut effect, &both(part.to_vec()), None, 256); effect.sung }).collect();
+        seen.drain(..8);
+        seen.sort_by(f32::total_cmp);
+        println!("{name:26} {:.2?}  floor {:.1?}  gain {:.0?}", [1, 5, 50, 95, 99].map(|p| seen[seen.len() * p / 100]), effect.told().0, effect.told().1);
+    };
+    let sound = room(0.002, 288_000);
+    let mut effect = made::<Denoise>(RATE, &[]);
+    let (out, _) = play(&mut effect, &both(sound.clone()), None, 512);
+    let (h, pass) = effect.filter_told();
+    println!("[per second {:.1?}, first taps {:.3?}, sum {:.3}, passes {pass}", (0..6).map(|s| db(rms(&sound[s * 48_000..][..48_000]) / rms(&out[s * 48_000..][..48_000]))).collect::<Vec<_>>(), &h[..6], h.iter().sum::<f32>());
+    println!("[by band {:.1?}", [50.0, 100.0, 300.0, 1000.0, 3000.0, 9000.0, 16_000.0].map(|hz| { let part = |v: &[f32]| { let v = &v[240_000..288_000]; let mut p = 0.0; for k in 0..12 { p += level(v, hz * (1.0 + 0.004 * k as f64)).powi(2); } p }; 10.0 * (part(&sound) / part(&out)).log10() }));
+    show("white".into(), noise(3, 0.01, 480_000));
+    show("room".into(), room(0.01, 480_000));
+    for hz in [90.0, 130.0, 220.0, 330.0, 440.0, 700.0, 1000.0] {
+        for over in [26.0, 12.0] {
+            let sung = as_loud(&voice(hz, 8.0, true), 0.1);
+            show(format!("{hz} Hz, {over} dB over"), mixed(&sung, &as_loud(&room(1.0, sung.len()), 0.1 * 10f64.powf(-over / 20.0))));
+        }
+    }
+}
+
+#[test]
+fn the_room_goes_and_the_voice_stays() {
+    for hz in [110.0, 220.0, 440.0, 700.0] {
+        let sung = as_loud(&voice(hz, 9.0, false), 0.1);
+        // 26 dB under the voice.
+        let around = as_loud(&room(1.0, sung.len()), 0.005);
+        let (out, _) = play(&mut made::<Denoise>(RATE, &[("amount", "50")]), &both(mixed(&sung, &around)), None, 512);
+        let second = RATE as usize;
+        // Between the phrases, from the third second on: 0.72 to 0.86 of each.
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        for phrase in 3..9 {
+            let span = ((phrase as f32 * 0.9 + 0.74) * RATE) as usize..((phrase as f32 * 0.9 + 0.87) * RATE) as usize;
+            before.extend_from_slice(&around[span.clone()]);
+            after.extend_from_slice(&out[span]);
+        }
+        let gone = db(rms(&before) / rms(&after));
+        assert!(gone > 13.0, "{hz} Hz: the room goes down by {gone:.1} dB");
+        // The voice itself, harmonic by harmonic, as far as they stand out of the room.
+        let both = mixed(&sung, &around);
+        let span = (3.7 * RATE) as usize..(4.15 * RATE) as usize;
+        let loudest = level(&both[span.clone()], hz);
+        let changes: Vec<f64> = (1..).map(|harmonic| hz * f64::from(harmonic)).take_while(|hz| *hz < 5000.0)
+            .map(|hz| [&both, &out].map(|v| level(&v[span.clone()], hz))).filter(|[was, _]| db(was / loudest) > -30.0)
+            .map(|[was, is]| db(is / was)).collect();
+        assert!(changes.len() > 1 && changes.iter().all(|x| (-2.5..0.5).contains(x)), "{hz} Hz: {changes:+.1?}");
+        assert!(changes.iter().sum::<f64>() / changes.len() as f64 > -0.8, "{hz} Hz: {changes:+.1?}");
+        assert!(db(rms(&out[span.clone()]) / rms(&both[span])).abs() < 0.3, "{hz} Hz");
+        // Each t is there from its first millisecond.
+        for phrase in 4..9 {
+            let from = (phrase as f32 * 0.9 * RATE) as usize;
+            let change = db(rms(&out[from..from + 288]) / rms(&sung[from..from + 288]));
+            let parts: Vec<f64> = (0..6).map(|k| db(rms(&out[from + 48 * k..][..48]) / rms(&mixed(&sung, &around)[from + 48 * k..][..48]))).collect();
+            assert!(change > -2.5, "{hz} Hz, phrase {phrase}: its beginning by {change:+.1} dB, by the millisecond {parts:.1?}");
+        }
+    }
+}
+
+#[test]
+fn a_held_note_is_no_noise() {
+    let sung = as_loud(&voice(330.0, 14.0, true), 0.1);
+    let mut input = room(0.002, 2 * RATE as usize);
+    input.extend(mixed(&sung, &room(0.002, sung.len())));
+    let (out, _) = play(&mut made::<Denoise>(RATE, &[("amount", "70")]), &both(input.clone()), None, 512);
+    for second in [3, 8, 15] {
+        let span = second * RATE as usize..(second + 1) * RATE as usize;
+        let change = db(rms(&out[span.clone()]) / rms(&input[span]));
+        assert!(change.abs() < 0.6, "after {second} s: {change:+.2} dB");
+    }
+}
+
+/// The air conditioning goes on: some seconds later it is gone from the sound too.
+#[test]
+fn a_louder_room_is_learned_and_a_quieter_one_at_once() {
+    let part = 6 * RATE as usize;
+    let mut input = room(0.002, part);
+    input.extend(room(0.012, part));
+    input.extend(room(0.002, part));
+    let (out, _) = play(&mut made::<Denoise>(RATE, &[("amount", "50")]), &both(input.clone()), None, 512);
+    for (from, to, least) in [(2.0, 6.0, 16.0), (10.0, 12.0, 16.0), (13.5, 18.0, 16.0)] {
+        let span = (from * RATE) as usize..(to * RATE) as usize;
+        let gone = db(rms(&input[span.clone()]) / rms(&out[span]));
+        assert!(gone > least, "{from} s to {to} s: {gone:.1} dB");
+    }
+}
+
+/// A take cut into clips: nothing between them, each with a short fade. The room does not come back with each of them.
+#[test]
+fn silence_between_clips_is_not_taken_for_the_room() {
+    let mut input = Vec::new();
+    for k in 0..8 {
+        let mut clip = mixed(&as_loud(&voice(220.0, 1.8, false), 0.1), &room(0.004, (1.8 * RATE) as usize));
+        let fade = 960;
+        let long = clip.len();
+        for i in 0..fade { let by = i as f32 / fade as f32; clip[i] *= by; clip[long - 1 - i] *= by; }
+        input.extend(clip);
+        input.extend(vec![0.0; (0.3 + 0.2 * k as f32) as usize * 48_000 + 9_600]);
+    }
+    let (out, _) = play(&mut made::<Denoise>(RATE, &[("amount", "50")]), &both(input.clone()), None, 512);
+    // The pauses inside the clips, from the second clip on.
+    let mut from = 0;
+    for k in 0..8 {
+        let pause = from + (0.74 * RATE) as usize..from + (0.87 * RATE) as usize;
+        if k > 0 {
+            let gone = db(rms(&input[pause.clone()]) / rms(&out[pause]));
+            assert!(gone > 11.0, "clip {k}: {gone:.1} dB");
+        }
+        from += (1.8 * RATE) as usize + (0.3 + 0.2 * k as f32) as usize * 48_000 + 9_600;
+    }
+}
+
+#[test]
+fn it_comes_at_once_and_nothing_to_take_changes_nothing() {
+    let sound = mixed(&voice(200.0, 3.0, false), &room(0.004, 3 * RATE as usize));
+    let mut effect = made::<Denoise>(RATE, &[("amount", "0")]);
+    assert_eq!(effect.latency(), 0);
+    let (out, _) = play(&mut effect, &both(sound.clone()), None, 512);
+    assert!(out == sound, "the fader at the bottom");
+    // What it takes and what it leaves are the sound together.
+    let (kept, _) = play(&mut made::<Denoise>(RATE, &[("amount", "60")]), &both(sound.clone()), None, 512);
+    let (gone, _) = play(&mut made::<Denoise>(RATE, &[("amount", "60"), ("removed", "On")]), &both(sound.clone()), None, 512);
+    assert!(kept.iter().zip(&gone).zip(&sound).all(|((a, b), x)| (a + b - x).abs() < 1e-6));
+}
 
 #[test]
 fn the_gate_opens_holds_and_closes_in_the_set_times() {
@@ -685,6 +862,8 @@ fn pictures() {
         canvas.pixmap.save_png(std::path::Path::new(&dir).join(file)).unwrap();
     }
     let beat = beat();
+    let sung = mixed(&as_loud(&voice(196.0, 4.1, false), 0.16), &room(0.006, 196_800));
+    draw::<Denoise>("denoise.png", &[("amount", "60")], &sung);
     draw::<Gate>("gate.png", &[("threshold", "-24"), ("release", "60 ms"), ("hold", "20 ms")], &beat[..180_000]);
     draw::<BusComp>("bus_comp.png", &[("threshold", "-22"), ("ratio", "4:1"), ("makeup", "3")], &beat[..180_000]);
     draw::<Saturator>("saturator.png", &[("drive", "14"), ("even", "35")], &tone(110.0, 0.5, 48_000));
@@ -708,6 +887,7 @@ fn load() {
         play(&mut effect, &input, None, 512);
         println!("{:<14} {:5.2} %  {changes:?}", E::SPEC.name, started.elapsed().as_secs_f64() * 10.0);
     }
+    of::<Denoise>(&[]);
     of::<Gate>(&[("low_cut", "100 Hz"), ("high_cut", "5 kHz")]);
     of::<BusComp>(&[("clip", "On")]);
     of::<Saturator>(&[]);

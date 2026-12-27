@@ -9,6 +9,7 @@
 pub mod bus_comp;
 pub mod control;
 pub mod filter;
+pub mod denoise;
 pub mod gate;
 pub mod low_end;
 pub mod panel;
@@ -153,6 +154,7 @@ impl<E: Effect> Vst3Plugin for Fx<E> {
     const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = E::VST3_KIND;
 }
 
+pub type MlDenoise = Fx<denoise::Denoise>;
 pub type MlGate = Fx<gate::Gate>;
 pub type MlBusComp = Fx<bus_comp::BusComp>;
 pub type MlSaturator = Fx<saturator::Saturator>;

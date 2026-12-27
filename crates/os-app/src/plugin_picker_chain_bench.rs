@@ -23,7 +23,7 @@ fn step(v: &Value) -> Result<Step, String> {
     let text = |v: &Value| v.as_str().map(|s| -> &'static str { Box::leak(s.to_owned().into_boxed_str()) }).ok_or_else(bad);
     let room = |kind| Ok::<_, String>(Step::Space { kind, seconds: at(0)?, gap: at(1)?, mix: at(2)? });
     Ok(match kind.as_str() {
-        "Gate" => Step::Gate(one()?),
+        "Hush" => Step::Hush(one()?),
         "Shift" => Step::Shift { pitch: field("pitch")? as i32, timbre: field("timbre")? },
         "Tune" => Step::Tune(one()?),
         "Eq" => Step::Eq(Box::leak(v.as_array().ok_or_else(bad)?.iter().map(|b| {

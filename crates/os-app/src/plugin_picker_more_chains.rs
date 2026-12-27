@@ -9,41 +9,41 @@ use super::{Band::*, Echoes::*, Ratio::*, Recipe, Step::{self, *}, Time, chamber
 
 pub const VOICES: [Recipe; 18] = [
     Recipe { name: "Podcast – Close and Even", words: "speech interview streaming", steps: &[
-        Gate(-52.), Eq(&[LowCut(75.), Bell(-2., 250.), High(2., 9000.)]), level(-26., 7.1), DeEss(70.)] },
+        Hush(60.), Eq(&[LowCut(75.), Bell(-2., 250.), High(2., 9000.)]), level(-26., 7.1), DeEss(70.)] },
     Recipe { name: "Audiobook – Warm and Still", words: "speech narration reading", steps: &[
-        Gate(-54.), Eq(&[LowCut(65.), Low(1.5, 150.), Bell(-1.5, 3200.)]), Level { threshold: -28., ratio: 2.5, attack: 15., release: 250., gain: 6.8 }, DeEss(65.)] },
+        Hush(60.), Eq(&[LowCut(65.), Low(1.5, 150.), Bell(-1.5, 3200.)]), Level { threshold: -28., ratio: 2.5, attack: 15., release: 250., gain: 6.8 }, DeEss(65.)] },
     Recipe { name: "Announcer – Big and Loud", words: "radio speech trailer", steps: &[
-        Eq(&[LowCut(55.), Low(3., 120.), Bell(-3., 380.), Bell(3., 3600.)]), fet(R8, 5., 6., -9.), Fx { effect: "ML Saturator", knobs: &[("Drive", "8 dB"), ("Character", "Soft"), ("Mix", "35%")], mix: 100. }, level(-22., 2.6), DeEss(75.)] },
+        Hush(50.), Eq(&[LowCut(55.), Low(3., 120.), Bell(-3., 380.), Bell(3., 3600.)]), fet(R8, 5., 6., -9.), Fx { effect: "ML Saturator", knobs: &[("Drive", "8 dB"), ("Character", "Soft"), ("Mix", "35%")], mix: 100. }, level(-22., 2.6), DeEss(75.)] },
     Recipe { name: "Backing Vocals – Behind the Lead", words: "choir harmony", steps: &[
-        Eq(&[LowCut(180.), Bell(-3., 2600.), High(3., 12000.)]), level(-28., 16.2), DeEss(80.), double(10., 45.), plate(2.4, 0., 26.)] },
+        Hush(40.), Eq(&[LowCut(180.), Bell(-3., 2600.), High(3., 12000.)]), level(-28., 16.2), DeEss(80.), double(10., 45.), plate(2.4, 0., 26.)] },
     Recipe { name: "Harmonies – Wide Choir", words: "backing stack", steps: &[
-        Eq(&[LowCut(150.), Bell(-2., 400.)]), level(-27., 8.8), DeEss(80.), Fx { effect: "ML Width", knobs: &[("Width", "110%"), ("Mono below", "250 Hz")], mix: 100. }, hall(2.8, 20., 24.)] },
+        Hush(40.), Eq(&[LowCut(150.), Bell(-2., 400.)]), level(-27., 8.8), DeEss(80.), Fx { effect: "ML Width", knobs: &[("Width", "110%"), ("Mono below", "250 Hz")], mix: 100. }, hall(2.8, 20., 24.)] },
     Recipe { name: "Ad-Libs – Telephone Ping-Pong", words: "throw phone", steps: &[
-        Eq(&[LowCut(500.), Bell(4., 1600.), HighCut(3400.)]), Fx { effect: "ML Saturator", knobs: &[("Drive", "14 dB"), ("Character", "Crisp")], mix: 100. }, level(-24., 5.8), echo(EIGHTH, 35., 28., PingPong)] },
+        Hush(40.), Eq(&[LowCut(500.), Bell(4., 1600.), HighCut(3400.)]), Fx { effect: "ML Saturator", knobs: &[("Drive", "14 dB"), ("Character", "Crisp")], mix: 100. }, level(-24., 5.8), echo(EIGHTH, 35., 28., PingPong)] },
     Recipe { name: "Rap Doubles – Thick and Tucked", words: "hip-hop layer", steps: &[
-        Eq(&[LowCut(130.), Bell(-2., 300.), High(-2., 9000.)]), fet(All, 7., 6., -16.), Fx { effect: "ML Saturator", knobs: &[("Drive", "10 dB"), ("Character", "Soft"), ("Mix", "50%")], mix: 100. }, level(-24., 4.9), double(8., 35.)] },
+        Hush(40.), Eq(&[LowCut(130.), Bell(-2., 300.), High(-2., 9000.)]), fet(All, 7., 6., -16.), Fx { effect: "ML Saturator", knobs: &[("Drive", "10 dB"), ("Character", "Soft"), ("Mix", "50%")], mix: 100. }, level(-24., 4.9), double(8., 35.)] },
     Recipe { name: "Rock – Edge and Slap", words: "band indie", steps: &[
-        Eq(&[LowCut(90.), Bell(-2., 300.), Bell(3., 2800.)]), fet(R4, 4., 5., -8.), Fx { effect: "ML Saturator", knobs: &[("Drive", "9 dB"), ("Character", "Crisp"), ("Mix", "40%")], mix: 100. }, level(-20., 6.7), DeEss(70.), echo(Time::Ms(105.), 10., 14., Centre), room(0.7, 0., 10.)] },
+        Hush(40.), Eq(&[LowCut(90.), Bell(-2., 300.), Bell(3., 2800.)]), fet(R4, 4., 5., -8.), Fx { effect: "ML Saturator", knobs: &[("Drive", "9 dB"), ("Character", "Crisp"), ("Mix", "40%")], mix: 100. }, level(-20., 6.7), DeEss(70.), echo(Time::Ms(105.), 10., 14., Centre), room(0.7, 0., 10.)] },
     Recipe { name: "Metal – Scream in Your Face", words: "growl hardcore", steps: &[
-        Fx { effect: "ML Gate", knobs: &[("Threshold", "-46 dB"), ("Hold", "40 ms"), ("Release", "120 ms"), ("Range", "-40 dB")], mix: 100. }, Eq(&[LowCut(120.), Bell(-4., 480.), Bell(3.5, 4200.)]), fet(All, 6., 6., -16.), Fx { effect: "ML Saturator", knobs: &[("Drive", "14 dB"), ("Character", "Diode"), ("Mix", "50%")], mix: 100. }, level(-22., 7.6), DeEss(80.), room(0.5, 0., 9.)] },
+        Hush(40.), Fx { effect: "ML Gate", knobs: &[("Threshold", "-46 dB"), ("Hold", "40 ms"), ("Release", "120 ms"), ("Range", "-40 dB")], mix: 100. }, Eq(&[LowCut(120.), Bell(-4., 480.), Bell(3.5, 4200.)]), fet(All, 6., 6., -16.), Fx { effect: "ML Saturator", knobs: &[("Drive", "14 dB"), ("Character", "Diode"), ("Mix", "50%")], mix: 100. }, level(-22., 7.6), DeEss(80.), room(0.5, 0., 9.)] },
     Recipe { name: "Country – Bright and Honest", words: "folk americana", steps: &[
-        Eq(&[LowCut(85.), Bell(-2., 350.), Bell(2.5, 4200.)]), opto(33., 35.), level(-20., 6.5), DeEss(70.), plate(1.4, 15., 12.)] },
+        Hush(40.), Eq(&[LowCut(85.), Bell(-2., 350.), Bell(2.5, 4200.)]), opto(33., 35.), level(-20., 6.5), DeEss(70.), plate(1.4, 15., 12.)] },
     Recipe { name: "Gospel – Open and Big", words: "choir worship", steps: &[
-        Eq(&[LowCut(80.), Bell(-1.5, 300.), High(3., 10000.)]), level(-22., 9.2), DeEss(75.), chamber(2.2, 20., 14.), hall(3., 35., 16.)] },
+        Hush(40.), Eq(&[LowCut(80.), Bell(-1.5, 300.), High(3., 10000.)]), level(-22., 9.2), DeEss(75.), chamber(2.2, 20., 14.), hall(3., 35., 16.)] },
     Recipe { name: "Jazz – Smoky Room", words: "swing club ballad", steps: &[
-        Eq(&[LowCut(60.), Low(1.5, 180.), High(-1.5, 9000.)]), opto(30., 34.), Tape { hot: 2., dark: 25. }, level(-18., 3.9), room(1.1, 5., 14.)] },
+        Hush(40.), Eq(&[LowCut(60.), Low(1.5, 180.), High(-1.5, 9000.)]), opto(30., 34.), Tape { hot: 2., dark: 25. }, level(-18., 3.9), room(1.1, 5., 14.)] },
     Recipe { name: "Opera – Concert Hall", words: "classical lyric theatre", steps: &[
-        Eq(&[LowCut(70.)]), Level { threshold: -20., ratio: 1.6, attack: 60., release: 500., gain: 4.6 }, hall(3.4, 30., 28.)] },
+        Hush(40.), Eq(&[LowCut(70.)]), Level { threshold: -20., ratio: 1.6, attack: 60., release: 500., gain: 4.6 }, hall(3.4, 30., 28.)] },
     Recipe { name: "House – Filtered and Dotted", words: "club edm", steps: &[
-        Eq(&[LowCut(200.), Bell(2.5, 2500.), High(3., 9000.)]), level(-24., 8.3), Fx { effect: "ML Saturator", knobs: &[("Drive", "9 dB"), ("Character", "Soft"), ("Mix", "40%")], mix: 100. }, DeEss(75.), echo(DOTTED, 35., 22., PingPong), plate(1.8, 10., 16.)] },
+        Hush(40.), Eq(&[LowCut(200.), Bell(2.5, 2500.), High(3., 9000.)]), level(-24., 8.3), Fx { effect: "ML Saturator", knobs: &[("Drive", "9 dB"), ("Character", "Soft"), ("Mix", "40%")], mix: 100. }, DeEss(75.), echo(DOTTED, 35., 22., PingPong), plate(1.8, 10., 16.)] },
     Recipe { name: "Reggaeton – Tuned and Bright", words: "latin perreo", steps: &[
-        Tune(95.), Eq(&[LowCut(95.), Bell(-3., 280.), High(4., 8000.)]), fet(R8, 6., 6., -9.), level(-20., 6.2), DeEss(80.), echo(EIGHTH, 20., 12., Centre), plate(1.6, 10., 14.)] },
+        Hush(40.), Tune(95.), Eq(&[LowCut(95.), Bell(-3., 280.), High(4., 8000.)]), fet(R8, 6., 6., -9.), level(-20., 6.2), DeEss(80.), echo(EIGHTH, 20., 12., Centre), plate(1.6, 10., 14.)] },
     Recipe { name: "Afrobeats – Smooth Space", words: "amapiano african", steps: &[
-        Tune(75.), Eq(&[LowCut(85.), Bell(-2., 300.), High(3., 9000.)]), opto(34., 35.), level(-20., 8.7), DeEss(75.), double(6., 14.), echo(QUARTER, 22., 12., PingPong), hall(2., 20., 14.)] },
+        Hush(40.), Tune(75.), Eq(&[LowCut(85.), Bell(-2., 300.), High(3., 9000.)]), opto(34., 35.), level(-20., 8.7), DeEss(75.), double(6., 14.), echo(QUARTER, 22., 12., PingPong), hall(2., 20., 14.)] },
     Recipe { name: "Spoken Word – Old Radio", words: "vintage gramophone", steps: &[
-        Eq(&[LowCut(350.), Bell(5., 1500.), HighCut(3600.)]), Fx { effect: "ML Saturator", knobs: &[("Drive", "12 dB"), ("Character", "Diode"), ("Mix", "60%")], mix: 100. }, Tape { hot: 4., dark: 40. }, level(-24., 5.)] },
+        Hush(40.), Eq(&[LowCut(350.), Bell(5., 1500.), HighCut(3600.)]), Fx { effect: "ML Saturator", knobs: &[("Drive", "12 dB"), ("Character", "Diode"), ("Mix", "60%")], mix: 100. }, Tape { hot: 4., dark: 40. }, level(-24., 5.)] },
     Recipe { name: "Whisper – Right by the Ear", words: "asmr breathy", steps: &[
-        Eq(&[LowCut(100.), Bell(-2., 350.), High(2., 12000.)]), Level { threshold: -38., ratio: 2.5, attack: 5., release: 150., gain: 15.4 }, DeEss(90.), room(0.5, 0., 6.)] },
+        Hush(40.), Eq(&[LowCut(100.), Bell(-2., 350.), High(2., 12000.)]), Level { threshold: -38., ratio: 2.5, attack: 5., release: 150., gain: 15.4 }, DeEss(90.), room(0.5, 0., 6.)] },
 ];
 
 pub const DRUMS: [Recipe; 20] = [

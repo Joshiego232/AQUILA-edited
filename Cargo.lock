@@ -156,6 +156,7 @@ dependencies = [
  "nih_plug",
  "os-plugkit",
  "os-ui",
+ "realfft",
 ]
 
 [[package]]
@@ -3140,6 +3141,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ml-denoise"
+version = "0.0.1"
+dependencies = [
+ "aquila-fx",
+ "nih_plug",
+ "os-plugkit",
+]
+
+[[package]]
 name = "ml-drum-synth"
 version = "0.0.1"
 dependencies = [
@@ -4572,6 +4582,7 @@ dependencies = [
 name = "os-session"
 version = "0.0.1"
 dependencies = [
+ "aquila-fx",
  "asio-sys",
  "chrono",
  "citrus",
@@ -4619,6 +4630,7 @@ dependencies = [
  "ml-channel-mix",
  "ml-convolver",
  "ml-de-esser",
+ "ml-denoise",
  "ml-drum-synth",
  "ml-drums",
  "ml-frequency-shift",
@@ -4665,6 +4677,7 @@ dependencies = [
  "press",
  "pulp-filter",
  "pulseaudio",
+ "realfft",
  "serde",
  "serde_json",
  "sha2 0.10.9",

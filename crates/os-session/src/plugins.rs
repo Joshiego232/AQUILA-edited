@@ -633,6 +633,7 @@ pub fn builtin_effects() -> Vec<Available> {
         Some(&ml_low_end::LINKED_CLAP_ENTRY as *const _ as *const std::ffi::c_void),
         Some(&ml_width::LINKED_CLAP_ENTRY as *const _ as *const std::ffi::c_void),
         Some(&ml_rotor::LINKED_CLAP_ENTRY as *const _ as *const std::ffi::c_void),
+        Some(&ml_denoise::LINKED_CLAP_ENTRY as *const _ as *const std::ffi::c_void),
     ];
     let names = FILE_MAPPED.into_iter().chain(LINKED_EFFECTS);
     let effects = LIBS.iter().zip(entries).zip(names)
@@ -1706,7 +1707,7 @@ pub const NO_LIBRARY: &str = "The playing plugin's library is unavailable; reope
 /// Lemon Studio's effects compiled in besides the EQ (`builtin_effects`, in this order). They have no file plugin of
 /// their own to be stored as, so a project stores them wrapped, as it stored their plugin files
 /// (`project_plugins::is_wrapped`).
-pub const LINKED_EFFECTS: [&str; 54] = [
+pub const LINKED_EFFECTS: [&str; 55] = [
     "ML Limiter",
     "ML Reverb",
     "ML Delay",
@@ -1761,6 +1762,7 @@ pub const LINKED_EFFECTS: [&str; 54] = [
     "ML Low End",
     "ML Width",
     "ML Rotor",
+    "ML Denoise",
 ];
 /// Lemon Studio's effects compiled in that a project stores under the FL plugin they recreate, with that plugin's
 /// state (`new_slot`, `store_builtin_states`), so they are never saved wrapped.
