@@ -10,7 +10,7 @@ use os_host::{Descriptor, Format, HostedEffect, Instrument, Kind, Library, Plugi
 use serde::{Deserialize, Serialize};
 use std::{
     path::Path,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
 };
 pub const ID: &str = "ml.patch";
 pub const NAME: &str = "ML Patch";
@@ -22,9 +22,16 @@ const MAX_EDGES: usize = 96;
 const MAX_DELAY: usize = 262144;
 const MAX_STATE: usize = 64 * 1024 * 1024;
 type Catalog = Vec<Available>;
+#[cfg(not(test))]
 fn catalog() -> &'static Mutex<Catalog> {
-    static C: OnceLock<Mutex<Catalog>> = OnceLock::new();
+    static C: std::sync::OnceLock<Mutex<Catalog>> = std::sync::OnceLock::new();
     C.get_or_init(|| Mutex::new(Vec::new()))
+}
+/// Every test its own: they run side by side, and one emptied what another had just filled.
+#[cfg(test)]
+fn catalog() -> &'static Mutex<Catalog> {
+    thread_local!(static C: &'static Mutex<Catalog> = Box::leak(Box::default()));
+    C.with(|c| *c)
 }
 pub fn set_catalog(v: &[Available]) {
     if let Ok(mut c) = catalog().lock() {
