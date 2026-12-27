@@ -3393,6 +3393,7 @@ version = "0.0.1"
 dependencies = [
  "ebur128",
  "ml-mix-core",
+ "ml-space-core",
  "nih_plug",
  "os-plugkit",
  "realfft",

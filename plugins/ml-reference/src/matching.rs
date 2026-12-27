@@ -5,6 +5,7 @@
 //! Measuring songs, the correction curve between them, and the matching filter.
 
 use ebur128::{EbuR128, Mode};
+use ml_space_core::convolver::Native;
 use realfft::{RealFftPlanner, num_complex::Complex};
 use std::fmt;
 
@@ -255,6 +256,8 @@ pub fn measure(left: &[f32], right: &[f32], sample_rate: u32) -> Result<Measurem
 }
 
 pub const MAX_GAIN_DB: f64 = 6.0;
+/// How far below its loudest band a song still counts as having sound in a band.
+const HEARD_DB: f64 = 70.0;
 const LOWEST_HZ: f64 = 30.0;
 const LOW_FULL_HZ: f64 = 50.0;
 const HIGH_FULL_HZ: f64 = 14_000.0;
@@ -303,18 +306,29 @@ impl MatchCurve {
         }
     }
 
-    /// Reference minus mix, smoothed to about an octave, clamped, and rested at the ends.
+    /// Reference minus mix without the difference in loudness, smoothed to about an octave, clamped, and rested at the
+    /// ends. A band that one of the two does not have is left as it is.
     pub fn between(mix: &Measurement, reference: &Measurement) -> Self {
-        let mut raw = [0.0f64; BAND_COUNT];
-        for b in 0..BAND_COUNT {
-            let m = mix.bands[b].level_db;
-            let r = reference.bands[b].level_db;
-            raw[b] = if m <= 10.0 * POWER_FLOOR.log10() || r <= 10.0 * POWER_FLOOR.log10() {
-                0.0
-            } else {
-                r - m
-            };
-        }
+        let floor = |m: &Measurement| {
+            m.bands.iter().map(|b| b.level_db).fold(f64::NEG_INFINITY, f64::max) - HEARD_DB
+        };
+        let (mix_floor, reference_floor) = (floor(mix), floor(reference));
+        let differences: [Option<f64>; BAND_COUNT] = std::array::from_fn(|b| {
+            let (m, r) = (mix.bands[b].level_db, reference.bands[b].level_db);
+            (m > mix_floor && r > reference_floor).then_some(r - m)
+        });
+        // The middle one, not the mean: a few bands far apart must not move all the others.
+        let mut sorted: Vec<f64> = (0..BAND_COUNT)
+            .filter(|&b| (60.0..=HIGH_FULL_HZ).contains(&BAND_CENTERS_HZ[b]))
+            .filter_map(|b| differences[b])
+            .collect();
+        sorted.sort_by(f64::total_cmp);
+        let louder = match sorted.len() {
+            0 => 0.0,
+            n => (sorted[(n - 1) / 2] + sorted[n / 2]) / 2.0,
+        };
+        let raw = differences
+            .map(|d| d.map_or(0.0, |d| (d - louder).clamp(-2.0 * MAX_GAIN_DB, 2.0 * MAX_GAIN_DB)));
         let mut gain_db = [0.0f64; BAND_COUNT];
         for (b, slot) in gain_db.iter_mut().enumerate() {
             let mut sum = 0.0;
@@ -384,7 +398,6 @@ impl Phase {
 
 fn design_minimum_phase(curve: &MatchCurve, rate: f64, taps: usize) -> Vec<f64> {
     let nfft = (taps * 4).next_power_of_two().max(2_048);
-    let bins = nfft / 2 + 1;
     let mut planner = RealFftPlanner::<f64>::new();
     let forward = planner.plan_fft_forward(nfft);
     let inverse = planner.plan_fft_inverse(nfft);
@@ -428,7 +441,6 @@ fn design_minimum_phase(curve: &MatchCurve, rate: f64, taps: usize) -> Vec<f64> 
 
 fn design_linear_phase(curve: &MatchCurve, rate: f64, taps: usize) -> Vec<f64> {
     let nfft = (taps * 4).next_power_of_two().max(2_048);
-    let bins = nfft / 2 + 1;
     let mut planner = RealFftPlanner::<f64>::new();
     let inverse = planner.plan_fft_inverse(nfft);
     let mut spectrum = inverse.make_input_vec();
@@ -452,37 +464,40 @@ fn design_linear_phase(curve: &MatchCurve, rate: f64, taps: usize) -> Vec<f64> {
         .collect()
 }
 
+/// The impulse response for a curve, and the delay it brings.
+fn design(curve: &MatchCurve, sample_rate: u32, phase: Phase) -> (Vec<f64>, u32) {
+    let rate = sample_rate.clamp(8_000, 192_000) as f64;
+    let taps = ((rate / 48_000.0) * 1_024.0).round().max(64.0) as usize;
+    match phase {
+        Phase::Minimum => (design_minimum_phase(curve, rate, taps), 0),
+        Phase::Linear => {
+            let half = taps / 2;
+            (design_linear_phase(curve, rate, 2 * half + 1), half as u32)
+        }
+    }
+}
+
+const CHUNK: usize = 512;
+
 /// A causal FIR filter for one curve, either minimum phase or linear phase.
 pub struct MatchFilter {
     phase: Phase,
     latency: u32,
-    taps: Vec<f64>,
-    history: [Vec<f64>; 2],
-    position: usize,
+    /// One a side; they add no delay of their own.
+    sides: [Native; 2],
+    dry: [f32; CHUNK],
 }
 
 impl MatchFilter {
     pub fn new(curve: &MatchCurve, sample_rate: u32, phase: Phase) -> Self {
-        let rate = sample_rate.clamp(8_000, 192_000) as f64;
-        let base_taps = ((rate / 48_000.0) * 1_024.0).round().max(64.0) as usize;
-        let taps = match phase {
-            Phase::Minimum => design_minimum_phase(curve, rate, base_taps),
-            Phase::Linear => {
-                let odd_taps = 2 * (base_taps / 2) + 1;
-                design_linear_phase(curve, rate, odd_taps)
-            }
-        };
-        let latency = match phase {
-            Phase::Minimum => 0,
-            Phase::Linear => ((taps.len() - 1) / 2) as u32,
-        };
-        let history = [vec![0.0; taps.len()], vec![0.0; taps.len()]];
+        let (taps, latency) = design(curve, sample_rate, phase);
+        let taps: Vec<f32> = taps.iter().map(|&t| t as f32).collect();
+        let sides = [(); 2].map(|()| Native::new(&taps).expect("memory for the filter"));
         Self {
             phase,
             latency,
-            taps,
-            history,
-            position: 0,
+            sides,
+            dry: [0.0; CHUNK],
         }
     }
 
@@ -495,40 +510,19 @@ impl MatchFilter {
     }
 
     pub fn reset(&mut self) {
-        for channel in &mut self.history {
-            channel.fill(0.0);
-        }
-        self.position = 0;
+        self.sides.iter_mut().for_each(Native::clear);
     }
 
     /// Processes stereo audio in place with no allocation.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         let frames = left.len().min(right.len());
-        let len = self.taps.len();
-        if len == 0 {
-            return;
-        }
-        let [hist_l, hist_r] = &mut self.history;
-        let taps = &self.taps;
-        let mut position = self.position;
-        for i in 0..frames {
-            hist_l[position] = f64::from(left[i]);
-            hist_r[position] = f64::from(right[i]);
-            let (mut out_l, mut out_r) = (0.0f64, 0.0f64);
-            let mut index = position;
-            for &tap in taps {
-                out_l += tap * hist_l[index];
-                out_r += tap * hist_r[index];
-                index = if index == 0 { len - 1 } else { index - 1 };
-            }
-            left[i] = out_l as f32;
-            right[i] = out_r as f32;
-            position += 1;
-            if position == len {
-                position = 0;
+        for (side, samples) in self.sides.iter_mut().zip([left, right]) {
+            for chunk in samples[..frames].chunks_mut(CHUNK) {
+                let dry = &mut self.dry[..chunk.len()];
+                dry.copy_from_slice(chunk);
+                side.process(dry, chunk);
             }
         }
-        self.position = position;
     }
 }
 
@@ -702,6 +696,27 @@ mod tests {
     }
 
     #[test]
+    fn a_louder_or_quieter_copy_of_the_song_gives_a_flat_curve() {
+        let (l, r) = noise(2.0, RATE, 17);
+        let mix = measure(&l, &r, RATE).unwrap();
+        for db in [3.0f32, 8.0, 12.0, -10.0] {
+            let scale = 10f32.powf(db / 20.0);
+            let louder = |x: &[f32]| x.iter().map(|v| v * scale).collect::<Vec<f32>>();
+            let copy = measure(&louder(&l), &louder(&r), RATE).unwrap();
+            let curve = MatchCurve::between(&mix, &copy);
+            assert!(curve.gain_db.iter().all(|g| g.abs() < 0.1), "{db} dB: {:?}", curve.gain_db);
+        }
+    }
+
+    #[test]
+    fn a_band_one_song_does_not_have_leaves_its_neighbours_alone() {
+        let mut mix = flat_measurement(-30.0);
+        mix.bands[band_index(1_000.0)].level_db = -140.0;
+        let curve = MatchCurve::between(&mix, &flat_measurement(-22.0));
+        assert!(curve.gain_db.iter().all(|g| g.abs() < 0.1), "{:?}", curve.gain_db);
+    }
+
+    #[test]
     fn the_curve_is_the_reference_minus_the_mix_clamped_to_six_db() {
         let mix = flat_measurement(-30.0);
         let mut reference = flat_measurement(-30.0);
@@ -733,14 +748,20 @@ mod tests {
     #[test]
     fn the_curve_never_exceeds_six_db_and_rests_at_the_ends() {
         let mix = flat_measurement(-30.0);
-        let reference = flat_measurement(-10.0);
+        let mut reference = flat_measurement(-30.0);
+        for band in &mut reference.bands {
+            if band.center_hz <= 100.0 || band.center_hz >= 8_000.0 {
+                band.level_db = -10.0;
+            }
+        }
         let curve = MatchCurve::between(&mix, &reference);
-        let mid = curve.gain_db[band_index(1_000.0)];
-        assert!((mid - 6.0).abs() < 0.01);
+        for hz in [80.0, 10_000.0] {
+            assert!((curve.gain_at(hz) - 6.0).abs() < 0.01, "{hz} Hz");
+        }
         assert!(curve.gain_db[0].abs() < 0.5, "low end {}", curve.gain_db[0]);
-        assert!(curve.gain_db[BAND_COUNT - 1].abs() < mid - 0.5, "high end");
+        assert!(curve.gain_db[BAND_COUNT - 1].abs() < 5.5, "high end");
         for step in 0..=2_000 {
-            let hz = 1.0 * 25_000f64.powf(step as f64 / 2_000.0);
+            let hz = 25_000f64.powf(step as f64 / 2_000.0);
             assert!(curve.gain_at(hz).abs() <= 6.0 + 1e-9, "{hz} Hz");
             if hz <= 30.0 || hz >= 20_000.0 {
                 assert_eq!(curve.gain_at(hz), 0.0, "{hz} Hz");
@@ -748,8 +769,6 @@ mod tests {
         }
         assert_eq!(curve.gain_at(30.0), 0.0);
         assert_eq!(curve.gain_at(20_000.0), 0.0);
-        assert!((curve.gain_at(1_000.0) - mid).abs() < 1e-9);
-        assert!(curve.gain_at(500.0) > 0.0);
     }
 
     fn test_curve() -> MatchCurve {
@@ -877,20 +896,48 @@ mod tests {
             peaking(&mut mix_l, RATE as f64, f0, q, gain_db);
             peaking(&mut mix_r, RATE as f64, f0, q, gain_db);
         }
-        let reference = measure(&ref_l, &ref_r, RATE).unwrap();
         let mix = measure(&mix_l, &mix_r, RATE).unwrap();
-        let curve = MatchCurve::between(&mix, &reference);
+        for louder in [1.0f32, 10f32.powf(0.5)] {
+            let scaled = |x: &[f32]| x.iter().map(|v| v * louder).collect::<Vec<f32>>();
+            let reference = measure(&scaled(&ref_l), &scaled(&ref_r), RATE).unwrap();
+            let curve = MatchCurve::between(&mix, &reference);
+            for phase in [Phase::Minimum, Phase::Linear] {
+                let mut filter = MatchFilter::new(&curve, RATE, phase);
+                let mut out_l = mix_l.clone();
+                let mut out_r = mix_r.clone();
+                filter.process(&mut out_l, &mut out_r);
+                let matched = measure(&out_l, &out_r, RATE).unwrap();
+                let left: Vec<(f64, f64)> = (0..BAND_COUNT)
+                    .filter(|&b| (60.0..=14_000.0).contains(&BAND_CENTERS_HZ[b]))
+                    .map(|b| (BAND_CENTERS_HZ[b], matched.bands[b].level_db - reference.bands[b].level_db))
+                    .collect();
+                // The songs keep their own loudness: only the shape has to agree.
+                let mean = left.iter().map(|x| x.1).sum::<f64>() / left.len() as f64;
+                for (hz, diff) in left {
+                    assert!((diff - mean).abs() < 1.0, "{phase:?}, x{louder:.1}, {hz} Hz: {:+.2} dB", diff - mean);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_filter_gives_the_plain_sum_whatever_the_block() {
+        let (input, _) = noise(0.2, RATE, 5);
         for phase in [Phase::Minimum, Phase::Linear] {
-            let mut filter = MatchFilter::new(&curve, RATE, phase);
-            let mut out_l = mix_l.clone();
-            let mut out_r = mix_r.clone();
-            filter.process(&mut out_l, &mut out_r);
-            let matched = measure(&out_l, &out_r, RATE).unwrap();
-            for b in 0..BAND_COUNT {
-                let hz = BAND_CENTERS_HZ[b];
-                if (60.0..=14_000.0).contains(&hz) {
-                    let diff = matched.bands[b].level_db - reference.bands[b].level_db;
-                    assert!(diff.abs() < 1.0, "{phase:?} at {hz} Hz: {diff:+.2} dB");
+            let (taps, _) = design(&test_curve(), RATE, phase);
+            let plain: Vec<f64> = (0..input.len())
+                .map(|i| taps.iter().take(i + 1).enumerate().map(|(k, t)| t * f64::from(input[i - k])).sum())
+                .collect();
+            let mut filter = MatchFilter::new(&test_curve(), RATE, phase);
+            for block in [1, 64, 511, 4_096] {
+                filter.reset();
+                let (mut l, mut r) = (input.clone(), input.iter().map(|x| -x).collect::<Vec<f32>>());
+                for (l, r) in l.chunks_mut(block).zip(r.chunks_mut(block)) {
+                    filter.process(l, r);
+                }
+                for (i, want) in plain.iter().enumerate() {
+                    assert!((f64::from(l[i]) - want).abs() < 1e-5, "{phase:?}, blocks of {block}, left {i}");
+                    assert!((f64::from(r[i]) + want).abs() < 1e-5, "{phase:?}, blocks of {block}, right {i}");
                 }
             }
         }
@@ -936,5 +983,241 @@ mod tests {
         let mut r = vec![0.1f32; 128];
         filter.process(&mut l, &mut r);
         assert!(l.iter().all(|x| x.is_finite()));
+    }
+
+    use std::alloc::{GlobalAlloc, Layout, System};
+    struct CountingAlloc;
+    thread_local! {
+        static COUNT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+    #[global_allocator]
+    static ALLOC: CountingAlloc = CountingAlloc;
+    unsafe impl GlobalAlloc for CountingAlloc {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            COUNT.with(|c| if let Some(n) = c.get() { c.set(Some(n + 1)); });
+            unsafe { System.alloc(layout) }
+        }
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            COUNT.with(|c| if let Some(n) = c.get() { c.set(Some(n + 1)); });
+            unsafe { System.dealloc(ptr, layout) }
+        }
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+            COUNT.with(|c| if let Some(n) = c.get() { c.set(Some(n + 1)); });
+            unsafe { System.realloc(ptr, layout, size) }
+        }
+    }
+    fn no_alloc(f: impl FnOnce()) {
+        COUNT.with(|c| c.set(Some(0)));
+        f();
+        let n = COUNT.with(|c| c.replace(None).unwrap());
+        assert_eq!(n, 0, "audio processing allocated or freed");
+    }
+
+    fn settings(amount_percent: i32) -> MatchSettings {
+        MatchSettings {
+            amount_percent,
+            balance: true,
+            width: true,
+            loudness: true,
+            phase: Phase::Minimum,
+        }
+    }
+
+    fn shaped_measurement(level_db: f64, width: f64) -> Measurement {
+        Measurement {
+            bands: BAND_CENTERS_HZ.map(|center_hz| Band {
+                center_hz,
+                level_db,
+                width,
+            }),
+            loudness_lufs: -20.0,
+            crest_db: 12.0,
+        }
+    }
+
+    #[test]
+    fn amount_scales_the_curve_and_zero_leaves_audio_alone() {
+        let mix = flat_measurement(-30.0);
+        let mut reference = flat_measurement(-30.0);
+        for hz in [500.0, 630.0, 800.0, 1_000.0, 1_250.0, 1_600.0, 2_000.0] {
+            reference.bands[band_index(hz)].level_db = -10.0;
+        }
+        let curve = MatchCurve::between(&mix, &reference);
+        let scaled = curve.scaled(50);
+        for i in 0..BAND_COUNT {
+            assert!((scaled.gain_db[i] - curve.gain_db[i] * 0.5).abs() < 1e-12);
+        }
+        let response = |amount| {
+            let mut s = settings(amount);
+            s.width = false;
+            s.loudness = false;
+            let mut processor = MatchProcessor::new(&mix, &reference, &s, RATE);
+            if amount == 0 {
+                assert_eq!(processor.latency_samples(), 0);
+            }
+            let mut l = vec![0.0f32; 16_384];
+            l[0] = 1.0;
+            let mut r = l.clone();
+            processor.process(&mut l, &mut r);
+            let (mut re, mut im) = (0.0f64, 0.0f64);
+            for (i, &x) in l.iter().enumerate() {
+                let a = -std::f64::consts::TAU * 1_000.0 * i as f64 / RATE as f64;
+                let (sn, cs) = a.sin_cos();
+                re += f64::from(x) * cs;
+                im += f64::from(x) * sn;
+            }
+            20.0 * re.hypot(im).log10()
+        };
+        let full = response(100);
+        let half = response(50);
+        let zero = response(0);
+        assert!((full - 6.0).abs() < 0.7, "full {full}");
+        assert!((half - 3.0).abs() < 0.7, "half {half}");
+        assert!(zero.abs() < 1e-3, "zero {zero}");
+        let input: Vec<f32> = (0..2_048)
+            .map(|i| (std::f64::consts::TAU * 440.0 * i as f64 / RATE as f64).sin() as f32 * 0.3)
+            .collect();
+        let mut s = settings(0);
+        s.phase = Phase::Linear;
+        let mut p = MatchProcessor::new(&mix, &reference, &s, RATE);
+        let (mut l, mut r) = (input.clone(), input.clone());
+        p.process(&mut l, &mut r);
+        assert_eq!(l, input);
+        assert_eq!(r, input);
+    }
+
+    #[test]
+    fn width_gain_and_switch_follow_the_reference_width() {
+        let mix = shaped_measurement(-20.0, 0.333_333_333);
+        let reference = shaped_measurement(-20.0, 0.5);
+        let gain = width_side_gain(&mix, &reference);
+        assert!((gain - 2.0).abs() < 1e-5, "{gain}");
+        let mono = shaped_measurement(-20.0, 0.0);
+        let stereo = shaped_measurement(-20.0, 0.5);
+        assert_eq!(width_side_gain(&mono, &stereo), 4.0);
+        assert_eq!(width_side_gain(&stereo, &mono), 0.0);
+        let mut s = settings(100);
+        s.balance = false;
+        s.loudness = false;
+        let mut full = MatchProcessor::new(&mix, &reference, &s, RATE);
+        let (mut l, mut r) = (vec![0.3f32], vec![0.1f32]);
+        full.process(&mut l, &mut r);
+        assert!((l[0] - 0.4).abs() < 1e-5 && r[0].abs() < 1e-5, "{l:?} {r:?}");
+        let mut half = MatchProcessor::new(&mix, &reference, &settings(50), RATE);
+        let (mut l, mut r) = (vec![0.3f32], vec![0.1f32]);
+        half.process(&mut l, &mut r);
+        assert!((l[0] - 0.35).abs() < 1e-5 && (r[0] - 0.05).abs() < 1e-5, "{l:?} {r:?}");
+        let mut off = MatchProcessor::new(&mix, &reference, &settings(100), RATE);
+        // With all three switches off the signal is untouched.
+        let mut quiet = settings(100);
+        quiet.balance = false;
+        quiet.width = false;
+        quiet.loudness = false;
+        off = MatchProcessor::new(&mix, &reference, &quiet, RATE);
+        let (mut l, mut r) = (vec![0.3f32], vec![0.1f32]);
+        off.process(&mut l, &mut r);
+        assert_eq!((l[0], r[0]), (0.3, 0.1));
+    }
+
+    #[test]
+    fn loudness_gain_scales_with_amount_and_respects_the_limiter() {
+        let mut mix = shaped_measurement(-20.0, 0.0);
+        let mut reference = shaped_measurement(-20.0, 0.0);
+        mix.loudness_lufs = -20.0;
+        reference.loudness_lufs = -14.0;
+        let mut s = settings(100);
+        s.balance = false;
+        s.width = false;
+        let mut full = MatchProcessor::new(&mix, &reference, &s, RATE);
+        let input: Vec<f32> = (0..4_800)
+            .map(|i| (std::f64::consts::TAU * 1_000.0 * i as f64 / RATE as f64).sin() as f32 * 0.2)
+            .collect();
+        let (mut l, mut r) = (input.clone(), input.clone());
+        full.process(&mut l, &mut r);
+        let tail = &l[1_000..];
+        let rms = (tail.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>() / tail.len() as f64).sqrt();
+        let expected = 0.2 / 2f64.sqrt() * 10f64.powf(6.0 / 20.0);
+        assert!((20.0 * (rms / expected).log10()).abs() < 0.05, "{rms} {expected}");
+        let mut half = MatchProcessor::new(&mix, &reference, &settings(50), RATE);
+        let (mut l, mut r) = (input.clone(), input.clone());
+        half.process(&mut l, &mut r);
+        let tail = &l[1_000..];
+        let rms_half = (tail.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>() / tail.len() as f64).sqrt();
+        let expected_half = 0.2 / 2f64.sqrt() * 10f64.powf(3.0 / 20.0);
+        assert!((20.0 * (rms_half / expected_half).log10()).abs() < 0.05);
+
+        let mut loud = MatchProcessor::new(&mix, &reference, &s, RATE);
+        let hot: Vec<f32> = (0..RATE as usize / 2)
+            .map(|i| (std::f64::consts::TAU * 1_000.0 * i as f64 / RATE as f64).sin() as f32 * 0.8)
+            .collect();
+        let (mut l, mut r) = (hot.clone(), hot);
+        loud.process(&mut l, &mut r);
+        let mut meter = EbuR128::new(2, RATE, Mode::TRUE_PEAK).unwrap();
+        let interleaved: Vec<f32> = l.iter().zip(&r).flat_map(|(&a, &b)| [a, b]).collect();
+        meter.add_frames_f32(&interleaved).unwrap();
+        for channel in 0..2 {
+            let peak = meter.true_peak(channel).unwrap();
+            let db = 20.0 * peak.log10();
+            assert!(db <= -1.0, "true peak {db:+.2} dB");
+        }
+    }
+
+    #[test]
+    fn the_limiter_keeps_true_peak_at_or_below_minus_one_db_and_reports_its_delay() {
+        let mut limiter = TruePeakLimiter::new(RATE);
+        let n = 24_000;
+        let mut l: Vec<f32> = (0..n)
+            .map(|i| if i % 4 < 2 { 1.1 } else { -1.1 })
+            .collect();
+        let mut r: Vec<f32> = l.iter().map(|x| -x).collect();
+        limiter.process(&mut l, &mut r);
+        let mut meter = EbuR128::new(2, RATE, Mode::TRUE_PEAK).unwrap();
+        let interleaved: Vec<f32> = l.iter().zip(&r).flat_map(|(&a, &b)| [a, b]).collect();
+        meter.add_frames_f32(&interleaved).unwrap();
+        for channel in 0..2 {
+            let db = 20.0 * meter.true_peak(channel).unwrap().log10();
+            assert!(db <= -1.0, "true peak {db:+.2} dB");
+        }
+        let mut limiter = TruePeakLimiter::new(RATE);
+        let mut l = vec![0.0f32; 128];
+        l[10] = 0.01;
+        let mut r = l.clone();
+        limiter.process(&mut l, &mut r);
+        assert!(l[..10 + TruePeakLimiter::LATENCY as usize].iter().all(|x| x.abs() < 1e-6));
+        assert!((l[10 + TruePeakLimiter::LATENCY as usize] - 0.01).abs() < 1e-4);
+    }
+
+    #[test]
+    fn latency_includes_the_loudness_limiter_and_playing_does_not_allocate() {
+        let mix = flat_measurement(-30.0);
+        let reference = flat_measurement(-30.0);
+        let mut s = settings(100);
+        s.balance = false;
+        s.width = false;
+        let mut loud = MatchProcessor::new(&mix, &reference, &s, RATE);
+        assert_eq!(loud.latency_samples(), TruePeakLimiter::LATENCY);
+        let mut off = settings(100);
+        off.balance = false;
+        off.width = false;
+        off.loudness = false;
+        let mut noloud = MatchProcessor::new(&mix, &reference, &off, RATE);
+        assert_eq!(noloud.latency_samples(), 0);
+        s.balance = true;
+        s.loudness = false;
+        s.phase = Phase::Linear;
+        let linear = MatchProcessor::new(&mix, &reference, &s, RATE);
+        let linear_latency = linear.latency_samples();
+        assert!(linear_latency > 0);
+        s.loudness = true;
+        let both = MatchProcessor::new(&mix, &reference, &s, RATE);
+        assert_eq!(both.latency_samples(), linear_latency + TruePeakLimiter::LATENCY);
+
+        let mut s = settings(100);
+        s.phase = Phase::Minimum;
+        let mut processor = MatchProcessor::new(&mix, &reference, &s, RATE);
+        let (mut l, mut r) = (vec![0.1f32; 1024], vec![-0.1f32; 1024]);
+        no_alloc(|| {
+            processor.process(&mut l, &mut r);
+        });
     }
 }
