@@ -2793,6 +2793,11 @@ fn remove(s: &mut State, idx: Vec<usize>) {
 
 const SELECT_CLIP_FIRST: &str = "Select a clip first";
 
+/// First arrangement tool for a fresh profile: the pointer in Studio, the brush in the other looks.
+pub(crate) fn default_tool(design: os_theme::design::Design) -> PlTool {
+    if design == os_theme::design::Design::Lemon { PlTool::Select } else { PlTool::Paint }
+}
+
 /// Clips an edit applies to: the selection, else all.
 pub fn targets(s: &State) -> Vec<usize> {
     if s.playlist.sel.is_empty() { (0..clips(s).len()).collect() } else { compound::linked_selection(s, s.playlist.sel.clone()) }
@@ -6423,7 +6428,7 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
         }
     }
 
-    if tool == PlTool::Select && !right {
+    if tool == PlTool::Select && !right && !(s.studio && hit.is_some()) {
         s.playlist.sel = hit.map_or_else(Vec::new, |i| with_groups(s, vec![i]));
         if let Some(i) = hit {
             let clip = clips(s)[i].clone();
@@ -11303,5 +11308,30 @@ mod tests {
         // Switching back to the dropped audio track brings its strip back.
         crate::inspector::follow(&mut app.state, 0);
         assert_eq!(app.state.selected_mixer, backing_insert);
+    }
+
+    #[test]
+    fn studio_defaults_to_pointer_and_drags_clips_directly() {
+        assert_eq!(default_tool(os_theme::design::Design::Lemon), PlTool::Select);
+        assert_eq!(default_tool(os_theme::design::Design::Citrus), PlTool::Paint);
+        let mut app = app();
+        app.set_design(os_theme::design::Design::Lemon, false);
+        crate::prefs::set_check(&crate::dock::ONE_WINDOW, true);
+        let bar = bar(&app.state);
+        arr_mut(&mut app.state).clips.clear();
+        arr_mut(&mut app.state).clips.push(Clip::new(0, bar, 0, ClipSource::Pattern(1)));
+        app.state.playlist.tool = default_tool(app.design());
+        let mut c = os_ui::Canvas::new(1600, 1000, 1.0).unwrap();
+        app.paint(&mut c, None);
+        let grid = app.pl_grid().unwrap();
+        let rect = PGeom::new(&app.state, grid).clip_rect(&clips(&app.state)[0]);
+        app.mouse = (rect.cx(), rect.cy());
+        press_grid(&mut app, grid, false);
+        assert!(matches!(app.drag, Some(Drag::Pl(PlDrag::Move { .. }))), "dragging a clip with the Studio pointer moves it");
+        assert_eq!(app.state.playlist.sel, vec![0]);
+        app.drag = None;
+        app.mouse = (grid.right() - 40.0, rect.cy());
+        press_grid(&mut app, grid, false);
+        assert!(matches!(app.drag, Some(Drag::Pl(PlDrag::Marquee { .. }))), "dragging empty grid draws a marquee");
     }
 }

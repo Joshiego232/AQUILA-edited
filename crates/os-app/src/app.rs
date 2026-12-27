@@ -2647,6 +2647,7 @@ impl App {
         app.state.global_snap = snap.global;
         app.state.piano.snap = snap.piano;
         app.state.playlist.snap = snap.playlist;
+        app.state.playlist.tool = crate::playlist::default_tool(app.design());
         crate::project_info::created(&mut app.state);
         app.mark_saved();
         if let Some(p) = path {
