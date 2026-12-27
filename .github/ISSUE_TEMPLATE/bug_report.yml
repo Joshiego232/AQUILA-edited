@@ -1,83 +1,54 @@
 name: Bug report
-description: Report something that is broken or behaves unexpectedly in ML Studio.
-title: "[Bug]: "
-labels: ["bug"]
+description: Something in AQUILA is broken or behaves unexpectedly.
+labels: ["bug", "needs-triage"]
 body:
-  - type: markdown
-    attributes:
-      value: |
-        Thanks for taking the time to report a bug! Please fill out each section as completely as you can.
-        Before submitting, search existing issues to make sure this hasn't already been reported.
-
   - type: textarea
-    id: description
+    id: what
     attributes:
-      label: Describe the issue
-      description: |
-        Explain the problem in as much detail as you can: what you were doing, what went wrong, and any error messages you saw.
-        Screenshots or screen recordings can be dragged into this box.
-      placeholder: When I drag a pattern onto the playlist, the clip appears one bar later than where I dropped it...
+      label: What were you doing, and what went wrong?
+      description: Every step from opening AQUILA, so that it can be made to happen again. Screenshots and recordings can be dropped here.
+      placeholder: |
+        1. New song, a WAV dropped on track 1
+        2. Space to play
+        3. The clip starts one bar late
     validations:
       required: true
 
   - type: input
-    id: branch
+    id: version
     attributes:
-      label: Branch
-      description: Which branch did you build ML Studio from? Include the commit hash if you know it (`git rev-parse --short HEAD`).
-      placeholder: main @ a1b2c3d
+      label: AQUILA version
+      description: In Help ▸ About. If AQUILA does not open, it is in the name of the file you downloaded.
+      placeholder: 2026.12.27.1
     validations:
       required: true
 
   - type: dropdown
-    id: os
+    id: system
     attributes:
-      label: Operating system
+      label: System
       options:
         - Windows
-        - macOS
+        - macOS, Apple silicon
+        - macOS, Intel
         - Linux
     validations:
       required: true
 
-  - type: textarea
-    id: steps
+  - type: input
+    id: system-version
     attributes:
-      label: Steps to reproduce
-      description: List the exact steps needed to make the issue happen, starting from launching the app.
-      placeholder: |
-        1. Open ML Studio
-        2. Create a new project
-        3. Click on '...'
-        4. See the problem
+      label: System version
+      placeholder: Windows 11, macOS 15.2, Ubuntu 24.04
     validations:
       required: true
 
   - type: textarea
-    id: flp
+    id: files
     attributes:
-      label: Project file (FLP)
+      label: Files that help
       description: |
-        If the issue involves a specific project, please attach an `.flp` that demonstrates it.
-        GitHub doesn't accept `.flp` files directly, so **zip the file first** and drag the `.zip` into this box.
-        Strip out anything you don't want public; the smallest project that still shows the issue is ideal.
-      placeholder: Drag a zipped .flp here, or leave blank if a project file isn't relevant.
-    validations:
-      required: false
-
-  - type: textarea
-    id: expected
-    attributes:
-      label: Intended behavior / proposed solution
-      description: What did you expect to happen instead? If you have an idea of how it should be fixed, describe it here.
-      placeholder: The clip should be placed at the bar where it was dropped, snapped to the current grid setting.
-    validations:
-      required: true
-
-  - type: textarea
-    id: extra
-    attributes:
-      label: Additional context
-      description: Logs, plugin names and formats (VST2/VST3/CLAP), audio device, or anything else that might help.
-    validations:
-      required: false
+        Drop them here, zipped.
+        - The report that Help ▸ Diagnostics saves.
+        - If AQUILA closed by itself or does not open, the `Logs` folder from `%APPDATA%\AQUILA` on Windows, `~/Library/Application Support/AQUILA` on macOS or `~/.config/AQUILA` on Linux. The folder is called Lemon Studio if you had that program first.
+        - A small song that shows the problem.
