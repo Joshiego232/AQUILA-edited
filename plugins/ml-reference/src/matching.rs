@@ -254,6 +254,111 @@ pub fn measure(left: &[f32], right: &[f32], sample_rate: u32) -> Result<Measurem
     })
 }
 
+pub const MAX_GAIN_DB: f64 = 6.0;
+const LOWEST_HZ: f64 = 30.0;
+const LOW_FULL_HZ: f64 = 50.0;
+const HIGH_FULL_HZ: f64 = 14_000.0;
+const HIGH_END_HZ: f64 = 20_000.0;
+const CURVE_SIGMA_BANDS: f64 = 1.0;
+const CURVE_RADIUS_BANDS: isize = 3;
+
+/// The correction from one song toward another, one gain per third-octave band.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MatchCurve {
+    pub gain_db: [f64; BAND_COUNT],
+}
+
+impl Default for MatchCurve {
+    fn default() -> Self {
+        Self::flat()
+    }
+}
+
+fn smoothstep(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn end_weight(hz: f64) -> f64 {
+    if hz <= LOWEST_HZ || hz >= HIGH_END_HZ {
+        return 0.0;
+    }
+    let low = smoothstep(
+        (hz.ln() - LOWEST_HZ.ln()) / (LOW_FULL_HZ.ln() - LOWEST_HZ.ln()),
+    );
+    let high = if hz <= HIGH_FULL_HZ {
+        1.0
+    } else {
+        smoothstep(
+            (HIGH_END_HZ.ln() - hz.ln()) / (HIGH_END_HZ.ln() - HIGH_FULL_HZ.ln()),
+        )
+    };
+    low * high
+}
+
+impl MatchCurve {
+    pub fn flat() -> Self {
+        Self {
+            gain_db: [0.0; BAND_COUNT],
+        }
+    }
+
+    /// Reference minus mix, smoothed to about an octave, clamped, and rested at the ends.
+    pub fn between(mix: &Measurement, reference: &Measurement) -> Self {
+        let mut raw = [0.0f64; BAND_COUNT];
+        for b in 0..BAND_COUNT {
+            let m = mix.bands[b].level_db;
+            let r = reference.bands[b].level_db;
+            raw[b] = if m <= 10.0 * POWER_FLOOR.log10() || r <= 10.0 * POWER_FLOOR.log10() {
+                0.0
+            } else {
+                r - m
+            };
+        }
+        let mut gain_db = [0.0f64; BAND_COUNT];
+        for (b, slot) in gain_db.iter_mut().enumerate() {
+            let mut sum = 0.0;
+            let mut weight = 0.0;
+            for offset in -CURVE_RADIUS_BANDS..=CURVE_RADIUS_BANDS {
+                let k = b as isize + offset;
+                if (0..BAND_COUNT as isize).contains(&k) {
+                    let w = (-0.5 * (offset as f64 / CURVE_SIGMA_BANDS).powi(2)).exp();
+                    sum += raw[k as usize] * w;
+                    weight += w;
+                }
+            }
+            let smoothed = sum / weight;
+            *slot = smoothed.clamp(-MAX_GAIN_DB, MAX_GAIN_DB) * end_weight(BAND_CENTERS_HZ[b]);
+        }
+        Self { gain_db }
+    }
+
+    /// The curve between band centres, in dB, with nothing below 30 Hz or above 20 kHz.
+    pub fn gain_at(&self, hz: f64) -> f64 {
+        if !hz.is_finite() || hz <= LOWEST_HZ || hz >= HIGH_END_HZ {
+            return 0.0;
+        }
+        let first = BAND_CENTERS_HZ[0];
+        let last = BAND_CENTERS_HZ[BAND_COUNT - 1];
+        if hz <= first {
+            let t = (hz.ln() - LOWEST_HZ.ln()) / (first.ln() - LOWEST_HZ.ln());
+            return self.gain_db[0] * t;
+        }
+        if hz >= last {
+            let t = (HIGH_END_HZ.ln() - hz.ln()) / (HIGH_END_HZ.ln() - last.ln());
+            return self.gain_db[BAND_COUNT - 1] * t;
+        }
+        let upper = BAND_CENTERS_HZ
+            .iter()
+            .position(|c| *c >= hz)
+            .unwrap_or(BAND_COUNT - 1);
+        let lower = upper.saturating_sub(1);
+        let t = (hz.ln() - BAND_CENTERS_HZ[lower].ln())
+            / (BAND_CENTERS_HZ[upper].ln() - BAND_CENTERS_HZ[lower].ln());
+        self.gain_db[lower] + t * (self.gain_db[upper] - self.gain_db[lower])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -348,5 +453,87 @@ mod tests {
             loud.loudness_lufs,
             low.loudness_lufs
         );
+    }
+
+    fn flat_measurement(level_db: f64) -> Measurement {
+        Measurement {
+            bands: BAND_CENTERS_HZ.map(|center_hz| Band {
+                center_hz,
+                level_db,
+                width: 0.0,
+            }),
+            loudness_lufs: -20.0,
+            crest_db: 12.0,
+        }
+    }
+
+    fn band_index(hz: f64) -> usize {
+        BAND_CENTERS_HZ
+            .iter()
+            .position(|c| (c - hz).abs() < 0.01)
+            .expect("band center")
+    }
+
+    #[test]
+    fn matching_a_song_to_itself_gives_a_flat_curve() {
+        let (l, r) = tone(1_000.0, 0.4, 2.0, RATE);
+        let m = measure(&l, &r, RATE).unwrap();
+        let curve = MatchCurve::between(&m, &m);
+        assert!(curve.gain_db.iter().all(|g| g.abs() < 0.1));
+        for step in 0..=200 {
+            let hz = 10.0 * 1000f64.powf(step as f64 / 200.0);
+            assert!(curve.gain_at(hz).abs() < 0.1, "{hz} Hz");
+        }
+    }
+
+    #[test]
+    fn the_curve_is_the_reference_minus_the_mix_clamped_to_six_db() {
+        let mix = flat_measurement(-30.0);
+        let mut reference = flat_measurement(-30.0);
+        for hz in [500.0, 630.0, 800.0, 1_000.0, 1_250.0, 1_600.0, 2_000.0] {
+            reference.bands[band_index(hz)].level_db = -10.0;
+        }
+        let curve = MatchCurve::between(&mix, &reference);
+        let at_one_k = curve.gain_db[band_index(1_000.0)];
+        assert!((at_one_k - 6.0).abs() < 0.01, "{at_one_k}");
+        assert!(curve.gain_db.iter().all(|g| *g <= 6.0 + 1e-9 && *g >= -6.0 - 1e-9));
+        let reversed = MatchCurve::between(&reference, &mix);
+        assert!((reversed.gain_db[band_index(1_000.0)] + 6.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_difference_is_smoothed_to_about_an_octave() {
+        let mix = flat_measurement(-30.0);
+        let mut reference = flat_measurement(-30.0);
+        reference.bands[band_index(1_000.0)].level_db = -24.0;
+        let curve = MatchCurve::between(&mix, &reference);
+        let centre = curve.gain_db[band_index(1_000.0)];
+        assert!(centre > 0.5 && centre < 5.0, "centre {centre}");
+        assert!(curve.gain_db[band_index(800.0)] > 0.2);
+        assert!(curve.gain_db[band_index(1_250.0)] > 0.2);
+        assert!(curve.gain_db[band_index(400.0)].abs() < 0.5);
+        assert!(curve.gain_db[band_index(2_500.0)].abs() < 0.5);
+    }
+
+    #[test]
+    fn the_curve_never_exceeds_six_db_and_rests_at_the_ends() {
+        let mix = flat_measurement(-30.0);
+        let reference = flat_measurement(-10.0);
+        let curve = MatchCurve::between(&mix, &reference);
+        let mid = curve.gain_db[band_index(1_000.0)];
+        assert!((mid - 6.0).abs() < 0.01);
+        assert!(curve.gain_db[0].abs() < 0.5, "low end {}", curve.gain_db[0]);
+        assert!(curve.gain_db[BAND_COUNT - 1].abs() < mid - 0.5, "high end");
+        for step in 0..=2_000 {
+            let hz = 1.0 * 25_000f64.powf(step as f64 / 2_000.0);
+            assert!(curve.gain_at(hz).abs() <= 6.0 + 1e-9, "{hz} Hz");
+            if hz <= 30.0 || hz >= 20_000.0 {
+                assert_eq!(curve.gain_at(hz), 0.0, "{hz} Hz");
+            }
+        }
+        assert_eq!(curve.gain_at(30.0), 0.0);
+        assert_eq!(curve.gain_at(20_000.0), 0.0);
+        assert!((curve.gain_at(1_000.0) - mid).abs() < 1e-9);
+        assert!(curve.gain_at(500.0) > 0.0);
     }
 }
