@@ -144,6 +144,21 @@ jobs:
         with:
           key: aquila-release-${{ matrix.platform }}
 
+      # Before the build, which takes most of an hour: when GitHub does not answer, that shows at once.
+      - uses: actions/download-artifact@v4
+        id: packs
+        if: needs.plan.outputs.others == 'true'
+        continue-on-error: true
+        with:
+          name: plugins-${{ matrix.platform }}
+          path: packs
+      - name: Fetch the plug-ins again
+        if: steps.packs.outcome == 'failure'
+        uses: actions/download-artifact@v4
+        with:
+          name: plugins-${{ matrix.platform }}
+          path: packs
+
       - name: Build the 32-bit VST 2 bridge
         if: runner.os == 'Windows'
         run: |
@@ -169,12 +184,6 @@ jobs:
           else
             cargo build --release --locked -p lemonstudio
           fi
-
-      - uses: actions/download-artifact@v4
-        if: needs.plan.outputs.others == 'true'
-        with:
-          name: plugins-${{ matrix.platform }}
-          path: packs
 
       - name: Package
         run: |
@@ -208,7 +217,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.platform }}
+          name: AQUILA-${{ matrix.platform }}
           path: dist/*
           if-no-files-found: error
 
@@ -258,8 +267,10 @@ jobs:
             fi
           fi
 
+      # The packages alone: the run also holds the plug-ins that went into them.
       - uses: actions/download-artifact@v4
         with:
+          pattern: AQUILA-*
           path: dist
           merge-multiple: true
 
