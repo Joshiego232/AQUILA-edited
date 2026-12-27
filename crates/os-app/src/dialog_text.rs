@@ -323,6 +323,8 @@ thread_local! { static CLIPBOARD: std::cell::RefCell<String> = const { std::cell
 pub(crate) fn clipboard_set(s: &str) -> bool { CLIPBOARD.with(|c| *c.borrow_mut()=s.into()); true }
 #[cfg(test)]
 fn clipboard_get() -> Option<String> { Some(CLIPBOARD.with(|c|c.borrow().clone())) }
+/// What another program put there, as text.
+pub(crate) fn clipboard_text() -> Option<String> { clipboard_get() }
 
 #[cfg(test)]
 mod tests {

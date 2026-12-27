@@ -274,3 +274,35 @@ Measure again	Mesurer à nouveau	Medir de nuevo	Neu messen	Medir de novo	Misura 
 Play the loudest part of your song.	Lisez la partie la plus forte de votre morceau.	Reproduce la parte más fuerte de tu canción.	Spiele die lauteste Stelle deines Songs.	Toque a parte mais alta da sua música.	Fai suonare la parte più forte del brano.	곡에서 가장 큰 부분을 재생하세요.	曲のいちばん大きい部分を再生してください。	播放歌曲中最响的部分。
 Measure your mix while its loudest part plays.	Mesurez votre mix pendant sa partie la plus forte.	Mide tu mezcla mientras suena su parte más fuerte.	Miss deinen Mix, während seine lauteste Stelle läuft.	Meça sua mix enquanto toca a parte mais alta.	Misura il mix mentre suona la parte più forte.	가장 큰 부분이 재생되는 동안 믹스를 측정하세요.	いちばん大きい部分を再生しながらミックスを測ってください。	在播放最响的部分时测量混音。
 Exports include the match, never the reference.	Les exports contiennent la correspondance, jamais la référence.	Las exportaciones incluyen el ajuste, nunca la referencia.	Exporte enthalten den Abgleich, nie die Referenz.	As exportações incluem o ajuste, nunca a referência.	L'esportazione contiene il risultato, mai il riferimento.	내보내기에는 매칭 결과만 들어가고 레퍼런스는 들어가지 않습니다.	書き出しにはマッチの結果だけが入り、リファレンスは入りません。	导出只包含匹配结果，绝不包含参考曲。
+Detect tempo and key	Détecter le tempo et la tonalité	Detectar tempo y tonalidad	Tempo und Tonart erkennen	Detectar andamento e tom	Rileva tempo e tonalità	템포와 키 감지	テンポとキーを検出	检测速度和调性
+Fit dropped loops to the song's tempo and key	Adapter les boucles déposées au tempo et à la tonalité du morceau	Adaptar los loops arrastrados al tempo y la tonalidad de la canción	Abgelegte Loops an Tempo und Tonart des Songs anpassen	Ajustar loops arrastados ao andamento e ao tom da música	Adatta i loop trascinati al tempo e alla tonalità del brano	놓은 루프를 곡의 템포와 키에 맞추기	ドロップしたループを曲のテンポとキーに合わせる	将拖入的循环适配到歌曲的速度和调性
+Use for the song	Utiliser pour le morceau	Usar para la canción	Für den Song übernehmen	Usar para a música	Usa per il brano	곡에 사용	曲に使う	用于歌曲
+Fit to the song	Adapter au morceau	Adaptar a la canción	An den Song anpassen	Ajustar à música	Adatta al brano	곡에 맞추기	曲に合わせる	适配到歌曲
+Song set to {}	Morceau réglé sur {}	Canción ajustada a {}	Song auf {} gestellt	Música definida para {}	Brano impostato a {}	곡을 {}(으)로 설정함	曲を {} に設定しました	歌曲已设为 {}
+Loop fitted: {}	Boucle adaptée : {}	Loop adaptado: {}	Loop angepasst: {}	Loop ajustado: {}	Loop adattato: {}	루프 맞춤: {}	ループを合わせました: {}	循环已适配：{}
+Karaoke with Autotune	Karaoké avec Autotune	Karaoke con Autotune	Karaoke mit Autotune	Karaokê com Autotune	Karaoke con Autotune	오토튠 노래방	オートチューン・カラオケ	自动调音卡拉OK
+Karaoke voice	Voix karaoké	Voz de karaoke	Karaoke-Stimme	Voz do karaokê	Voce karaoke	노래방 보컬	カラオケの声	卡拉OK人声
+Which song do you want to sing?	Quelle chanson voulez-vous chanter ?	¿Qué canción quieres cantar?	Welchen Song willst du singen?	Que música você quer cantar?	Quale brano vuoi cantare?	어떤 노래를 부를까요?	どの曲を歌いますか？	想唱哪首歌？
+Choose a song	Choisir une chanson	Elegir una canción	Song wählen	Escolher uma música	Scegli un brano	노래 선택	曲を選ぶ	选择歌曲
+Words	Paroles	Letra	Text	Letra	Testo	가사	歌詞	歌词
+Microphone	Micro	Micrófono	Mikrofon	Microfone	Microfono	마이크	マイク	麦克风
+Wireless headphones are late: use a cable	Les casques sans fil ont du retard : prenez un câble	Los auriculares inalámbricos llegan tarde: usa un cable	Kabellose Kopfhörer hinken nach: nimm ein Kabel	Fones sem fio atrasam: use um cabo	Le cuffie senza filo arrivano in ritardo: usa il cavo	무선 헤드폰은 소리가 늦습니다. 케이블을 사용하세요	ワイヤレスは遅れます。有線をお使いください	无线耳机有延迟，请用有线
+Paste the words	Coller les paroles	Pegar la letra	Text einfügen	Colar a letra	Incolla il testo	가사 붙여넣기	歌詞を貼り付け	粘贴歌词
+Open .lrc or .txt...	Ouvrir .lrc ou .txt...	Abrir .lrc o .txt...	.lrc oder .txt öffnen...	Abrir .lrc ou .txt...	Apri .lrc o .txt...	.lrc 또는 .txt 열기...	.lrc か .txt を開く...	打开 .lrc 或 .txt...
+Press Enter as this line begins	Appuyez sur Entrée quand cette ligne commence	Pulsa Intro cuando empiece esta línea	Drücke Enter, wenn diese Zeile beginnt	Aperte Enter quando esta linha começar	Premi Invio quando inizia questa riga	이 줄이 시작될 때 Enter를 누르세요	この行の始まりで Enter を押す	这一句开始时按回车
+Time them by hand	Caler à la main	Ajustar a mano	Von Hand setzen	Marcar à mão	Mettile a tempo a mano	직접 맞추기	手でタイミングを合わせる	手动对时
+Find their place in the song	Trouver leur place dans la chanson	Encontrar su lugar en la canción	Ihre Stelle im Song finden	Encontrar o lugar na música	Trova il loro posto nel brano	노래에서 위치 찾기	曲の中の位置を探す	在歌曲中找到位置
+Save as .lrc...	Enregistrer en .lrc...	Guardar como .lrc...	Als .lrc speichern...	Salvar como .lrc...	Salva come .lrc...	.lrc로 저장...	.lrc として保存...	另存为 .lrc...
+Remove the words	Retirer les paroles	Quitar la letra	Text entfernen	Remover a letra	Togli il testo	가사 제거	歌詞を消す	移除歌词
+Again	Encore	Otra vez	Noch einmal	De novo	Ancora	다시	もう一度	再来一次
+Save...	Enregistrer...	Guardar...	Speichern...	Salvar...	Salva...	저장...	保存...	保存...
+Room	Pièce	Sala	Raum	Sala	Stanza	룸	ルーム	房间
+Hall	Salle	Auditorio	Halle	Salão	Sala	홀	ホール	大厅
+Natural	Naturel	Natural	Natürlich	Natural	Naturale	자연스럽게	自然	自然
+Original singer	Voix d’origine	Voz original	Originalstimme	Voz original	Voce originale	원곡 가수	原曲の声	原唱
+Hear yourself	S’entendre	Escucharte	Dich hören	Ouvir-se	Sentirsi	내 목소리 듣기	自分の声	听到自己
+Headphones	Casque	Auriculares	Kopfhörer	Fones	Cuffie	헤드폰	ヘッドホン	耳机
+Speakers	Enceintes	Altavoces	Boxen	Caixas	Casse	스피커	スピーカー	音箱
+Sing	Chanter	Cantar	Singen	Cantar	Canta	노래하기	歌う	唱歌
+Connect a microphone to sing	Branchez un micro pour chanter	Conecta un micrófono para cantar	Schließe zum Singen ein Mikrofon an	Conecte um microfone para cantar	Collega un microfono per cantare	노래하려면 마이크를 연결하세요	歌うにはマイクをつないでください	请接上麦克风再唱
+Copy the words of the song first: one line for each line that is sung	Copiez d’abord les paroles : une ligne par phrase chantée	Copia antes la letra: una línea por cada frase cantada	Kopiere zuerst den Text: eine Zeile für jede gesungene Zeile	Copie antes a letra: uma linha para cada verso cantado	Prima copia il testo del brano: una riga per ogni frase cantata	먼저 가사를 복사하세요. 부르는 소절마다 한 줄씩	先に歌詞をコピーしてください。歌う一行ごとに一行	请先复制歌词：每唱一句占一行

@@ -434,3 +434,35 @@ Measure again	Измерить снова
 Play the loudest part of your song.	Воспроизведите самую громкую часть песни.
 Measure your mix while its loudest part plays.	Измерьте микс во время самой громкой части.
 Exports include the match, never the reference.	Экспорт содержит результат подбора, но не референс.
+Detect tempo and key	Определить темп и тональность
+Fit dropped loops to the song's tempo and key	Подгонять перетащенные лупы под темп и тональность песни
+Use for the song	Применить к песне
+Fit to the song	Подогнать под песню
+Song set to {}	Песня: {}
+Loop fitted: {}	Луп подогнан: {}
+Karaoke with Autotune	Караоке с автотюном
+Karaoke voice	Голос караоке
+Which song do you want to sing?	Какую песню споёте?
+Choose a song	Выбрать песню
+Words	Слова
+Microphone	Микрофон
+Wireless headphones are late: use a cable	Беспроводные наушники запаздывают: возьмите кабель
+Paste the words	Вставить слова
+Open .lrc or .txt...	Открыть .lrc или .txt...
+Press Enter as this line begins	Нажмите Enter, когда начнётся эта строка
+Time them by hand	Расставить вручную
+Find their place in the song	Найти их место в песне
+Save as .lrc...	Сохранить как .lrc...
+Remove the words	Убрать слова
+Again	Ещё раз
+Save...	Сохранить...
+Room	Комната
+Hall	Зал
+Natural	Естественно
+Original singer	Голос оригинала
+Hear yourself	Слышать себя
+Headphones	Наушники
+Speakers	Колонки
+Sing	Петь
+Connect a microphone to sing	Подключите микрофон, чтобы петь
+Copy the words of the song first: one line for each line that is sung	Сначала скопируйте слова: по строке на каждую спетую строку

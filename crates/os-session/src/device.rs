@@ -323,6 +323,7 @@ impl Mix {
             }
             i += 1;
         }
+        if w == 2 { crate::live_voice::voice().add(&mut self.sum, None); }
         self.guard.process(&mut self.sum, w);
         crate::audio_log::push(&self.sum, w);
         &self.sum

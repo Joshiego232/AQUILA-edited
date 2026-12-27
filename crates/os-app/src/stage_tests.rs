@@ -1,0 +1,241 @@
+// Copyright (C) 2026 AQUILA contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+// This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
+
+use super::*;
+use os_ui::Canvas;
+
+fn studio() -> (App, Canvas) {
+    let mut app = App::new(None);
+    crate::prefs::set_check(&crate::dock::ONE_WINDOW, true);
+    app.set_design(os_theme::design::Design::Lemon, false);
+    app.plugins = crate::plugins::Plugins::builtins();
+    app.start_no_tracks();
+    let mut canvas = Canvas::new(1440, 900, 1.0).unwrap();
+    app.paint(&mut canvas, None);
+    (app, canvas)
+}
+
+fn there(app: &App, act: Act) -> Option<Rect> { app.hits.iter().rev().find(|hit| hit.action == Action::Stage(act)).map(|hit| hit.rect) }
+
+/// Four phrases of a singer: (start, seconds, semitone) of every note.
+const SUNG: [(f64, f64, f64); 10] = [
+    (1.0, 0.5, 60.0), (1.5, 0.5, 62.0), (2.0, 0.9, 64.0), (4.0, 0.5, 67.0), (4.5, 1.1, 65.0),
+    (7.0, 0.4, 64.0), (7.4, 0.4, 62.0), (7.8, 0.9, 60.0), (10.0, 0.6, 55.0), (10.6, 1.2, 60.0),
+];
+
+fn singer_in(path: &std::path::Path) {
+    let rate = 44_100u32;
+    let mut turn = 0.0f64;
+    let samples: Vec<f32> = (0..rate as usize * 13).map(|n| {
+        let t = n as f64 / f64::from(rate);
+        let Some((start, long, pitch)) = SUNG.iter().find(|(start, long, _)| (*start..start + long).contains(&t)) else { return 0.0 };
+        turn += 440.0 * 2f64.powf((pitch - 69.0) / 12.0) / f64::from(rate);
+        let edge = ((t - start) / 0.02).min((start + long - t) / 0.02).clamp(0.0, 1.0);
+        ((1..9).map(|k| (std::f64::consts::TAU * turn * f64::from(k)).sin() / f64::from(k)).sum::<f64>() * 0.16 * edge) as f32
+    }).collect();
+    let sample = tesla::sample::Sample::from_channels(rate, vec![samples], tesla::sample::Format::Float32);
+    std::fs::write(path, tesla::wav::write(&sample, tesla::wav::Depth::Own)).unwrap();
+}
+
+/// A song at 120 whose singer lies by himself on a track, and the stage over it, once he was listened to.
+fn on_stage() -> (App, Canvas, tempfile::TempDir) {
+    let (mut app, mut canvas) = studio();
+    app.state.tempo = 120.0;
+    app.state.project.tempo = Some(120.0);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vocals.wav");
+    singer_in(&path);
+    pl::drop_audio_clip(&mut app.state, &path.to_string_lossy(), 0, 0).unwrap();
+    app.act(Action::Stage(Act::Open));
+    let until = Instant::now() + std::time::Duration::from_secs(20);
+    while app.state.stage.as_ref().unwrap().notes.is_empty() {
+        tick(&mut app);
+        assert!(Instant::now() < until, "{:?}", app.state.message);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app.paint(&mut canvas, None);
+    (app, canvas, dir)
+}
+
+#[test]
+fn a_singer_is_heard_note_by_note_and_breath_by_breath() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vocals.wav");
+    singer_in(&path);
+    let sample = os_engine::sample::load_shared(&path).unwrap();
+    let heard = hear(&sample.left, &sample.right, sample.rate);
+    assert_eq!(heard.phrases.len(), 4, "{:?}", heard.phrases);
+    for (phrase, (start, end)) in heard.phrases.iter().zip([(1.0, 2.9), (4.0, 5.6), (7.0, 8.7), (10.0, 11.8)]) {
+        assert!((phrase.start - start).abs() < 0.03 && (phrase.end - end).abs() < 0.05, "{phrase:?} for {start}..{end}");
+    }
+    for (start, long, pitch) in SUNG {
+        let middle = start + long / 2.0;
+        let note = heard.notes.iter().find(|note| (note.0..note.1).contains(&middle)).unwrap_or_else(|| panic!("nothing at {middle}: {:?}", heard.notes));
+        assert!((f64::from(note.2) - pitch).abs() < 0.3 && (note.0 - start).abs() < 0.07 && (note.1 - start - long).abs() < 0.07, "{note:?} for {start}, {long}, {pitch}");
+    }
+}
+
+#[test]
+fn an_empty_song_asks_for_one_and_escape_leaves() {
+    let (mut app, mut canvas) = studio();
+    app.act(Action::Stage(Act::Open));
+    app.paint(&mut canvas, None);
+    assert!(there(&app, Act::Song).is_some() && there(&app, Act::Sing).is_none());
+    // Nothing of the program under it can be reached.
+    let behind = app.hits.iter().filter(|hit| !matches!(hit.action, Action::Stage(_) | Action::Swallow)).map(|hit| format!("{:?}", hit.action)).collect::<Vec<_>>();
+    assert!(behind.is_empty(), "{behind:?}");
+    app.key(&winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape), false, false);
+    assert!(app.state.stage.is_none());
+    assert!(crate::new_tracks::empty(&app.state));
+}
+
+#[test]
+fn the_notes_lie_in_the_song_and_a_voice_that_meets_them_has_points() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _, _dir) = on_stage();
+    let ppq = f64::from(app.state.project.ppq);
+    let stage = app.state.stage.as_mut().unwrap();
+    // 120 a minute: two beats in a second.
+    for (start, long, pitch) in SUNG {
+        let middle = (start + long / 2.0) * 2.0 * ppq;
+        let note = stage.notes.iter().find(|note| (note.start..note.end).contains(&middle)).unwrap();
+        assert!((f64::from(note.pitch) - pitch).abs() < 0.3 && (note.start / 2.0 / ppq - start).abs() < 0.08, "{note:?}");
+    }
+    let sung = |stage: &mut Stage, off: f32, octave: f32| {
+        stage.trail.clear();
+        (stage.asked, stage.met, stage.at, stage.before) = (0.0, 0.0, None, 0.0);
+        let start = Instant::now();
+        for k in 0..13 * 60 {
+            let t = f64::from(k) / 60.0;
+            let pitch = SUNG.iter().find(|(start, long, _)| (*start..start + long).contains(&t)).map_or(0.0, |(_, _, pitch)| *pitch as f32 + off + octave);
+            stage.follow(t * 2.0 * ppq, Told { sung: pitch, ..Told::default() }, start + std::time::Duration::from_secs_f64(t));
+        }
+        stage.points().unwrap()
+    };
+    // In tune, an octave lower, and two semitones off.
+    assert!(sung(stage, 0.1, 0.0) > 95 && sung(stage, -0.2, -12.0) > 95);
+    assert!(stage.notes.iter().all(|note| note.met > 0.5 * (note.end - note.start)));
+    assert!(sung(stage, 2.0, 0.0) < 12);
+    app.act(Action::Stage(Act::Open));
+    tick(&mut app);
+    assert!(app.state.stage.is_none() && !app.state.rec.armed && !live_voice::voice().on());
+}
+
+#[test]
+fn pasted_words_find_the_singer_and_a_file_brings_its_own_times() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, mut canvas, dir) = on_stage();
+    assert!(there(&app, Act::Paste).is_some());
+    let beat = f64::from(app.state.project.ppq) * 2.0;
+    crate::dialog::text::clipboard_set("Volevo te\n\n[Chorus]\nRimani qui\nDomani sera\nIo ti aspetto\n");
+    app.act(Action::Stage(Act::Paste));
+    let starts: Vec<f64> = words(&app.state).iter().map(|line| f64::from(line.start.unwrap()) / beat).collect();
+    for (start, wanted) in starts.iter().zip([1.0, 4.0, 7.0, 10.0]) { assert!((start - wanted).abs() < 0.1, "{starts:?}"); }
+    app.paint(&mut canvas, None);
+    assert!(there(&app, Act::Paste).is_none());
+    // One step back takes them away.
+    crate::history::undo(&mut app.state).unwrap();
+    assert!(words(&app.state).is_empty());
+    let path = dir.path().join("Song.lrc");
+    std::fs::write(&path, "[00:02.00]Uno\n[00:05.50]Due\n").unwrap();
+    assert!(dropped(&mut app, &path));
+    assert_eq!(words(&app.state).iter().map(|line| (line.text.as_str(), (f64::from(line.start.unwrap()) / beat * 100.0).round())).collect::<Vec<_>>(), [("Uno", 200.0), ("Due", 550.0)]);
+    let out = dir.path().join("Again");
+    save_words(&mut app, out);
+    let again = std::fs::read_to_string(dir.path().join("Again.lrc")).unwrap();
+    assert!(again.contains("[00:02.00]Uno") && again.contains("[00:05.50]Due"), "{again}");
+    // They move with the song.
+    let ppq = app.state.project.ppq;
+    app.state.project.set_ppq(ppq * 2);
+    assert_eq!(words(&app.state)[1].start.unwrap(), (5.5 * beat * 2.0) as u32);
+}
+
+#[test]
+fn the_stage_leaves_an_ordinary_song_with_a_track_for_the_voice() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, mut canvas, _dir) = on_stage();
+    let insert = app.state.stage.as_ref().unwrap().insert.expect("a track for the voice");
+    assert!(live_voice::voice().on() && app.state.mixer.recording.armed.contains(&insert));
+    let effects = |app: &App| crate::mixer::track(&app.state, insert).unwrap().slots.iter().flatten().count();
+    assert!(effects(&app) >= 6, "{}", effects(&app));
+    // It is heard past the mixer, so the mixer does not send it back a second time.
+    assert_eq!(crate::mixer::track(&app.state, insert).unwrap().recording.monitor, os_model::InputMonitoring::Off);
+    // Without the tuner one effect less; the key goes to the tuner with the song.
+    let before = effects(&app);
+    app.act(Action::Stage(Act::Tune(0)));
+    assert_eq!(effects(&app), before - 1);
+    app.act(Action::Stage(Act::Key(2)));
+    assert_eq!((crate::practice::semitones(), sound_of(&app.state).tune), (2, 0.0));
+    app.act(Action::Stage(Act::Key(-1)));
+    app.act(Action::Stage(Act::Key(-1)));
+    // The choices are where they are told to be, and nothing hangs over the edge.
+    for size in [(1440, 900), (1100, 700), (1920, 1080)] {
+        canvas = Canvas::new(size.0, size.1, 1.0).unwrap();
+        app.paint(&mut canvas, None);
+        for act in [Act::Open, Act::Words, Act::Microphone, Act::Sing, Act::Tune(2), Act::Echo(1), Act::Singer(0), Act::Ears(0), Act::Key(1), Act::Key(-1)] {
+            let r = there(&app, act).unwrap_or_else(|| panic!("{act:?} at {size:?}"));
+            assert!(r.x >= 0.0 && r.y >= 0.0 && r.right() <= size.0 as f32 && r.bottom() <= size.1 as f32, "{act:?} at {size:?}: {r:?}");
+        }
+        let keys: Vec<_> = app.hits.iter().filter(|hit| matches!(hit.action, Action::Stage(_))).collect();
+        for (k, a) in keys.iter().enumerate() {
+            for b in &keys[k + 1..] {
+                let both = a.rect.intersect(&b.rect);
+                assert!(both.w <= 0.5 || both.h <= 0.5, "{:?} lies on {:?} at {size:?}", a.action, b.action);
+            }
+        }
+    }
+    app.act(Action::Stage(Act::Open));
+    tick(&mut app);
+    assert!(app.state.stage.is_none() && !app.state.mixer.recording.armed.contains(&insert));
+    assert_eq!(crate::mixer::name(&app.state, insert), "Karaoke voice");
+    // Back again it finds its track instead of making another.
+    let count = crate::mixer::inserts(&app.state);
+    app.act(Action::Stage(Act::Open));
+    assert_eq!((app.state.stage.as_ref().unwrap().insert, crate::mixer::inserts(&app.state)), (Some(insert), count));
+    app.act(Action::Stage(Act::Open));
+    tick(&mut app);
+}
+
+/// Pictures of the stage: `OS_SHOT_DIR=<folder> cargo test -p os-app stage::tests::pictures -- --ignored`.
+#[test]
+#[ignore = "draws pictures"]
+fn pictures() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(dir) = std::env::var_os("OS_SHOT_DIR").map(PathBuf::from) else { return };
+    let save = |app: &mut App, name: &str| {
+        let mut canvas = Canvas::new(2880, 1800, 2.0).unwrap();
+        app.paint(&mut canvas, None);
+        canvas.pixmap.save_png(dir.join(name)).unwrap();
+    };
+    let (mut app, _) = studio();
+    save(&mut app, "stage-0-start.png");
+    app.act(Action::Stage(Act::Open));
+    save(&mut app, "stage-1-empty.png");
+    app.act(Action::Stage(Act::Open));
+    let (mut app, _, _dir) = on_stage();
+    save(&mut app, "stage-2-no-words.png");
+    crate::dialog::text::clipboard_set("Volevo te\nRimani qui con me stasera e raccontami che cosa hai visto\nDomani sera\nIo ti aspetto\n");
+    app.act(Action::Stage(Act::Paste));
+    let ppq = f64::from(app.state.project.ppq);
+    app.transport.pretend_at(5.0 * 2.0 * ppq, true);
+    {
+        let stage = app.state.stage.as_mut().unwrap();
+        stage.sings = true;
+        let start = Instant::now();
+        for k in 0..5 * 60 {
+            let t = f64::from(k) / 60.0;
+            let pitch = SUNG.iter().find(|(start, long, _)| (*start..start + long).contains(&t)).map_or(0.0, |(_, _, pitch)| *pitch as f32 + 0.3 * (t as f32 * 34.0).sin());
+            stage.follow(t * 2.0 * ppq, Told { sung: pitch, ..Told::default() }, start + std::time::Duration::from_secs_f64(t));
+        }
+        stage.now = Told { sung: 65.2, tuned: 65.0, level: 0.4, delay: 0.009 };
+    }
+    app.tick();
+    if let Some(stage) = app.state.stage.as_mut() { stage.now = Told { sung: 65.2, tuned: 65.0, level: 0.4, delay: 0.009 }; }
+    save(&mut app, "stage-3-sings.png");
+    app.act(Action::Stop);
+    app.tick();
+    app.tick();
+    if let Some(stage) = app.state.stage.as_mut() { (stage.sings, stage.over) = (false, true); }
+    save(&mut app, "stage-4-over.png");
+}

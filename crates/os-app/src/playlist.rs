@@ -4548,17 +4548,21 @@ fn empty_audio_lane_insert(s: &State, row: u16) -> Option<(u16, bool)> {
 fn place_imported_audio(
     s: &mut State, path: &str, from: u16, tick: u32, route_empty_lane: bool,
 ) -> Result<usize, &'static str> {
-    let wave = s.playlist.wave(path).ok_or("Could not read the file as audio")?;
-    let window=crate::browser_preview::import_window(path);
-    let secs=wave.secs();
-    let fit=crate::loop_fit::dropped_beats(path,s.tempo);
-    let len = fitted_drop_length(s,tick,secs,window,fit);
-    let track=audio_drop_track(s,from,tick,len,&[]).ok_or("No available Playlist track below this position")?;
-    let route = route_empty_lane.then(|| empty_audio_lane_insert(s, track)).flatten();
-    let i = add_audio_clip_fitted(s, path, tick, "Arranger edit", fit, route, |_| track)
-        .ok_or("Could not read the file as audio")?;
-    if let Some(window)=window{let clip=&mut arr_mut(s).clips[i];clip.window=Some(window);clip.length=len;}
-    Ok(i)
+    let secs = s.playlist.wave(path).ok_or("Could not read the file as audio")?.secs();
+    crate::loop_fit::placing(s, path, |s, fit| {
+        let window = crate::browser_preview::import_window(path);
+        let len = fitted_drop_length(s, tick, secs, window, fit.map(|fit| fit.beats));
+        let track = audio_drop_track(s, from, tick, len, &[]).ok_or("No available Playlist track below this position")?;
+        let route = route_empty_lane.then(|| empty_audio_lane_insert(s, track)).flatten();
+        let i = add_audio_clip_fitted(s, path, tick, "Arranger edit", fit, route, |_| track)
+            .ok_or("Could not read the file as audio")?;
+        if let Some(window) = window {
+            let clip = &mut arr_mut(s).clips[i];
+            clip.window = Some(window);
+            clip.length = len;
+        }
+        Ok(i)
+    })
 }
 #[cfg(test)]
 #[test]
@@ -4656,8 +4660,8 @@ pub(crate) fn place_audio_sequence(s: &mut State, paths: &[String], separate: bo
     for path in paths {
         let secs = s.playlist.wave(path).ok_or("Could not read one of the files as audio")?.secs();
         let window = crate::browser_preview::import_window(path);
-        let fit = crate::loop_fit::dropped_beats(path, s.tempo);
-        let length = fitted_drop_length(s, tick, secs, window, fit);
+        let fit = crate::loop_fit::fitted(s, path);
+        let length = fitted_drop_length(s, tick, secs, window, fit.map(|fit| fit.beats));
         let row = audio_drop_track(s, track, tick, length, &reserved)
             .filter(|&row| separate || plan.is_empty() || row == track)
             .ok_or("No room for the audio sequence from the selected Playlist track")?;
@@ -4717,9 +4721,9 @@ fn workflow_pass_playlist_places_consecutive_audio_with_one_undo() {
 /// `State::clip_colors`.
 pub fn add_audio_clip(s: &mut State, path: &str, track: u16, tick: u32) -> Option<usize> {
     let secs=s.playlist.wave(path)?.secs();
-    let fit=crate::loop_fit::dropped_beats(path,s.tempo);
+    let fit=crate::loop_fit::fitted(s,path);
     let i=add_audio_clip_fitted(s, path, tick, "Arranger edit", fit, None, |_| track)?;
-    if let Some(window)=crate::browser_preview::import_window(path){let length=fitted_drop_length(s,tick,secs,Some(window),fit);let clip=&mut arr_mut(s).clips[i];clip.window=Some(window);clip.length=length;}
+    if let Some(window)=crate::browser_preview::import_window(path){let length=fitted_drop_length(s,tick,secs,Some(window),fit.map(|fit|fit.beats));let clip=&mut arr_mut(s).clips[i];clip.window=Some(window);clip.length=length;}
     Some(i)
 }
 
@@ -4741,7 +4745,7 @@ pub(crate) fn add_recording(
 }
 
 fn add_audio_clip_fitted(
-    s: &mut State, path: &str, tick: u32, name: &'static str, fit: Option<f64>,
+    s: &mut State, path: &str, tick: u32, name: &'static str, fit: Option<crate::loop_fit::Fitted>,
     route: Option<(u16, bool)>, prepare_row: impl FnOnce(&mut State) -> u16,
 ) -> Option<usize> {
     s.playlist.wave(path)?;
@@ -4835,7 +4839,7 @@ pub fn add_audio_clip_in(s: &mut State, path: &str, track: u16, tick: u32, mixer
 #[allow(clippy::too_many_arguments)]
 fn place_loaded_audio(
     s: &mut State, path: &str, track: u16, tick: u32, index: u16,
-    fit: Option<f64>, route: Option<(u16, bool)>, mixer: Option<u16>,
+    fit: Option<crate::loop_fit::Fitted>, route: Option<(u16, bool)>, mixer: Option<u16>,
 ) -> usize {
     let row = s.project.channels.len();
     let name = std::path::Path::new(path).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Audio".into());
@@ -4860,10 +4864,11 @@ fn place_loaded_audio(
         }
         arr_mut(s).tracks[usize::from(track)].name = Some(lane_name);
     }
-    if let Some(beats) = fit { crate::loop_fit::set_fitted_time(&mut s.project.channels[row].sound, beats); }
+    if let Some(fit) = fit { crate::loop_fit::set_fitted_time(&mut s.project.channels[row].sound, fit.beats); }
     s.playlist.source = Some(ClipSource::Channel(index));
     s.playlist.picker = PickKind::Audio;
     let i = place(s, track, tick);
+    if let Some(fit) = fit.filter(|fit| fit.semitones != 0) { arr_mut(s).clips[i].set_pitch_semitones(fit.semitones); }
     s.playlist.sel = vec![i];
     crate::rack::autosize(s);
     i
@@ -4902,7 +4907,7 @@ pub(crate) fn place_loop_starter(
     let mut selection = Vec::new();
     for (i, (layer, track)) in layers.iter().zip(plan.iter().copied()).enumerate() {
         let index = (next_id + i) as u16;
-        let first = place_loaded_audio(s, &layer.path, track, tick, index, Some(f64::from(layer.beats)), None, None);
+        let first = place_loaded_audio(s, &layer.path, track, tick, index, Some(crate::loop_fit::Fitted { beats: f64::from(layer.beats), semitones: 0 }), None, None);
         let channel = s.project.channels.last_mut().expect("new loop channel");
         channel.name = Some(layer.name.clone());
         channel.volume = f64::from(layer.gain);
@@ -5456,7 +5461,7 @@ pub(crate) fn clip_menu_items(
     if kind == PickKind::Audio {
         use crate::loop_fit::Fit;
         let mut time = vec![
-            PItem::new("Detect sample tempo", Cmd::FitLoop(i, Fit::Detect)),
+            PItem::new("Detect tempo and key", Cmd::FitLoop(i, Fit::Detect)),
             PItem::new("Make it fit", Cmd::FitLoop(i, Fit::Auto)),
 
             PItem::sep(),

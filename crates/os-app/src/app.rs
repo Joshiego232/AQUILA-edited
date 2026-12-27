@@ -357,6 +357,8 @@ pub enum Action {
     /// What kind of track to add (`crate::new_tracks`).
     NewTracks,
     NewTrack(crate::new_tracks::Kind),
+    /// Karaoke (`crate::stage`).
+    Stage(crate::stage::Act),
     /// Another track with the selected one's instrument and settings.
     PlDuplicateTrack,
     /// Practice speed step (-1 = -5%, +1 = +5%, 0 = reset to 1.00x), pitch preserved.
@@ -1459,6 +1461,8 @@ pub struct State {
     pub(crate) dock: crate::dock::Dock,
     /// The sheet that asks what a new track is (`crate::new_tracks`).
     pub(crate) new_tracks: bool,
+    /// Karaoke, while somebody is on its stage (`crate::stage`).
+    pub(crate) stage: Option<Box<crate::stage::Stage>>,
     pub(crate) neon_3036: bool,
     pub(crate) synthwave: crate::synthwave::Motion,
     pub(crate) neon_colors: crate::vintage::NeonColors,
@@ -2110,6 +2114,8 @@ pub struct App {
     /// What waits for the running take to be placed in its song: another project, or closing (`ask_discard`).
     pub(crate) after_take: Option<(String, crate::dialog::Next)>,
     pub(crate) input_monitor: crate::input_monitor::Runtime,
+    /// The microphone goes straight to the output (`crate::stage`).
+    pub(crate) on_stage: bool,
     /// Disk recording into the armed mixer tracks under way (spec: audio/track-io.md §2.5).
     pub(crate) track_rec: Option<crate::track_rec::TrackRec>,
     /// TOOLS > Retro audio capture: the last minutes the device played (spec: ui/audio-logger.md).
@@ -2331,6 +2337,7 @@ impl App {
                 lit_head: None,
                 dock: Default::default(),
                 new_tracks: false,
+                stage: None,
                 playlist_brightness_preview: None,
                 plugdb: Default::default(),
                 sample_tempo_requests: Vec::new(),
@@ -2558,6 +2565,7 @@ impl App {
             audio_rec: None,
             after_take: None,
             input_monitor: crate::input_monitor::Runtime::default(),
+            on_stage: false,
             track_rec: None,
             audio_log: Default::default(),
             updates: Default::default(),
@@ -3406,11 +3414,18 @@ impl App {
                 _ => {}
             },
             Then::Nothing | Then::Replace(_) => {}
-            Then::SetDetectedProjectTempo(bpm) => {
-                if reply == Reply::Button(Answer::Yes) {
-                    self.set_tempo(bpm);
+            Then::UseLoop { bpm, key, clip } => match (reply, clip) {
+                (Reply::Button(Answer::Yes), _) => {
+                    crate::loop_fit::follow(&mut self.state, bpm, key);
+                    self.invalidate();
                 }
-            }
+                (Reply::Button(Answer::No), Some(clip)) => {
+                    if let Some(message) = crate::loop_fit::run(self, clip, crate::loop_fit::Fit::Auto) {
+                        self.say(message);
+                    }
+                }
+                _ => {}
+            },
             Then::ResetSettings => {
                 if reply == Reply::Button(Answer::Yes) {
                     self.ask_discard("closing AQUILA to reset settings", crate::dialog::Next::ResetSettings);
@@ -3473,6 +3488,9 @@ impl App {
             Then::SplitSongFile => {
                 if let Some(path) = file { crate::new_tracks::split_song(self, path); }
             }
+            Then::StageSong => { if let Some(path) = file { crate::stage::song(self, path); } }
+            Then::StageWords => { if let Some(path) = file { crate::stage::words_file(self, &path); } }
+            Then::StageWordsSave => { if let Some(path) = file { crate::stage::save_words(self, path); } }
             Then::LoadTheme => {
                 if let Some(p) = file {
                     self.load_theme_file(&p);
@@ -6231,6 +6249,7 @@ impl App {
     pub(crate) fn animating_except_drag(&self) -> bool {
         crate::voice_assistant::animating(self)
             || self.state.ai.orb_active()
+            || self.state.stage.is_some()
             || crate::playlist_tools::animating(&self.state)
             || crate::input_monitor::monitor().on()
             || self.transport.playing()
@@ -6430,6 +6449,7 @@ impl App {
         }
         self.playlist_stroke_edge_scroll();
         crate::stem_separation::tick(self);
+        crate::stage::tick(self);
         crate::midi_extraction::tick(self);
         crate::headphones::tick(self);
         let picker_visible = self.state.playlist.picker_visible && self.state.shown(Win::Playlist)
@@ -7338,6 +7358,7 @@ impl App {
     }
 
     pub fn drop_file(&mut self, path: PathBuf) {
+        if crate::stage::dropped(self, &path) { return; }
         // Explorer/OLE drops are delivered to winit's parent window even over a
         // docked native plugin child. Resolve that child before the rack/playlist.
         #[cfg(any(windows, target_os = "macos"))]
@@ -13741,6 +13762,7 @@ impl App {
     pub fn key(&mut self, key: &winit::keyboard::Key, ctrl: bool, alt: bool) {
         if self.routing.is_some(){self.routing_key(key,ctrl);return;}
         self.invalidate();
+        if crate::stage::key(self, key) { return; }
         if *key == Key::Named(NamedKey::Escape) && self.cancel_playlist_clip_preview() {
             return;
         }
@@ -16003,6 +16025,7 @@ impl App {
             Action::PianoStudio(hit) => views::piano::studio::press(self, hit),
             Action::NewTracks => crate::new_tracks::open(self),
             Action::NewTrack(kind) => crate::new_tracks::choose(self, kind),
+            Action::Stage(act) => crate::stage::act(self, act),
             Action::PlDuplicateTrack => crate::new_tracks::duplicate(self),
             Action::BrowserMore => {
                 let at = self.top_hit(self.mouse.0, self.mouse.1).map_or(self.mouse, |h| (h.rect.x, h.rect.bottom() + 4.0));

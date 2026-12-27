@@ -708,7 +708,8 @@ pub const ATTACHED_COLORS: Check = Check { key: "playlist_attached_colors", labe
 pub const DETACHED_NAMES: Check = Check { key: "playlist_detached_names", label: "Link unassigned track names by number while detached", default: false };
 pub const DETACHED_DROPS: Check = Check { key: "playlist_detached_drops", label: "Route samples by track number while detached", default: false };
 /// General > Samples and bouncing: apply source-tempo detection when importing Playlist audio.
-pub const FIT_DROPS: Check = Check { key: "playlist_fit_sample_drops", label: "Fit dropped Playlist samples to project tempo", default: false };
+/// Tests drop tones and silence for other reasons, and ask for it where they mean it.
+pub const FIT_DROPS: Check = Check { key: "playlist_fit_sample_drops", label: "Fit dropped loops to the song's tempo and key", default: cfg!(not(test)) };
 
 /// Appearance: the 3036 theme's Synthwave animation (`crate::synthwave`).
 pub const SYNTHWAVE: Check = Check { label: "Synthwave", key: "appearance_3036_synthwave", default: false };

@@ -282,6 +282,7 @@ impl Mix {
             i += 1;
         }
         if !mixed { self.sum.fill(0.0); }
+        os_session::live_voice::voice().add(&mut self.sum, playback_at);
         self.headphones.process(&mut self.sum);
         DeviceBlock { stereo: &self.sum, extra: &self.sum_extra, extra_channels }
     }

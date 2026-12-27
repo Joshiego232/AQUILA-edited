@@ -18,14 +18,15 @@ use crate::views::glyphs;
 use crate::views::track::{self, Picture};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind { Instrument, Record, Drums, File, Split }
+pub enum Kind { Instrument, Record, Drums, File, Split, Karaoke }
 
-const KINDS: [(Kind, &str, Picture, Color); 5] = [
+const KINDS: [(Kind, &str, Picture, Color); 6] = [
     (Kind::Instrument, "Instrument", Picture::Keys, Color::rgb(0x4fae6a)),
     (Kind::Record, "Record", Picture::Voice, Color::rgb(0x4a86e0)),
     (Kind::Drums, "Drums", Picture::Drum, Color::rgb(0xe0a63a)),
     (Kind::File, "Audio file", Picture::Audio, Color::rgb(0x9a6ce0)),
     (Kind::Split, "Split song", Picture::Bus, Color::rgb(0xd46a4e)),
+    (Kind::Karaoke, "Karaoke", Picture::Voice, Color::rgb(0xe85f9f)),
 ];
 
 /// Whether the arrangement holds nothing yet.
@@ -58,7 +59,35 @@ fn next_row(app: &mut App) -> Option<u16> {
     Some(count)
 }
 
+/// A track to record on, with a mixer insert of its own, which is what comes back.
+pub(crate) fn record_track(app: &mut App, name: Option<&str>) -> Option<u16> {
+    let row = next_row(app)?;
+    Some(record_track_at(app, row, name))
+}
+
+fn record_track_at(app: &mut App, row: u16, name: Option<&str>) -> u16 {
+    let s = &mut app.state;
+    let before = s.history.begin_sequence();
+    let (tracks, selected) = (pl::capture(s), s.selected_mixer);
+    let n = crate::mixer::add_track(s, None);
+    let name = name.map_or_else(|| format!("Audio {}", row + 1), str::to_owned);
+    let color = tint(s, row);
+    if let Some(m) = crate::mixer::track_mut(s, n) { (m.name, m.color) = (Some(name.clone()), color); }
+    crate::attached_mixer::bind(s, row, n);
+    let track = &mut pl::arr_mut(s).tracks[usize::from(row)];
+    (track.name, track.color) = (Some(name), color);
+    track.mode = PlaylistTrackMode::Audio;
+    s.playlist.track = row;
+    s.selected_mixer = n;
+    s.song_mode = true;
+    // One step with its mixer insert.
+    crate::history::wrap_attached_instrument(s, tracks, n, selected);
+    crate::history::end_sequence(s, before, "New audio track");
+    n
+}
+
 pub(crate) fn choose(app: &mut App, kind: Kind) {
+    if kind == Kind::Karaoke { return crate::stage::act(app, crate::stage::Act::Open); }
     app.state.new_tracks = false;
     let Some(row) = next_row(app) else { return };
     match kind {
@@ -71,25 +100,11 @@ pub(crate) fn choose(app: &mut App, kind: Kind) {
             app.state.raise(Win::ChannelRack);
         }
         Kind::Record => {
-            let s = &mut app.state;
-            let before = s.history.begin_sequence();
-            let (tracks, selected) = (pl::capture(s), s.selected_mixer);
-            let n = crate::mixer::add_track(s, None);
-            let name = format!("Audio {}", row + 1);
-            let color = tint(s, row);
-            if let Some(m) = crate::mixer::track_mut(s, n) { (m.name, m.color) = (Some(name.clone()), color); }
-            crate::attached_mixer::bind(s, row, n);
-            let track = &mut pl::arr_mut(s).tracks[usize::from(row)];
-            (track.name, track.color) = (Some(name), color);
-            track.mode = PlaylistTrackMode::Audio;
-            s.playlist.track = row;
-            s.selected_mixer = n;
-            s.song_mode = true;
-            // One step with its mixer insert.
-            crate::history::wrap_attached_instrument(s, tracks, n, selected);
-            crate::history::end_sequence(s, before, "New audio track");
+            record_track_at(app, row, None);
             app.state.message = crate::playlist_tracks::input_menu(app, row);
         }
+        // It has gone already.
+        Kind::Karaoke => {}
         Kind::File => {
             use crate::filedlg::{FileDlg, Mode};
             let dialog = FileDlg::new(Mode::Open, "Add an audio or MIDI file", "track file", crate::dialog::Then::TrackFile)
@@ -127,7 +142,24 @@ pub(crate) fn detect_song_facts(sample: &os_engine::Sample) -> SongFacts {
 /// Imports a song at bar 1 in Song mode, detects its tempo and key, fits it so slowing BPM slows the stems together,
 /// and opens the stem separation sheet with mixer routing and grouping turned on.
 pub(crate) fn split_song(app: &mut App, path: std::path::PathBuf) {
-    let Some(row) = next_row(app) else { return };
+    let Some((clip, notes)) = import(app, &path) else { return };
+    // The new song can be practised.
+    crate::practice::show_controls(true);
+    crate::stem_separation::request_practice(app, clip);
+    app.state.message = Some(if notes.is_empty() {
+        "Choose stems to split this song.".into()
+    } else {
+        format!("{} — choose stems to split.", notes.join(" · "))
+    });
+    app.invalidate();
+}
+
+/// The same without the sheet: its clip.
+pub(crate) fn import_song(app: &mut App, path: &std::path::Path) -> Option<usize> { import(app, path).map(|(clip, _)| clip) }
+
+/// The clip of a song at bar 1, and what was found out about it.
+fn import(app: &mut App, path: &std::path::Path) -> Option<(usize, Vec<String>)> {
+    let row = next_row(app)?;
     app.state.song_mode = true;
     let before = app.state.history.begin_sequence();
     let old_tempo = app.state.tempo;
@@ -137,16 +169,15 @@ pub(crate) fn split_song(app: &mut App, path: std::path::PathBuf) {
         Err(reason) => {
             crate::history::end_sequence(&mut app.state, before, "Split song");
             app.state.message = Some(format!("{}: {reason}", path.display()));
-            return app.invalidate();
+            app.invalidate();
+            return None;
         }
     };
-    // A slowed or transposed song must not carry its speed or key into this one; Split song shows the controls so
-    // the new song can be practised.
+    // A slowed or transposed song must not carry its speed or key into this one.
     crate::practice::switch().reset();
-    crate::practice::show_controls(true);
     let mut notes = Vec::new();
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() <= 256 * 1024 * 1024)
-        && let Ok(sample) = os_engine::sample::load_shared(&path)
+    if std::fs::metadata(path).is_ok_and(|m| m.len() <= 256 * 1024 * 1024)
+        && let Ok(sample) = os_engine::sample::load_shared(path)
     {
         let facts = detect_song_facts(&sample);
         if let Some(bpm) = facts.bpm.filter(|b| b.is_finite() && (30.0..=300.0).contains(b)) {
@@ -193,13 +224,7 @@ pub(crate) fn split_song(app: &mut App, path: std::path::PathBuf) {
         }
     }
     crate::history::end_sequence(&mut app.state, before, "Split song");
-    crate::stem_separation::request_practice(app, clip_idx);
-    app.state.message = Some(if notes.is_empty() {
-        "Choose stems to split this song.".into()
-    } else {
-        format!("{} — choose stems to split.", notes.join(" · "))
-    });
-    app.invalidate();
+    Some((clip_idx, notes))
 }
 
 /// The file chosen for a new track, at the song position: audio, or a MIDI file's notes on instruments of their own.
@@ -287,15 +312,19 @@ pub(crate) fn duplicate(app: &mut App) {
 const CARD: (f32, f32) = (132.0, 116.0);
 const GAP: f32 = 12.0;
 
-fn width() -> f32 {
-    KINDS.len() as f32 * CARD.0 + (KINDS.len() - 1) as f32 * GAP
+/// All the cards side by side where they fit into `room`, else in two rows: how many in one, and what they take.
+fn grid(room: f32) -> (usize, f32, f32) {
+    let wide = |n: usize| n as f32 * CARD.0 + (n - 1) as f32 * GAP;
+    let across = if wide(KINDS.len()) + 24.0 <= room { KINDS.len() } else { KINDS.len().div_ceil(2) };
+    let rows = KINDS.len().div_ceil(across);
+    (across, wide(across), rows as f32 * CARD.1 + (rows - 1) as f32 * GAP)
 }
 
-fn cards(ui: &mut Ui, x: f32, y: f32) {
+fn cards(ui: &mut Ui, x: f32, y: f32, across: usize) {
     let t = ui.t;
     let language = Language::current();
     for (i, (kind, name, picture, color)) in KINDS.into_iter().enumerate() {
-        let r = Rect::new(x + i as f32 * (CARD.0 + GAP), y, CARD.0, CARD.1);
+        let r = Rect::new(x + (i % across) as f32 * (CARD.0 + GAP), y + (i / across) as f32 * (CARD.1 + GAP), CARD.0, CARD.1);
         let hot = ui.hit(r, Action::NewTrack(kind), language.text(name));
         let face = if hot { t.button_hi } else { t.button };
         ui.c.fill_rrect(Rect::new(r.x, r.y + 1.5, r.w, r.h), 10.0, Color::rgb(0).with_alpha(80));
@@ -311,13 +340,14 @@ fn cards(ui: &mut Ui, x: f32, y: f32) {
 
 /// In the middle of an arrangement without tracks.
 pub(crate) fn welcome(ui: &mut Ui, s: &State, area: Rect) {
-    if s.new_tracks || area.w < width() + 24.0 || area.h < CARD.1 + 24.0 { return; }
-    let (x, y) = ((area.cx() - width() / 2.0).round(), (area.cy() - CARD.1 / 2.0).round());
-    if area.h > CARD.1 + 110.0 {
+    let (across, wide, tall) = grid(area.w);
+    if s.new_tracks || area.w < wide + 24.0 || area.h < tall + 24.0 { return; }
+    let (x, y) = ((area.cx() - wide / 2.0).round(), (area.cy() - tall / 2.0).round());
+    if area.h > tall + 110.0 {
         let title = Language::current().text("How do you want to start?");
         ui.c.text_center(Font::new(22).bold(), Rect::new(area.x, y - 56.0, area.w, 30.0), ui.t.text, title);
     }
-    cards(ui, x, y);
+    cards(ui, x, y, across);
 }
 
 /// The sheet under the + of the tracks' heads.
@@ -329,7 +359,8 @@ pub(crate) fn paint(ui: &mut Ui, s: &State) {
     ui.hit(shade, Action::NewTracks, "");
     ui.c.fill_rect(shade, Color::rgb(0).with_alpha(90));
     let work = s.work_rect();
-    let r = Rect::new((work.cx() - width() / 2.0 - 22.0).round(), (work.y + work.h * 0.22).round(), width() + 44.0, CARD.1 + 86.0);
+    let (across, wide, tall) = grid(work.w - 44.0);
+    let r = Rect::new((work.cx() - wide / 2.0 - 22.0).round(), (work.y + work.h * 0.22).round(), wide + 44.0, tall + 86.0);
     crate::views::sheet(ui, r);
     ui.hit(r, Action::Swallow, "");
     ui.c.text_center(Font::new(17).bold(), Rect::new(r.x, r.y + 14.0, r.w, 24.0), t.text, Language::current().text("New track"));
@@ -337,7 +368,7 @@ pub(crate) fn paint(ui: &mut Ui, s: &State) {
     let hot = ui.hit(close, Action::NewTracks, "Close");
     ui.c.fill_circle(close.cx(), close.cy(), 10.0, if hot { t.button_hi } else { t.button });
     glyphs::draw(ui, &glyphs::CLOSE, close, 10.0, t.glyph);
-    cards(ui, r.x + 22.0, r.y + 54.0);
+    cards(ui, r.x + 22.0, r.y + 54.0, across);
 }
 
 #[cfg(test)]

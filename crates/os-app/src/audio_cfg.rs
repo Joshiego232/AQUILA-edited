@@ -81,11 +81,24 @@ pub const BUFFERS: [u32; 8] = [64, 128, 256, 512, 1024, 2048, 4096, 8192];
 
 static CURRENT: Mutex<Option<AudioCfg>> = Mutex::new(None);
 
+/// The longest buffer while somebody hears himself sing (0: as it was chosen).
+static SHORT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Asks for buffers no longer than `frames` until it is called with `None`. Whether that changes anything.
+pub(crate) fn short(frames: Option<u32>) -> bool {
+    let before = AudioCfg::current().buffer;
+    SHORT.store(frames.unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+    AudioCfg::current().buffer != before
+}
+
 impl AudioCfg {
     /// The settings in use: read from `audio.txt` the first time (tests always start from the defaults).
     pub fn current() -> AudioCfg {
         let mut c = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
-        c.get_or_insert_with(load).clone()
+        let mut cfg = c.get_or_insert_with(load).clone();
+        let short = SHORT.load(std::sync::atomic::Ordering::Relaxed);
+        if short > 0 && !cfg.asio && !cfg.jack && cfg.buffer != Some(SMALLEST) { cfg.buffer = Some(cfg.buffer.map_or(short, |buffer| buffer.min(short))); }
+        cfg
     }
 
     /// Streams opened from now on use `self`; it is kept for the next start.

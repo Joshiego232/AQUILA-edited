@@ -397,6 +397,35 @@ pub fn open_input(name: &str) -> Result<InputStream, String> {
     Err(format!("{name}: audio input is not in this build"))
 }
 
+/// The blocks an input is asked for: as short as the output's, so that a voice heard live comes no later than it has to.
+/// `None`: the device's own, where no length was chosen or the device does not take it.
+#[cfg(feature = "device")]
+fn input_block(takes: &cpal::SupportedBufferSize, chosen: Option<u32>) -> Option<u32> {
+    let cpal::SupportedBufferSize::Range { min, max } = takes else { return None };
+    let wanted = match chosen? {
+        crate::audio_cfg::SMALLEST => (*min).max(32),
+        frames => frames,
+    };
+    (*min..=*max).contains(&wanted).then_some(wanted)
+}
+
+/// The block that a program with audio settings of its own asks for; before it does, this crate's settings say it.
+static ASKED: AtomicU32 = AtomicU32::new(NOT_ASKED);
+const NOT_ASKED: u32 = u32::MAX;
+const OWN_BLOCK: u32 = u32::MAX - 1;
+
+/// Inputs opened from here on have blocks of `frames` (`None`: the device's own length).
+pub fn ask_block(frames: Option<u32>) { ASKED.store(frames.unwrap_or(OWN_BLOCK), Ordering::Relaxed); }
+
+#[cfg(feature = "device")]
+fn chosen_block() -> Option<u32> {
+    match ASKED.load(Ordering::Relaxed) {
+        NOT_ASKED => crate::audio_cfg::AudioCfg::current().buffer,
+        OWN_BLOCK => None,
+        frames => Some(frames),
+    }
+}
+
 /// Opens system input device `name` in shared mode at its own rate, pushing into `capture`.
 #[cfg(feature = "device")]
 pub fn open_input(name: &str) -> Result<InputStream, String> {
@@ -406,15 +435,25 @@ pub fn open_input(name: &str) -> Result<InputStream, String> {
     let device = crate::audio_cfg::find_input(&host, name).ok_or_else(|| format!("{name} is not there"))?;
     let supported = crate::device::system_input::input_config(&device)?;
     let format = supported.sample_format();
-    let config: cpal::StreamConfig = supported.into();
-    let stream = match format {
-        SampleFormat::F32 => build::<f32>(&device, &config),
-        SampleFormat::F64 => build::<f64>(&device, &config),
-        SampleFormat::I16 => build::<i16>(&device, &config),
-        SampleFormat::I24 => build::<cpal::I24>(&device, &config),
-        SampleFormat::I32 => build::<i32>(&device, &config),
-        SampleFormat::U16 => build::<u16>(&device, &config),
+    let block = input_block(supported.buffer_size(), chosen_block());
+    let mut config: cpal::StreamConfig = supported.into();
+    let build = |config: &cpal::StreamConfig| match format {
+        SampleFormat::F32 => build::<f32>(&device, config),
+        SampleFormat::F64 => build::<f64>(&device, config),
+        SampleFormat::I16 => build::<i16>(&device, config),
+        SampleFormat::I24 => build::<cpal::I24>(&device, config),
+        SampleFormat::I32 => build::<i32>(&device, config),
+        SampleFormat::U16 => build::<u16>(&device, config),
         other => Err(format!("unsupported input sample format {other:?}")),
+    };
+    config.buffer_size = block.map_or(cpal::BufferSize::Default, cpal::BufferSize::Fixed);
+    let stream = match build(&config) {
+        // One that names a length and then refuses it is opened with its own.
+        Err(_) if block.is_some() => {
+            config.buffer_size = cpal::BufferSize::Default;
+            build(&config)
+        }
+        stream => stream,
     }?;
     stream.play().map_err(|e| e.to_string())?;
     let alsa = host.id().name() == "ALSA";
@@ -458,6 +497,7 @@ where
     let frames = data.len() / channels;
     let at = |c: usize, f: usize| data[f * channels + c.min(channels - 1)].to_sample::<f32>();
     push_inputs_at(false, frames, captured_at, at);
+    crate::live_voice::voice().push(false, rate, frames, captured_at, at);
     crate::input_monitor::push_all(false, rate, frames, at);
 }
 
@@ -803,6 +843,17 @@ fn int_header(w: &mut impl Write, rate: u32, bits: u16, frames: u64) -> std::io:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "device")]
+    #[test]
+    fn an_input_is_asked_for_the_outputs_blocks_where_it_takes_them() {
+        let takes = cpal::SupportedBufferSize::Range { min: 16, max: 4096 };
+        assert_eq!(input_block(&takes, Some(128)), Some(128));
+        assert_eq!(input_block(&takes, Some(crate::audio_cfg::SMALLEST)), Some(32));
+        assert_eq!(input_block(&takes, Some(8192)), None);
+        assert_eq!(input_block(&takes, None), None, "nothing chosen: the device's own");
+        assert_eq!(input_block(&cpal::SupportedBufferSize::Unknown, Some(128)), None);
+    }
     #[test]
     fn recording_file_names_never_overwrite_an_existing_take() {
         let _lock=TEST_RECORDING.lock().unwrap_or_else(|e|e.into_inner());

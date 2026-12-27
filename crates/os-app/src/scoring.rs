@@ -27,6 +27,7 @@ pub const MARKERS: &str = "visible_playlist-marker-timebase";
 
 const LANES: [Lane; 4] = [Lane::Tempo, Lane::Chords, Lane::Video, Lane::Visuals];
 static EMPTY: Timeline = Timeline {
+    lyrics: Vec::new(),
     regions: Vec::new(),
     arranger_clips: Vec::new(),
     compounds: Vec::new(),

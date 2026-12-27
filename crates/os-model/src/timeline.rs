@@ -201,6 +201,9 @@ pub struct Timeline {
     pub videos: Vec<Video>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub visuals: Vec<VisualScene>,
+    /// The words that are sung.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lyrics: Vec<crate::lyrics::Line>,
 }
 
 impl Timeline {
@@ -225,6 +228,7 @@ impl Timeline {
         for chord in &mut self.chords {
             chord.tick = crate::rescale_tick(chord.tick, from, to);
         }
+        for line in &mut self.lyrics { line.moved(|tick| crate::rescale_tick(tick, from, to)); }
         for scene in &mut self.visuals {
             scene.tick = crate::rescale_tick(scene.tick, from, to);
             scene.end = crate::rescale_tick(scene.end, from, to).max(scene.tick.saturating_add(1));

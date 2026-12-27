@@ -5,6 +5,12 @@
 //! GUI access to the session's shared audio capture.
 pub use os_session::capture::*;
 
+/// Opens an input with blocks as short as those of the output: a voice heard live comes no later than it has to.
+pub fn open_input(name: &str) -> Result<InputStream, String> {
+    os_session::capture::ask_block(crate::audio_cfg::AudioCfg::current().buffer);
+    os_session::capture::open_input(name)
+}
+
 pub fn last_input() -> Option<Input> {
     crate::settings_file::get("rec_input").as_deref().and_then(Input::parse)
 }

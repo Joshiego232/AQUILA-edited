@@ -5,7 +5,9 @@
 // Copyright (C) 2026 ItsAlphaNeon
 // This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
 //! One-click loop fitting and its explicit correction commands.
-use crate::app::App;
+use crate::app::{App, State};
+use crate::history::Snap;
+use crate::loop_key::Key;
 use crate::playlist as pl;
 use os_model::ClipSource;
 use os_engine::sample_tempo::{detected_beats, tagged_tempo};
@@ -30,27 +32,54 @@ pub fn channel_items(row:usize)->Vec<pl::PItem>{
 
 pub(crate) const TEMPO_RESULT_VISIBILITY: &str = "visible_detected-sample-tempo";
 
-fn report_tempo(app: &mut App, detected: Option<(f64, f64)>) -> Option<String> {
+/// What was found in a sample, with what to do about it: the song may follow it, or the clip `clip` the song.
+fn report(app: &mut App, detected: Option<(f64, f64)>, key: Option<Key>, clip: Option<usize>) -> Option<String> {
     let bpm = detected.map(|(_, bpm)| (bpm * 10.0).round() / 10.0);
-    let text = bpm.map_or_else(
+    let tempo = bpm.map_or_else(
         || "No consistent tempo found. Try a drum loop or enter its source BPM.".to_owned(),
-        |bpm| format!("Detected source tempo is {bpm:.1} BPM."),
+        |bpm| format!("{bpm:.1} BPM  ({:.1} or {:.1})", bpm / 2.0, bpm * 2.0),
     );
+    let text = match key {
+        Some(key) => format!("{tempo}  \u{b7}  {}  ({})", key.short(), key.wheel()),
+        None => tempo,
+    };
     if !crate::workspace_visibility::shown(TEMPO_RESULT_VISIBILITY) {
         return Some(text);
     }
     use crate::dialog::{Answer, Kind, Msg, Then, spans};
-    let title = "Detect sample tempo";
-    if let Some(bpm) = bpm {
+    let title = "Detect tempo and key";
+    if bpm.is_some() || key.is_some() {
         let mut msg = Msg::new(Kind::Info, title, spans(&[&text]),
-            &[Answer::Yes, Answer::Cancel], Then::SetDetectedProjectTempo(bpm))
-            .labelled(&["Set Project Tempo", "Close"]);
-        msg.focus = 1;
+            if clip.is_some() { &[Answer::Yes, Answer::No, Answer::Cancel] } else { &[Answer::Yes, Answer::Cancel] },
+            Then::UseLoop { bpm, key, clip })
+            .labelled(if clip.is_some() { &["Use for the song", "Fit to the song", "Close"] } else { &["Use for the song", "Close"] });
+        msg.focus = msg.buttons.len() - 1;
         app.show_msg(msg);
     } else {
         app.tell(Kind::Info, title, spans(&[&text]));
     }
     None
+}
+
+/// The song takes a loop's tempo and key, as one step.
+pub(crate) fn follow(s: &mut State, bpm: Option<f64>, key: Option<Key>) {
+    let before = s.history.begin_sequence();
+    take(s, bpm, key);
+    crate::history::end_sequence(s, before, "Tempo and key");
+}
+
+fn take(s: &mut State, bpm: Option<f64>, key: Option<Key>) {
+    if let Some(bpm) = bpm {
+        crate::history::record(s, "Tempo", Snap::Tempo(s.tempo));
+        s.tempo = bpm;
+        s.project.tempo = Some(bpm);
+    }
+    if let Some(key) = key {
+        crate::history::record(s, "Key", Snap::Harmony(s.project.harmony));
+        s.project.harmony = Some(key.harmony());
+        crate::harmony::restore(s);
+    }
+    s.piano.dirty = true;
 }
 
 /// Fit the sample channel itself; do not create clips or change pattern notes.
@@ -76,7 +105,7 @@ pub fn run_channel(app:&mut App,row:usize,cmd:Fit)->Option<String>{
         let secs=sample.frames() as f64/f64::from(sample.rate.max(1));
         if secs<=0.{return Some("The sample is empty".into());}
         let detected=if matches!(cmd,Fit::Auto|Fit::Detect){source_beats(&sample,&path,app.state.tempo)}else{None};
-        if cmd==Fit::Detect{return report_tempo(app, detected);}
+        if cmd==Fit::Detect{let key=Key::named(&path).or_else(||Key::heard(&sample));return report(app, detected, key, None);}
         let beats=match cmd{
             Fit::Auto=>{
                 if !has_audio(&sample,None){return Some("The sample is silent; choose a beat/bar length manually".into());}
@@ -187,14 +216,81 @@ pub(crate) fn set_fitted_time(sound:&mut os_model::ChannelSound,beats:f64) {
     sound.stretch[3]=os_model::stretch_mode::STRETCH_PRO as u32;
 }
 
-/// Import-only fitting: leave one-shots and unrecognized material at their original speed.
-pub(crate) fn dropped_beats(path:&str,tempo:f64)->Option<f64> {
-    if !crate::prefs::check(&crate::prefs::FIT_DROPS) {return None;}
-    let file=std::path::Path::new(path);
-    if std::fs::metadata(file).ok()?.len()>256*1024*1024 {return None;}
-    let sample=os_engine::sample::load_shared(file).ok()?;
-    let (beats,_)=source_beats(&sample,path,tempo)?;
-    (beats>=1. && beats<=4096.).then_some(beats)
+/// What a dropped loop is: its length in beats with its tempo, and its key.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Loop { secs: f64, beats: Option<(f64, f64)>, key: Option<Key> }
+
+/// How a dropped loop comes to fit the song.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Fitted { pub beats: f64, pub semitones: i32 }
+
+/// A loop longer than this is a song, a voice or a stem that has its place already, unless its name tells a tempo.
+const LONGEST_LOOP: f64 = 45.0;
+
+/// `None` for one-shots and for what has neither beat nor key: they stay as they are.
+fn dropped(path: &str, tempo: f64) -> Option<Loop> {
+    if !crate::prefs::check(&crate::prefs::FIT_DROPS) { return None; }
+    let file = std::path::Path::new(path);
+    if std::fs::metadata(file).ok()?.len() > 256 * 1024 * 1024 { return None; }
+    let sample = os_engine::sample::load_shared(file).ok()?;
+    let secs = sample.frames() as f64 / f64::from(sample.rate.max(1));
+    if secs > LONGEST_LOOP && tagged_tempo(path).is_none() { return None; }
+    let beats = source_beats(&sample, path, tempo).filter(|(beats, _)| (1.0..=4096.0).contains(beats));
+    // A chord by itself is no loop.
+    let key = Key::named(path).or_else(|| (beats.is_some() || secs >= 3.0).then(|| Key::heard(&sample)).flatten());
+    (beats.is_some() || key.is_some()).then_some(Loop { secs, beats, key })
+}
+
+fn fit(s: &State, found: Loop) -> Option<Fitted> {
+    let semitones = found.key.zip(Key::of_song(s)).map_or(0, |(key, song)| key.semitones_to(song));
+    match found.beats {
+        Some((beats, _)) => Some(Fitted { beats, semitones }),
+        // It keeps its speed, and only its pitch moves.
+        None => (semitones != 0).then(|| Fitted { beats: found.secs * s.tempo / 60.0, semitones }),
+    }
+}
+
+/// How the file at `path` is to fit the song when it is dropped into it.
+pub(crate) fn fitted(s: &State, path: &str) -> Option<Fitted> { fit(s, dropped(path, s.tempo)?) }
+
+/// Places a dropped file with its fit. The first loop of an untouched song leads it instead: the song takes its tempo
+/// and key, in one step with the loop.
+pub(crate) fn placing<T>(s: &mut State, path: &str, place: impl FnOnce(&mut State, Option<Fitted>) -> Result<T, &'static str>) -> Result<T, &'static str> {
+    let Some(found) = dropped(path, s.tempo) else { return place(s, None) };
+    let untouched = s.history.done() == 0
+        && s.project.arrangements.iter().all(|a| a.clips.is_empty())
+        && s.project.patterns.iter().all(|p| p.notes.is_empty());
+    let own = found.beats.map(|(_, bpm)| if (bpm - bpm.round()).abs() < 0.25 { bpm.round() } else { (bpm * 10.0).round() / 10.0 })
+        .filter(|bpm| (50.0..=220.0).contains(bpm));
+    if let Some(bpm) = own.filter(|_| untouched) {
+        let (tempo, harmony) = (s.tempo, s.project.harmony);
+        let before = s.history.begin_sequence();
+        take(s, Some(bpm), found.key);
+        let placed = place(s, found.beats.map(|(beats, _)| Fitted { beats, semitones: 0 }));
+        if placed.is_err() {
+            s.history = before;
+            (s.tempo, s.project.tempo, s.project.harmony) = (tempo, Some(tempo), harmony);
+            return placed;
+        }
+        crate::history::end_sequence(s, before, "Arranger edit");
+        s.message = Some(format!("Song set to {}", described(Some(bpm), found.key)));
+        return placed;
+    }
+    let (now, song) = (s.tempo, Key::of_song(s));
+    let fitted = fit(s, found);
+    let placed = place(s, fitted)?;
+    if let Some(fitted) = fitted {
+        let from = described(own, found.key.filter(|_| fitted.semitones != 0));
+        let to = described(own.map(|_| now), song.filter(|_| fitted.semitones != 0));
+        if from != to { s.message = Some(format!("Loop fitted: {from} \u{2192} {to}")); }
+    }
+    Ok(placed)
+}
+
+/// "92 BPM, Am"
+fn described(bpm: Option<f64>, key: Option<Key>) -> String {
+    let bpm = bpm.map(|bpm| format!("{} BPM", (bpm * 10.0).round() / 10.0));
+    bpm.into_iter().chain(key.map(Key::short)).collect::<Vec<_>>().join(", ")
 }
 
 /// Fit each selected placement to the bar length at its start, preserving the original sample window.
@@ -310,7 +406,8 @@ pub fn run(app: &mut App, i: usize, cmd: Fit) -> Option<String> {
     let ppq=f64::from(app.state.project.ppq.max(4));
     let detected=source_beats(&sample,&path,app.state.tempo);
     if cmd==Fit::Detect {
-        return report_tempo(app, detected);
+        let key = Key::named(&path).or_else(|| Key::heard(&sample));
+        return report(app, detected, key, Some(i));
     }
     let visible_beats = match cmd {
         Fit::Auto => {
@@ -327,6 +424,8 @@ pub fn run(app: &mut App, i: usize, cmd: Fit) -> Option<String> {
         Fit::Reset => secs*app.state.project.tick_tempo(app.state.tempo)/60.*fraction,
         _ => return None,
     };
+    let in_key = (cmd == Fit::Auto).then(|| Key::of_song(&app.state)).flatten()
+        .zip(Key::named(&path).or_else(|| Key::heard(&sample))).map(|(song, key)| key.semitones_to(song));
     pl::snapshot_as(&mut app.state,"Fit audio loop");
     let ratio=visible_beats*ppq/f64::from(clip.length.max(1));
     let sound = {
@@ -342,6 +441,7 @@ pub fn run(app: &mut App, i: usize, cmd: Fit) -> Option<String> {
     };
     app.state.session.plugins.set_sampler_stretch(row, &sound);
     pl::arr_mut(&mut app.state).clips[i].length = (f64::from(clip.length) * ratio).round().max(1.0) as u32;
+    if let Some(semitones) = in_key { pl::arr_mut(&mut app.state).clips[i].set_pitch_semitones(semitones); }
     if let Some(fits) = pl::audio_fits(&app.state) { pl::fit_clips(&mut app.state.project.arrangements, &fits); }
     app.state.piano.dirty=true;
     app.invalidate();
@@ -369,6 +469,54 @@ mod tests {
  }
  use super::*;
 
+ /// The first loop of an untouched song gives it its tempo and key; the next ones follow the song, and each is one step.
+ #[test]
+ fn the_first_loop_leads_and_the_next_ones_follow_in_tempo_and_key() {
+    crate::prefs::set_check(&crate::prefs::FIT_DROPS, true);
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str, bpm: f64, beats: f64| {
+        let path = dir.path().join(name);
+        let frames = (beats * 60.0 / bpm * 8000.0).round() as usize;
+        os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&path).unwrap(), 8000, &vec![0.2; frames * 2]).unwrap();
+        path.to_string_lossy().into_owned()
+    };
+    let (first, second, relative) = (file("Keys_92bpm_Am.wav", 92.0, 8.0), file("Bass 120 BPM Dm.wav", 120.0, 16.0), file("Pad 92bpm C major.wav", 92.0, 4.0));
+    let mut app = App::new(None);
+    app.state.session.project = crate::locked::Locked::new(crate::app::default_project());
+    pl::arr_mut(&mut app.state);
+    let s = &mut app.state;
+    let (tempo, channels) = (s.tempo, s.project.channels.len());
+    assert!(s.history.done() == 0 && tempo != 92.0);
+    let i = pl::drop_audio_clip(s, &first, 0, 0).unwrap();
+    assert_eq!((s.tempo, s.project.tempo, s.project.harmony), (92.0, Some(92.0), Some((9, 73, 0))));
+    assert_eq!((pl::clips(s)[i].length, pl::clips(s)[i].pitch_semitones()), (8 * u32::from(s.project.ppq), 0));
+    assert_eq!(s.message.as_deref(), Some("Song set to 92 BPM, Am"));
+    assert_eq!(s.history.done(), 1);
+    crate::history::undo(s).unwrap();
+    assert_eq!((s.tempo, s.project.harmony, pl::clips(s).len(), s.project.channels.len()), (tempo, None, 0, channels));
+    crate::history::redo(s).unwrap();
+    assert_eq!((s.tempo, s.piano.harmony.root), (92.0, 9));
+
+    let i = pl::drop_audio_clip(s, &second, 1, 0).unwrap();
+    assert_eq!((s.tempo, pl::clips(s)[i].length, pl::clips(s)[i].pitch_semitones()), (92.0, 16 * u32::from(s.project.ppq), -5));
+    assert_eq!(s.message.as_deref(), Some("Loop fitted: 120 BPM, Dm \u{2192} 92 BPM, Am"));
+    let i = pl::drop_audio_clip(s, &relative, 2, 0).unwrap();
+    assert_eq!(pl::clips(s)[i].pitch_semitones(), 0, "C major has the notes of A minor");
+
+    // The menu does the same for a clip that is there already, or turns the song round to it.
+    crate::prefs::set_check(&crate::prefs::FIT_DROPS, false);
+    let i = pl::drop_audio_clip(&mut app.state, &second, 5, 0).unwrap();
+    assert_eq!(pl::clips(&app.state)[i].pitch_semitones(), 0);
+    assert_eq!(run(&mut app, i, Fit::Detect), None);
+    app.dialog_click(crate::dialog::DHit::Button(1));
+    assert_eq!((pl::clips(&app.state)[i].pitch_semitones(), pl::clips(&app.state)[i].length), (-5, 16 * u32::from(app.state.project.ppq)));
+    assert_eq!(run(&mut app, i, Fit::Detect), None);
+    app.dialog_click(crate::dialog::DHit::Button(0));
+    assert_eq!((app.state.tempo, app.state.project.harmony), (120.0, Some((2, 73, 0))));
+    crate::history::undo(&mut app.state).unwrap();
+    assert_eq!((app.state.tempo, app.state.project.harmony), (92.0, Some((9, 73, 0))));
+ }
+
  #[test]
  fn detected_tempo_applies_displayed_bpm_only_on_confirmation() {
     use crate::dialog::{Body, DHit};
@@ -378,12 +526,12 @@ mod tests {
     app.state.tempo = 120.0;
     let detected = Some((24.0, 90.123));
     let show_result = |app: &mut App| {
-        assert_eq!(report_tempo(app, detected), None);
+        assert_eq!(report(app, detected, None, None), None);
         let Body::Msg(result) = &app.state.dialogs.last().unwrap().body else {
             panic!("tempo detection opens a results dialog");
         };
         assert!(result.plain().contains("90.1 BPM"));
-        assert_eq!(result.label(0), "Set Project Tempo");
+        assert_eq!(result.label(0), "Use for the song");
         assert_eq!(result.label(result.focus), "Close");
     };
     show_result(&mut app);
@@ -400,7 +548,7 @@ mod tests {
     crate::history::redo(&mut app.state).unwrap();
     assert_eq!(app.state.tempo, 90.1);
 
-    report_tempo(&mut app, None);
+    report(&mut app, None, None, None);
     let Body::Msg(result) = &app.state.dialogs.last().unwrap().body else {
         panic!("a failed detection opens an information dialog");
     };
@@ -409,7 +557,7 @@ mod tests {
     assert_eq!(app.state.tempo, 90.1);
 
     crate::workspace_visibility::toggle(TEMPO_RESULT_VISIBILITY);
-    assert!(report_tempo(&mut app, detected).unwrap().contains("90.1 BPM"));
+    assert!(report(&mut app, detected, None, None).unwrap().contains("90.1 BPM"));
     assert!(app.state.dialogs.is_empty());
     crate::workspace_visibility::toggle(TEMPO_RESULT_VISIBILITY);
  }

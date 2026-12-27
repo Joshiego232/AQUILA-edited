@@ -769,7 +769,7 @@ use crate::edit::playlist::{arr_mut};
     }
 
     /// Moving a track past a folder or a group keeps the whole family intact; a member at the edge of its
-    /// group stays put. The track menu and Shift+Up/Down both move the same way.
+    /// group stays put. The track menu and Shift+wheel over the headers both move the same way.
     #[test]
     fn moving_tracks_keeps_folders_and_groups_together() {
         let mut app = app();
@@ -815,10 +815,10 @@ use crate::edit::playlist::{arr_mut};
         let before = names(&app);
         run(&mut app, crate::playlist::Cmd::TrackUp(2));
         assert_eq!(names(&app), before);
-        // Shift+Down on the folder header moves its whole family too.
+        // Shift+wheel over the folder's header moves its whole family too.
         app.state.playlist.sel.clear();
         app.state.playlist.track = 1;
-        run(&mut app, crate::playlist::Cmd::ShiftTracks(1));
+        crate::playlist::shift_tracks(&mut app.state, 1);
         assert_eq!(names(&app)[..5], [
             ("Vox".into(), false, false),
             ("Bass".into(), false, false),

@@ -181,6 +181,7 @@ pub(super) fn time_edit(s: &mut State, a: u32, b: u32, insert: bool) -> Result<(
                 c.length = end.saturating_add(len).saturating_sub(c.tick);
             }
         }
+        for line in &mut t.lyrics { line.moved(|tick| if tick >= a { tick.saturating_add(len) } else { tick }); }
         for r in &mut t.regions {
             if r.start >= a {
                 r.start = r.start.saturating_add(len);
@@ -208,6 +209,9 @@ pub(super) fn time_edit(s: &mut State, a: u32, b: u32, insert: bool) -> Result<(
             c.length = end.saturating_sub(tick);
         }
         t.arranger_chords.retain(|c| c.length > 0);
+        // A line that was sung in what is gone goes with it.
+        t.lyrics.retain(|line| line.start.is_none_or(|start| !(a..b).contains(&start)));
+        for line in &mut t.lyrics { line.moved(collapse); }
         for r in &mut t.regions {
             r.start = collapse(r.start);
             r.end = collapse(r.end);
@@ -554,6 +558,13 @@ fn rotate(s: &mut State, a: u32, b: u32, at: u32) -> Result<(), &'static str> {
         p.tick = moved(p.tick);
     }
     t.chords.sort_by_key(|p| p.tick);
+    for line in &mut t.lyrics {
+        // It moves as a whole, by where it begins.
+        let Some(start) = line.start else { continue };
+        let to = moved(start);
+        line.moved(|tick| (i64::from(tick) + i64::from(to) - i64::from(start)).max(0) as u32);
+    }
+    t.lyrics.sort_by_key(|line| line.start);
     s.playlist.sel.clear();
     s.playlist.selected_points = None;
     s.playlist.last_clip = None;

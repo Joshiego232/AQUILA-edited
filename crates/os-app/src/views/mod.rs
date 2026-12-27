@@ -252,6 +252,12 @@ pub fn browser_content(s: &State) -> Rect {
 /// docked plugin windows.
 pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) -> usize {
     let (w, h) = ui.c.size();
+    if crate::stage::shown(s) {
+        crate::stage::paint(ui, s, f);
+        let overlays = ui.hit_count();
+        playlist::paint_overlays(ui, s);
+        return overlays;
+    }
     // A maximized Playlist or Piano roll paints all of its rect (`framed`): the workspace under it needs no clear.
     let cover = s.docked().filter(|w| matches!(w, Win::Playlist | Win::PianoRoll)).map(|w| s.win_rect(w));
     ui.c.set_cover(cover);

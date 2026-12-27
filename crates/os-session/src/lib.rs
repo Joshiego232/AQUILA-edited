@@ -108,6 +108,7 @@ pub mod zipped;
 pub mod vocal_key;
 
 pub mod input_monitor;
+pub mod live_voice;
 
 pub mod recording_pickup;
 

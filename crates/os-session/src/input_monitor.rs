@@ -262,6 +262,7 @@ pub fn stop_all() {
     for m in extra_monitors() { m.stop(); }
 }
 pub fn push_all(asio: bool, rate: u32, frames: usize, at: impl Fn(usize,usize)->f32) {
+    if asio { crate::live_voice::voice().push(true, rate, frames, None, &at); }
     monitor().push(asio,rate,frames,&at);
     for m in extra_monitors() { m.push(asio,rate,frames,&at); }
 }

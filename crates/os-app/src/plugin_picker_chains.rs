@@ -399,6 +399,29 @@ pub(crate) fn place_effect(app: &mut App, track: u16, effect: &str, label: &str,
     insert_many(app, &[Chain { name: label.into(), group: 0, stages: vec![stage], favorite: false, words: "" }], &[(track, None)], false)
 }
 
+/// Dresses an insert anew: what it has goes, and these steps come in its place, the tuner with `key` for its knobs.
+pub(crate) fn wear(app: &mut App, insert: u16, name: &str, steps: &[vocals::Step], key: &[(&str, f64)]) -> Result<(), String> {
+    let stages = steps.iter().map(|step| {
+        let set = vocals::set(step);
+        let own = if matches!(step, vocals::Step::Tune(_)) { key } else { &[] };
+        Stage {
+            modulation: None, name: set.effect.into(), uid: None, preset: None, state: None,
+            knobs: set.knobs.iter().chain(own).map(|&(name, value)| (name.to_owned(), value)).collect(), texts: Vec::new(),
+            appearance: Default::default(), on: true, mix: set.mix,
+        }
+    }).collect();
+    let before = app.state.history.begin_sequence();
+    if let Some(copy) = mixer::channel_copy(&app.state, insert) {
+        crate::history::record(&mut app.state, "Insert effect chain", crate::history::Snap::MixerChannel(Box::new(copy)));
+    }
+    let full: Vec<u8> = mixer::track(&app.state, insert).map_or(Vec::new(), |track| (0u8..).zip(&track.slots).filter(|(_, slot)| slot.is_some()).map(|(k, _)| k).collect());
+    for slot in full { mixer::clear_slot(&mut app.state, insert, slot); }
+    app.mixer_tick();
+    let done = insert_many(app, &[Chain { name: name.into(), group: 0, stages, favorite: false, words: "" }], &[(insert, None)], false);
+    crate::history::end_sequence(&mut app.state, before, "Insert effect chain");
+    done
+}
+
 /// Puts a hall in the next free slot of an insert, its level in percent of the sound's own.
 pub(crate) fn place_hall(app: &mut App, track: u16, label: &str, seconds: f64, gap: f64, level: f64) -> Result<(), String> {
     let hall = vocals::set(&vocals::Step::Space { kind: vocals::Room::Hall, seconds, gap, mix: level });
@@ -415,7 +438,7 @@ const TUNER_SCALES: [u16; 13] = [
 
 /// The song's key and scale as the tuner numbers them: every note when the song has none, or a scale the tuner lacks.
 /// A project also stores the untouched C major once a scale option of the piano roll is used, so C major reads as none.
-fn song_key(s: &State) -> (u8, usize) {
+pub(crate) fn song_key(s: &State) -> (u8, usize) {
     let Some((root, scale, _)) = s.project.harmony else { return (0, 0) };
     if (root, usize::from(scale)) == (0, os_model::chords::FIRST_SCALE) { return (0, 0); }
     let notes = os_model::chords::classes(scale.into(), root);
@@ -1288,7 +1311,7 @@ mod tests {
         let chain = chains.chains.iter().find(|c| c.words == "travis scott").unwrap();
         let mut app = vocal_app();
         insert(&mut app, std::slice::from_ref(chain), 2, Some(0)).unwrap();
-        assert_eq!([shown(&app, 0, "Amount"), shown(&app, 0, "Scale")], ["100.0%", "Chromatic"], "a song without a key");
+        assert_eq!([shown(&app, 1, "Amount"), shown(&app, 1, "Scale")], ["100.0%", "Chromatic"], "a song without a key");
         crate::history::undo(&mut app.state);
         app.mixer_tick();
         let named = |name: &str| (os_model::chords::FIRST_SCALE..=88).find(|&k| os_model::chords::label(k) == name).unwrap();
@@ -1296,7 +1319,7 @@ mod tests {
         for (scale, name) in [("Major", "Major"), ("Dorian", "Dorian"), ("Blues", "Blues"), ("Whole tone", "Chromatic")] {
             app.state.project.harmony = Some((9, named(scale) as u8, 0));
             insert(&mut app, std::slice::from_ref(chain), 2, Some(0)).unwrap();
-            assert_eq!([shown(&app, 0, "Key"), shown(&app, 0, "Scale")], [if name == "Chromatic" { "C" } else { "A" }, name]);
+            assert_eq!([shown(&app, 1, "Key"), shown(&app, 1, "Scale")], [if name == "Chromatic" { "C" } else { "A" }, name]);
             crate::history::undo(&mut app.state);
             app.mixer_tick();
         }
@@ -1305,7 +1328,7 @@ mod tests {
         crate::harmony::run(&mut app, crate::harmony::HCmd::ScaleOnly);
         assert!(app.state.project.harmony.is_some());
         insert(&mut app, std::slice::from_ref(chain), 2, Some(0)).unwrap();
-        assert_eq!(shown(&app, 0, "Scale"), "Chromatic");
+        assert_eq!(shown(&app, 1, "Scale"), "Chromatic");
     }
 
     /// A chain is written in decibels, hertz and beats: this is what the effects' own displays make of it.
@@ -1315,21 +1338,22 @@ mod tests {
         let chains = View::load();
         insert(&mut app, std::slice::from_ref(chains.chains.iter().find(|c| c.words == "travis scott").unwrap()), 2, Some(0)).unwrap();
         for (slot, name, text) in [
-            (1, "Band 1 type", "High pass"), (1, "Band 1 freq", "85Hz"), (1, "Band 1 width", "55%"), (1, "Band 1 order", "2"), (1, "Band 7 type", "High shelf"), (1, "Band 7 freq", "6000Hz"), (1, "Band 7 level", "4.5dB"),
-            (2, "Ratio", "8:1"), (2, "Attack", "20 µs"), (2, "Release", "50 ms"),
-            (3, "Comp ratio", "4.0:1"), (3, "Comp threshold", "-19.0dB  0.11"), (3, "Comp attack time", "3.00ms"),
-            (4, "Amount", "75.0%"), (5, "Wet only", "On"),
-            (6, "Delay type", "Ping Pong"), (6, "Time", "1:16"), (6, "Feedback level", "30.0%"),
-            (7, "Decay", "3.20 s"), (7, "Pre-delay", "20.0 ms"), (7, "Low cut", "200 Hz"),
+            (0, "Amount", "40%"),
+            (2, "Band 1 type", "High pass"), (2, "Band 1 freq", "85Hz"), (2, "Band 1 width", "55%"), (2, "Band 1 order", "2"), (2, "Band 7 type", "High shelf"), (2, "Band 7 freq", "6000Hz"), (2, "Band 7 level", "4.5dB"),
+            (3, "Ratio", "8:1"), (3, "Attack", "20 µs"), (3, "Release", "50 ms"),
+            (4, "Comp ratio", "4.0:1"), (4, "Comp threshold", "-19.0dB  0.11"), (4, "Comp attack time", "3.00ms"),
+            (5, "Amount", "75.0%"), (6, "Wet only", "On"),
+            (7, "Delay type", "Ping Pong"), (7, "Time", "1:16"), (7, "Feedback level", "30.0%"),
+            (8, "Decay", "3.20 s"), (8, "Pre-delay", "20.0 ms"), (8, "Low cut", "200 Hz"),
         ] { assert_eq!(shown(&app, slot, name), text, "slot {slot}: {name}"); }
         // The project holds what the effects play, not what they were before their knobs moved.
-        for slot in 0..8u8 {
+        for slot in 0..9u8 {
             let stored = app.state.project.mixer[2].slots[usize::from(slot)].as_ref().and_then(crate::project_plugins::wrapped_slot).unwrap();
             assert_eq!(Some(stored.state), app.plugins.state(plugins::fx_key(2, slot)), "{}", stored.name);
         }
         // Every slot plays whole but the doubled voices, which stand beside the voice.
         let mix = &app.state.project.mixer[2].slot_mix;
-        assert!((mix[5] - 0.2424).abs() < 0.001 && [0, 1, 2, 3, 4, 6, 7].iter().all(|&slot| mix[slot] == 1.));
+        assert!((mix[6] - 0.2424).abs() < 0.001 && [0, 1, 2, 3, 4, 5, 7, 8].iter().all(|&slot| mix[slot] == 1.));
     }
 
     #[test]

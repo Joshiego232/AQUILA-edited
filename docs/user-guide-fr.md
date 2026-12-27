@@ -837,6 +837,24 @@ Avec **Count-in (clicks only)** choisi dans le menu Recording lead-in (clic droi
 
 Dans la Playlist Studio, faites glisser dans la bande étroite du haut, au-dessus de la règle, pour dessiner une boucle. Faites glisser dans cette bande pour déplacer la boucle, ou sur ses bords pour la redimensionner. La partie basse de la règle place la position de lecture. Pour boucler un seul clip, faites un clic droit dessus et choisissez **Loop this clip** : pour les clips audio, il se trouve sous **Select & organize** ; les clips de motif et d'automatisation l'ont en haut du menu. Il règle la boucle sur la plage du clip, amène la tête de lecture au début du clip et passe en mode Song.
 
+### Chanter avec le karaoké et l’Autotune
+<!-- article-id: Sing with Karaoke and Autotune -->
+Keywords: karaoké, autotune, chanter, chanteur, paroles, lrc, enlever la voix, micro, direct, latence, score, tonalité, fête
+
+Choisissez **Karaoke** sur la page d’accueil vide ou dans la feuille **+**, ou cherchez **Karaoke with Autotune** dans les fonctions (Ctrl+Shift+F). Prenez une chanson, ou déposez-la sur la scène. AQUILA en retire le chanteur, trouve son tempo et sa tonalité, et ouvre votre micro. Dans un morceau déjà ouvert, la scène s’ouvre par-dessus.
+
+Appuyez sur **Espace** pour commencer et pour arrêter. Votre voix va directement du micro au casque, sans passer par le mixeur, débarrassée du bruit de la pièce et juste dans la tonalité. Le nombre à côté du micro est le trajet entier, mesuré. Un casque à fil reste autour de 10 ms ; un casque Bluetooth en ajoute plus de 100, et aucun programme ne peut les reprendre.
+
+En bas, **Autotune** attire votre voix vers les notes du morceau : **Natural** aide, **Hard** est l’effet. **Key** déplace la chanson là où vous chantez le mieux. **Echo** ajoute une pièce ou une salle. **Original singer** ramène un peu de la voix d’origine. **Hear yourself** dit où vous écoutez : avec **Speakers**, le micro entend aussi les enceintes ; AQUILA mesure combien et garde votre voix sous le point où elle sifflerait. **Off** ne renvoie rien.
+
+Les barres claires sont les notes du chanteur d’origine. La ligne est votre voix ; une barre se remplit là où vous la touchez, dans l’octave qui vous convient. À la fin, vous avez des points sur cent.
+
+Pour les paroles, copiez-les là où vous les avez, une ligne par phrase chantée, et choisissez **Paste the words**. Elles trouvent leur place en écoutant le chanteur d’origine. Un fichier **.lrc** apporte ses propres temps. Si une ligne commence au mauvais moment, choisissez **Words > Time them by hand** et appuyez sur **Entrée** au début de chaque ligne. **Words > Save as .lrc...** les garde pour d’autres programmes.
+
+À l’arrêt, **Listen** joue ce que vous avez chanté, **Again** jette la prise et recommence, et **Save...** exporte la chanson. Quitter la scène avec **Échap** laisse un morceau ordinaire : les pistes séparées, et votre voix, enregistrée sans effet, sur une piste nommée **Karaoke voice** avec les mêmes effets sur sa tranche.
+
+Related: Practice a song with Split song | ML Denoise | Tune vocals in the Playlist
+
 ### Séparé provient d'un clip
 <!-- article-id: Separate stems from a clip -->
 Keywords: stem separation vocals drums bass other model download retry drum separation kick snare hi-hat toms ride crash
@@ -2792,6 +2810,20 @@ Utilisez le slot d'effet **Sidechain input** menu pour choisir un déclencheur s
 
 Utilisation **Paramètres > Visibilité > Stock plugins** pour masquer ML Spacer des menus plugins. Les projets existants conservent leurs instances sauvegardées et leur routage.
 
+### ML Denoise
+<!-- article-id: ML Denoise -->
+Keywords: suppresseur de bruit, réduction de bruit, débruiteur, denoise, souffle, ronflement, ventilateur, climatisation, bruit d’ordinateur, bruit de fond, bruit de la pièce, nettoyer une voix, sans latence
+
+Placez **ML Denoise**, dans **Dynamics**, en premier sur une voix. Il enlève le bruit de la pièce : un ventilateur, un ordinateur, le souffle d’un préampli. Tout effet placé après lui, surtout un compresseur, rendrait ce bruit plus fort.
+
+Il n’y a qu’un curseur. Montez **Amount** jusqu’à ce que le bruit entre les mots disparaisse, et pas plus : 40 à 60 % conviennent à la plupart des pièces. Sur l’image, les notes graves sont à gauche. Le vert est ce qui reste, le gris ce qui part, et les lignes orange sont le bruit appris. Il l’apprend tout seul en une seconde environ, pendant que personne ne chante, et suit la pièce quand elle change.
+
+**Hear what goes** ne joue que ce qui est enlevé. Si vous y entendez la voix, baissez Amount. Un export ne le contient jamais.
+
+ML Denoise n’ajoute aucun retard : vous pouvez chanter à travers lui et vous entendre. Il est fait pour un bruit régulier sous une voix. Les clics, les crêtes écrêtées et les sons isolés relèvent de **Repair** dans le menu du clip, et les respirations entre les mots de **ML Gate**.
+
+Related: ML Gate | Reduce sibilance with ML De-Esser | Save and reuse effect chains
+
 ### ML Gate
 <!-- article-id: ML Gate -->
 Keywords: noise gate, porte de bruit, gate, expandeur, ducker, sidechain, chaîne latérale, silence, repisse, ronflement entre les notes
@@ -2806,7 +2838,7 @@ Une autre piste peut ouvrir le gate une fois **Side chain** allumé. Sélectionn
 
 **Duck** retourne le gate : le son baisse de la valeur de Range tant que la clé dépasse le seuil.
 
-Related: ML Spacer | ML Bus Comp
+Related: ML Denoise | ML Spacer | ML Bus Comp
 
 ### ML Bus Comp
 <!-- article-id: ML Bus Comp -->
@@ -4416,7 +4448,9 @@ Related: Freeze or bounce a track | Create sends, buses and sidechains
 ### Ajustement automatique des échantillons déposés au tempo du projet
 <!-- article-id: Automatically fit dropped samples to project tempo -->
 Keywords: drag drop sample loop automatic fit stretch tempo BPM import playlist
-Activer les paramètres > Général > Échantillons et rebondissement > **Fit dropped Playlist samples to project tempo**. Ça commence. Un nouvel audio est tombé ou importé dans la Playlist utilise le nom de fichier BPM ou le rythme détecté pour définir l'étirement tempo-verrouillé sans changer de pas. Les clips existants ne sont pas modifiés. La longueur et l'allocation des voies suivent la durée adaptée, y compris une région d'aperçu du navigateur sélectionnée.
+Déposez une boucle dans la Playlist : elle prend le tempo du morceau, et sa tonalité quand le morceau en a une. AQUILA l’étire et la transpose vers les notes les plus proches, de six demi-tons au plus. La première boucle d’un nouveau morceau mène le jeu : c’est le morceau qui prend son tempo et sa tonalité. La ligne d’état dit ce qui s’est passé, et une seule annulation retire le tout.
+
+Pour garder les fichiers déposés tels quels, désactivez **Fit dropped loops to the song's tempo and key** dans Settings > General > Samples and bouncing. Les clips déjà en place ne changent pas.
 
 Des images uniques, des fichiers sans estimation de tempo utilisable et des fichiers plus grands que la limite d'analyse de 256 Mio conservent leur vitesse originale. La détection automatique peut choisir la moitié ou le double temps; utilisez les options Stretch / fit du clip pour le corriger. Les enregistrements et les rebonds rendus n'utilisent pas cette préférence d'importation. Défaire enlever le placement; refaire sa place. Les paramètres stretch du canal du projet sont enregistrés avec celui-ci.
 
@@ -8087,7 +8121,7 @@ Cochez la case; par défaut: désactivé.
 C'est une préférence par profil. Les choix sauvegardés existants dépassent la valeur par défaut. Une préférence cachée peut être révélée via Paramètres > Visibilité; une commande désactivée peut nécessiter un autre réglage ou un contexte pris en charge.
 
 ### Réglage : Fit des échantillons de Playlist supprimés au tempo du projet
-<!-- article-id: Setting: Fit dropped Playlist samples to project tempo -->
+<!-- article-id: Setting: Fit dropped loops to the song's tempo and key -->
 Keywords: setting: fit dropped playlist samples to project tempo reference controls options settings
 Situation: Paramètres > Général > Échantillons et rebondissement.
 
@@ -8924,7 +8958,7 @@ Ce sont des étiquettes de menu déclarées pour cette zone, pas une séquence d
 
 - ML Arranger [submenu]
 - Use this track's instrument
-- Detect sample tempo
+- Detect tempo and key
 - Make it fit
 - Half length (double time)
 - Double length (half time)

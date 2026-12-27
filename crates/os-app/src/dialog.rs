@@ -80,7 +80,8 @@ pub enum Then {
     ReferenceVideoSetup(Option<crate::scoring::video::setup::ImportFile>),
     ReferenceVideoProgress,
     RelinkVideo(os_model::timeline::Video),
-    SetDetectedProjectTempo(f64),
+    /// What was found in a sample: the song may follow it, or its clip the song.
+    UseLoop { bpm: Option<f64>, key: Option<crate::loop_key::Key>, clip: Option<usize> },
     ResetMixerTracks(Vec<u16>),
     ResetSettings,
     MixerPreset(crate::mixer_presets::Scope, Option<(crate::mixer_presets::Faders, bool)>),
@@ -111,6 +112,10 @@ pub enum Then {
     TrackFile,
     /// A song chosen from the Split song card (`crate::new_tracks::split_song`).
     SplitSongFile,
+    /// The song to sing, its words, and where to put them (`crate::stage`).
+    StageSong,
+    StageWords,
+    StageWordsSave,
     ExportTheme,
     ThemeWallpaper,
     MixerSkinArt(crate::mixer_skin::Part),

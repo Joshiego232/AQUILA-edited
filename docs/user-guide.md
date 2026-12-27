@@ -726,8 +726,8 @@ Guide: warp
 5. Use Ctrl + wheel to zoom time, Alt + wheel to scale the waveform display, and Fit to see the whole clip. Changes render automatically after you release a drag or finish a command. Close keeps completed edits; Escape during a drag cancels that gesture. Updating means the last successful audio is still playing until the new render is ready.
 
 ### Fit a loop or use its detected tempo
-Keywords: detect sample tempo loop bpm stretch fit make it fit project tempo
-Open an audio clip's menu and choose Detect sample tempo. The dialog displays the detected BPM. Choose Yes to set the project tempo to that value, or Cancel to keep the current tempo. The tempo change supports project Undo.
+Keywords: detect sample tempo key loop bpm stretch fit make it fit project tempo harmonic camelot wheel key finder tempo finder
+Open an audio clip's menu and choose **Detect tempo and key**. It shows the tempo with half and double of it, and the key with its number on the DJ wheel (8A for A minor): neighbouring numbers go well together. **Use for the song** gives the song that tempo and key, **Fit to the song** stretches and transposes the clip instead. Either is one step of Undo. The key comes from the file's name where it tells one ("Pad_120_Am"), otherwise from the sound; drums and single notes have none.
 To keep the project tempo and fit the clip to it, use the Stretch / fit options. Compare automatic fitting against half-time, double-time, a known source BPM, or a specified number of bars or beats. Check both the start and end of the loop against the grid.
 
 ### Practice a song with Split song
@@ -739,6 +739,23 @@ Practice controls appear in the Studio bar after Split song. Elsewhere, search f
 With **Count-in (clicks only)** chosen in the Recording lead-in menu (right-click **1234**) or **Count-in** on in Settings > Recording, Play counts in for 1 or 2 bars in Studio Song mode even when nothing is armed. The position waits and the display shows the beats left; the clicks play even when the metronome is off afterwards. Stop cancels the count-in. Turn the lead-in off to start at once.
 
 In the Studio Playlist, drag in the narrow top bar above the ruler to draw a loop. Drag inside that bar to move the loop, or drag its edges to resize it. The lower part of the ruler sets the play position. To loop one clip, right-click it and choose **Loop this clip**: for audio clips it is under **Select & organize**; pattern and automation clips have it at the top. It sets the loop to the clip's range, moves the playhead to the clip's start and switches to Song mode.
+
+### Sing with Karaoke and Autotune
+Keywords: karaoke, autotune, sing, singer, lyrics, words, lrc, vocal remover, remove vocals, microphone, live, latency, score, key change, party
+
+Choose **Karaoke** on the empty start page or in the **+** sheet, or search functions (Ctrl+Shift+F) for **Karaoke with Autotune**. Pick a song, or drop one on the stage. AQUILA takes the singer out of it, finds its tempo and key, and opens your microphone. In a song that is already open, the stage opens over it.
+
+Press **Space** to start and to stop. Your voice goes straight from the microphone to your headphones, past the mixer, with the room's noise taken out, in tune with the song. The number beside the microphone is the whole way it takes, measured. Wired headphones stay around 10 ms; Bluetooth headphones add more than 100, and no program can take that back.
+
+At the bottom, **Autotune** draws your voice to the song's notes: **Natural** helps, **Hard** is the effect. **Key** moves the song up or down to where you sing best. **Echo** adds a room or a hall. **Original singer** brings back a little of the voice that was there. **Hear yourself** says where you listen: with **Speakers** the microphone hears them too, so AQUILA measures how much and keeps your voice below the point where it would whistle; **Off** sends nothing back.
+
+The light bars are the notes of the original singer. The line is your voice; a bar fills where you meet it, in whatever octave suits you. At the end you get points out of a hundred.
+
+For the words, copy them from wherever you have them, one line for each line that is sung, and choose **Paste the words**. They find their place by listening to the original singer. An **.lrc** file brings its own times. If a line begins at the wrong moment, choose **Words > Time them by hand** and press **Enter** as each line begins. **Words > Save as .lrc...** keeps them for other programs.
+
+When you stop, **Listen** plays what you sang, **Again** throws the take away and starts over, and **Save...** exports the song. Leaving the stage with **Esc** leaves an ordinary song: the separated tracks, and your voice, recorded dry, on a track named **Karaoke voice** with the same effects on its insert.
+
+Related: Practice a song with Split song | ML Denoise | Tune vocals in the Playlist
 
 ### Separate stems from a clip
 Keywords: stem separation vocals drums bass other model download retry drum separation kick snare hi-hat toms ride crash
@@ -2518,6 +2535,19 @@ Use the effect slot's **Sidechain input** menu to choose a specific trigger when
 
 Use **Settings > Visibility > Stock plugins** to hide ML Spacer from plugin menus. Existing projects keep their saved instances and routing.
 
+### ML Denoise
+Keywords: noise suppressor, noise reduction, noise remover, denoiser, denoise, hiss, hum, fan, air conditioner, computer noise, room noise, background noise, clean a voice, zero latency
+
+Put **ML Denoise**, from **Dynamics**, first on a voice. It takes the noise of the room away: a fan, a computer, the hiss of a preamp. Every effect after it, above all a compressor, would make that noise louder.
+
+There is one fader. Raise **Amount** until the noise between the words is gone, and no further: 40 to 60 % suits most rooms. In the picture the low notes are on the left. Green is what stays, grey is what goes, and the orange lines are the noise it has learned. It learns by itself in about a second while nobody sings, and follows when the room changes.
+
+**Hear what goes** plays only what is taken away. If you hear the voice in it, lower the Amount. An export never contains it.
+
+ML Denoise adds no delay, so you can sing through it and hear yourself. It is made for a steady noise under a voice. Clicks, clipped peaks and single sounds are a job for **Repair** in the clip's menu, and breaths between the words for **ML Gate**.
+
+Related: ML Gate | Reduce sibilance with ML De-Esser | Save and reuse effect chains
+
 ### ML Gate
 Keywords: noise gate, gate, expander, ducker, sidechain, side chain, silence, bleed, hum between notes, trance gate
 
@@ -2531,7 +2561,7 @@ Another track can open the gate once **Side chain** is on. Select that track, ri
 
 **Duck** turns the gate round: the sound goes down by the Range while the key is over the threshold.
 
-Related: ML Spacer | ML Bus Comp
+Related: ML Denoise | ML Spacer | ML Bus Comp
 
 ### ML Bus Comp
 Keywords: bus compressor, glue, mix bus, drum bus, VCA, stereo compressor, needle, auto release, parallel compression
@@ -3381,7 +3411,7 @@ Related: Select, group and move Playlist tracks | Arrange with groups, markers a
 
 ### Audio, pattern and automation clip menus
 Keywords: clip context menu audio processing stretch unique stem ARA vocal align pattern edit automation point tension
-An audio clip's menu offers Preview, Muted, Rename, Make Unique, Mixer routing, Clip effects and color actions where applicable. Time / stretching includes Detect sample tempo, Make it fit, fit to bars, half/double length and reset duration. Trim clip edges and Stretch clip edges change what the edge drag does.
+An audio clip's menu offers Preview, Muted, Rename, Make Unique, Mixer routing, Clip effects and color actions where applicable. Time / stretching includes Detect tempo and key, Make it fit, fit to bars, half/double length and reset duration. Trim clip edges and Stretch clip edges change what the edge drag does.
 Stem separation splits the clip into tracks, and Repair opens it in Tesla to take clipping, clicks, noise and reverb out. Use Audio processing for tools such as Strip Silence, Normalize audio clips, ARA editing and Extract MIDI when available. Audio Timing and Vocal Align expose editing workflows for supported audio. Comping can take a selected range or the whole take. Select & organize includes selecting similar clips.
 A pattern clip has Edit pattern, selected MIDI clip editing and pattern stretch actions where relevant. An automation clip works with its linked control and curve. Right-click a point to choose its interpolation Mode, copy or paste a value, type an exact value or delete it. The selected clip and source determine which items appear.
 Related: Process clips, render edits and keep source audio | Edit several MIDI clips on one timeline | Edit curves and manage targets
@@ -3974,10 +4004,12 @@ Hide the preference through Settings > Visibility > Playlist > Bounce routing pr
 Related: Freeze or bounce a track | Create sends, buses and sidechains
 
 ### Automatically fit dropped samples to project tempo
-Keywords: drag drop sample loop automatic fit stretch tempo BPM import playlist
-Enable Settings > General > Samples and bouncing > **Fit dropped Playlist samples to project tempo**. It starts off. New audio dropped or imported into the Playlist uses filename BPM or detected rhythm to set tempo-locked stretching without changing pitch. Existing clips are not changed. The length and lane allocation follow the fitted duration, including a selected Browser preview region.
+Keywords: drag drop sample loop automatic fit stretch tempo key transpose BPM import playlist
+Drop a loop into the Playlist and it takes the song's tempo, and its key when the song has one: AQUILA stretches it and moves it to the nearest notes that fit, by up to six semitones. The first loop of a new song leads instead: the song takes the loop's tempo and key. The status line says what happened, and one Undo takes all of it back. The tempo comes from the file's name or its rhythm, the key from its name or its sound. A loop in the relative key (A minor in C major) already has the right notes and is not transposed.
 
-One-shots, files without a usable tempo estimate, and files larger than the 256 MiB analysis limit retain their original speed. Automatic detection can choose half or double time; use the clip's Stretch / fit options to correct it. Recordings and rendered bounces do not use this import preference. Undo removes the placement; redo restores its fit. The project's channel stretch settings are saved with it.
+To keep dropped files as they are, turn off **Settings > General > Samples and bouncing > Fit dropped loops to the song's tempo and key**. Existing clips are not changed.
+
+One-shots, files longer than 45 seconds without a tempo in their name, and files larger than 256 MiB keep their speed and pitch. Automatic detection can choose half or double time; use the clip's Stretch / fit options to correct it. Recordings and rendered bounces do not use this import preference. Undo removes the placement; redo restores its fit. The project's channel stretch settings are saved with it.
 
 Hide this preference through Settings > Visibility > Playlist > Fit dropped samples preference. Hiding it preserves the chosen behavior.
 Related: Fit a loop or use its detected tempo | Build an arrangement
@@ -7071,11 +7103,11 @@ Keywords: setting: route samples by track number while detached reference contro
 Checkbox; default: off.
 This is a per-profile preference. Existing saved choices override the default. A hidden preference can be revealed through Settings > Visibility; a disabled control may require another setting or a supported context.
 
-### Setting: Fit dropped Playlist samples to project tempo
-Keywords: setting: fit dropped playlist samples to project tempo reference controls options settings
+### Setting: Fit dropped loops to the song's tempo and key
+Keywords: setting: fit dropped loops to the song's tempo and key reference controls options settings
 Location: Settings > General > Samples and bouncing.
 
-Checkbox; default: off.
+Checkbox; default: on.
 This is a per-profile preference. Existing saved choices override the default. A hidden preference can be revealed through Settings > Visibility; a disabled control may require another setting or a supported context.
 
 ### Setting: Automatically check for updates
@@ -7827,7 +7859,7 @@ These are menu labels declared for this area, not a sequence of steps. Some comm
 
 - ML Arranger [submenu]
 - Use this track's instrument
-- Detect sample tempo
+- Detect tempo and key
 - Make it fit
 - Half length (double time)
 - Double length (half time)

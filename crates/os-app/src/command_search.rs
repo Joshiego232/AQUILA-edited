@@ -854,6 +854,7 @@ fn transport(app: &App) -> Vec<PItem> {
         press("Song mode", Action::PatSong(true)).key("L").mark(Mark::Check(song)),
         PItem::new("Type in BPM...", Cmd::TypeTempo),
         PItem::new("Half speed", Cmd::Tempo(TCmd::HalfSpeed)).mark(Mark::Check(crate::tempo_menu::half_speed())),
+        press(crate::stage::NAME, Action::Stage(crate::stage::Act::Open)),
         press("Practice speed and key", Action::PracticeShow).mark(Mark::Check(crate::practice::controls_enabled())),
     ]
 }
@@ -1173,7 +1174,7 @@ mod tests {
             type_text(&mut app, "tempo");
             assert_eq!(listed(&app)[0].cmd, Cmd::FitLoop(clip, crate::loop_fit::Fit::Detect));
             enter(&mut app);
-            assert_eq!(dialog(&app), "Detect sample tempo");
+            assert_eq!(dialog(&app), "Detect tempo and key");
         }
     }
 
@@ -1255,7 +1256,7 @@ mod tests {
         let detect = Cmd::FitLoop(clip, crate::loop_fit::Fit::Detect);
         open(&mut app);
         assert!(!pal::rows(&app.state).contains(&Row::Head { label: "Recent".into(), major: false }));
-        type_text(&mut app, "sample tempo");
+        type_text(&mut app, "tempo and key");
         enter(&mut app);
         app.state.dialogs.clear();
         language(ITALIAN);
@@ -1353,7 +1354,7 @@ mod tests {
     #[test]
     fn its_words_are_in_every_language() {
         let tools = crate::clip_cleanup::TOOLS.map(|(label, _)| label);
-        let clip = ["Stem separation...", "Extract Chords", "Detect sample tempo", "Make it fit", "Fit to 4 bar(s)", "Strip silence..."];
+        let clip = ["Stem separation...", "Extract Chords", "Detect tempo and key", "Make it fit", "Fit to 4 bar(s)", "Strip silence..."];
         for lang in 1..6 {
             language(lang);
             for text in REASONS.iter().chain(&tools).chain(&clip).chain(&[LABEL, "Recent", "No function matches"]) {
