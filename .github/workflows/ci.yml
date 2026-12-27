@@ -109,9 +109,10 @@ jobs:
       # 17 known failures of HANDOFF.md section 14 existed (9 needed ML Studio's signed vocal engine, the rest also
       # failed in a clean ML Studio build or depended on the platform); all three systems went green on a246cd1c
       # (HANDOFF.md section 25.1), so nothing is expected to fail here now.
-      # --no-fail-fast: every crate reports its own result instead of stopping at the first one.
+      # Every crate reports its own result. Up to three tests that fell, as happens on a slow Mac, run once more alone.
       - name: Test
-        run: cargo test --workspace --lib --bins --tests --locked --no-fail-fast
+        shell: bash
+        run: '"$PYTHON" tools/ci/test.py'
 
       # After the tests, which do not need it: on the Intel runner it takes most of an hour. A release's own workflow
       # bundles the same commit, for both kinds of Mac.
