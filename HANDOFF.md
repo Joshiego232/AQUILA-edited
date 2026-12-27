@@ -1797,3 +1797,9 @@ Da `5bff4410` in poi lavora una sola sessione. Tutto è nel ramo `prova/ricerca-
 - **Intestazione:** `tools/ci/test.py`, nuovo di oggi, non cominciava con le tre righe del repository. Lo controlla `every_source_file_has_the_header` (pacchetto `watermark`). Le righe sono sempre quelle di Lemon Studio, con "AQUILA contributors" come titolare.
 - **Linux, chiusura:** un plug-in CLAP o VST3 lasciato andare mentre finisce il suo thread toglieva i suoi timer da una lista già distrutta (`os_host::runloop::remove`), e il programma si fermava con un errore. Ora `remove` lo sopporta. Prova: `a_timer_can_be_removed_as_its_thread_ends`, che senza la correzione si ferma allo stesso modo anche sul Mac.
 - **Regola:** prima di un giro su GitHub si provano qui anche gli altri pacchetti, con `catene-vocali/tutto-progetto.sh`. Fin qui si provavano solo `os-app` e `os-session`.
+
+## 50. Segnalazioni e collegamenti — 27 dicembre 2026
+
+- **Aiuto ▸ Report a bug, AQUILA website e Source code** (anche in Impostazioni ▸ About) aprivano le pagine di Lemon Studio: le segnalazioni fatte da quel menu andavano a loro. Ora aprono quelle di AQUILA (`help_links.rs`, prova `reports_and_the_source_are_aquilas`). Tutorial, tasti e risoluzione dei problemi restano sulla wiki di Lemon Studio, come dice la guida.
+- **Modulo delle segnalazioni** (`.github/ISSUE_TEMPLATE/bug_report.yml`): che cosa si stava facendo, la versione, il sistema e la sua versione, tutto obbligatorio. Quello di prima era di ML Studio e voleva il ramo da cui si era compilato.
+- **Le segnalazioni libere restano accese** (`config.yml`): il pulsante con l'insetto nella barra ne apre una già compilata con versione, sistema e audio (`feedback.rs`).

@@ -3,17 +3,15 @@
 // This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
 
 //! The pages Lemon Studio opens in the default web browser (Lemon Studio's design): HELP's entries, the toolbar's Help
-//! button, the About page's buttons and a plugin's Help. They go to the website's wiki, with what the website leaves
-//! out on GitHub: the releases (the site has no changelog of its own and links to them too), bug reports and the
-//! source code. Diagnostics writes a report instead (`crate::diagnostics`).
+//! button, the About page's buttons and a plugin's Help. The help pages are Lemon Studio's wiki; the website, bug
+//! reports and the source code are AQUILA's own. Diagnostics writes a report instead (`crate::diagnostics`).
 
-pub const WEBSITE_URL: &str = "https://getlemonstudio.app/";
+pub const WEBSITE_URL: &str = crate::links::HOME;
 pub const HELP_INDEX_URL: &str = "https://getlemonstudio.app/wiki/";
 pub const SHORTCUTS_URL: &str = "https://getlemonstudio.app/wiki/reference/keyboard-shortcuts/";
 pub const TROUBLESHOOTING_URL: &str = "https://getlemonstudio.app/wiki/reference/troubleshooting/";
-pub const WHATS_NEW_URL: &str = "https://github.com/ItsAlphaNeon/Lemon-Studio/releases";
-pub const REPORT_BUG_URL: &str = "https://github.com/ItsAlphaNeon/Lemon-Studio/issues/new/choose";
-pub const SOURCE_CODE_URL: &str = "https://github.com/ItsAlphaNeon/Lemon-Studio";
+pub const REPORT_BUG_URL: &str = "https://github.com/ajdohaxhia/AQUILA/issues/new/choose";
+pub const SOURCE_CODE_URL: &str = crate::links::HOME;
 
 /// HELP ▸ Tutorials ▸, as (entry, page): the wiki's pages for starting out, in the order it gives them.
 pub const TUTORIALS: [(&str, &str); 5] = [
@@ -133,6 +131,14 @@ mod tests {
             assert!(works(HELP_MENU, item_at(HELP_MENU, at(label)).unwrap()));
             app.menu_item(HELP_MENU, at(label));
             assert_eq!(app.state.message.as_deref(), Some(format!("Opening {url}").as_str()));
+        }
+    }
+
+    /// Reports, the website and the source are AQUILA's: they went to Lemon Studio, which got the bug reports.
+    #[test]
+    fn reports_and_the_source_are_aquilas() {
+        for url in [super::WEBSITE_URL, super::REPORT_BUG_URL, super::SOURCE_CODE_URL] {
+            assert!(url.starts_with(crate::links::HOME), "{url}");
         }
     }
 

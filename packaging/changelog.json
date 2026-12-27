@@ -23,6 +23,7 @@
         "Cloned, moved, cut and merged tracks and clips keep their instrument, groups, fades, loops and automation. Pitched, reversed and chopped clips keep playing what they played. Sustain pedals, tempo changes and markers come out right in MIDI and WAV exports.",
         "Studio starts on the pointer tool, follows the track you click, and gives dropped audio a mixer insert of its own. Export starts on the whole song and shows you the finished file.",
         "A new installation starts in the computer's language, and the modern mixer, its equalizer and Match speak all ten languages.",
+        "Help › Report a bug, AQUILA website and Source code open AQUILA's own pages. They opened Lemon Studio's.",
         "A heart beside the star in the toolbar opens AQUILA's page on Ko-fi. Tips pay for the tools it is made with."
       ]
     },
