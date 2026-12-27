@@ -80,6 +80,7 @@ lemon-hall = { path = "../../plugins/lemon-hall", features = ["linked"] }
 ml-orbit = { path = "../../plugins/ml-orbit", features = ["linked"] }
 aquila-fx = { path = "../../plugins/aquila-fx" }
 realfft = "3.5"
+ml-pedals = { path = "../../plugins/ml-pedals", features = ["linked"] }
 ml-denoise = { path = "../../plugins/ml-denoise", features = ["linked"] }
 ml-gate = { path = "../../plugins/ml-gate", features = ["linked"] }
 ml-bus-comp = { path = "../../plugins/ml-bus-comp", features = ["linked"] }

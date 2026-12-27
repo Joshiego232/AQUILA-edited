@@ -1,0 +1,2 @@
+OSPRESET 1
+plugin=ML Pedals	id=clap:org.aquila.ml-pedals	format=clap	body=params

@@ -89,7 +89,7 @@ pub(super) fn accent(name: &str, p: &Palette) -> Color {
         | "ML Transient Processor"
         | "ML Bus Comp"
         | ml_utility_core::ott::NAME => 0xf1ad71,
-        "ML Soft Clipper" | "ML Fast Distortion" | "ML Waveshaper" | "ML Tape" | "ML Amp" | "ML Saturator" => {
+        "ML Soft Clipper" | "ML Fast Distortion" | "ML Waveshaper" | "ML Tape" | "ML Amp" | "ML Pedals" | "ML Saturator" => {
             0xf58d79
         }
         "ML EQ" | "ML Filter" | "ML Split" | "ML Spacer" | "ML Gate" | "ML Denoise" => 0x67d9c0,

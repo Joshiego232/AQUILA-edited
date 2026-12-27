@@ -1,0 +1,13 @@
+OSPRESET 1
+plugin=ML Pedals	id=clap:org.aquila.ml-pedals	format=clap	body=params
+Amp type = 0
+Amp gain = 35
+Motion = 1
+Motion rate = 5
+Motion depth = 60
+Echo = 1
+Echo time = 444
+Echo level = 26
+Room size = 60
+Room level = 30
+Amp level = 142

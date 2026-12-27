@@ -3295,6 +3295,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ml-pedals"
+version = "0.0.1"
+dependencies = [
+ "aquila-fx",
+ "nih_plug",
+ "os-plugkit",
+]
+
+[[package]]
 name = "ml-performance-core"
 version = "0.0.1"
 dependencies = [
@@ -4642,6 +4651,7 @@ dependencies = [
  "ml-multiband-delay",
  "ml-orbit",
  "ml-organ",
+ "ml-pedals",
  "ml-phase",
  "ml-pitch-shift",
  "ml-plasma",

@@ -11,8 +11,10 @@ pub mod control;
 pub mod filter;
 pub mod denoise;
 pub mod gate;
+pub mod hall;
 pub mod low_end;
 pub mod panel;
+pub mod pedals;
 pub mod rotor;
 pub mod saturator;
 pub mod shape;
@@ -78,7 +80,7 @@ impl<E: Effect> Default for Fx<E> {
     }
 }
 
-const MOST: usize = 24;
+const MOST: usize = 32;
 
 impl<E: Effect> Fx<E> {
     fn steps(&self) -> [i32; MOST] { std::array::from_fn(|k| if k < E::SPEC.settings.len() { self.params.v(k) } else { 0 }) }
@@ -156,6 +158,7 @@ impl<E: Effect> Vst3Plugin for Fx<E> {
 
 pub type MlDenoise = Fx<denoise::Denoise>;
 pub type MlGate = Fx<gate::Gate>;
+pub type MlPedals = Fx<pedals::Pedals>;
 pub type MlBusComp = Fx<bus_comp::BusComp>;
 pub type MlSaturator = Fx<saturator::Saturator>;
 pub type MlLowEnd = Fx<low_end::LowEnd>;

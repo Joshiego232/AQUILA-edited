@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use crate::*;
 
-type Presets = &'static [(&'static str, &'static [(&'static str, &'static str)])];
+pub(crate) type Presets = &'static [(&'static str, &'static [(&'static str, &'static str)])];
 
 const DENOISE: Presets = &[
     ("Default", &[]),
@@ -20,6 +20,35 @@ const DENOISE: Presets = &[
     ("Speech/Podcast", &[("amount", "60")]),
     ("Speech/Next to a computer", &[("amount", "80")]),
     ("Guitar/Amplifier hiss", &[("amount", "45")]),
+];
+
+/// Each as loud as the others on the same playing (`tests::the_rigs_are_as_loud_as_each_other`).
+pub(crate) const PEDALS: Presets = &[
+    ("Default", &[]),
+    ("Clean/Clean glass", &[("head", "Clean"), ("gain", "35"), ("treble", "3"), ("presence", "2"), ("squeeze", "On"), ("hold", "35"), ("rooms", "20"), ("level", "1.6")]),
+    ("Clean/Warm and round", &[("head", "Clean"), ("gain", "45"), ("bass", "3"), ("treble", "-5"), ("presence", "-4"), ("box", "Large"), ("mic", "70"), ("rooms", "14"), ("level", "-0.2")]),
+    ("Clean/Sixteenths", &[("head", "Clean"), ("gain", "30"), ("squeeze", "On"), ("hold", "70"), ("middle", "-3"), ("treble", "4"), ("box", "Small"), ("room", "Off"), ("level", "6.1")]),
+    ("Clean/Evening chorus", &[("head", "Clean"), ("gain", "35"), ("motion", "On"), ("rate", "0.6"), ("depth", "60"), ("echo", "On"), ("time", "420"), ("echoes", "26"), ("size", "60"), ("rooms", "30"), ("level", "2.2")]),
+    ("Clean/Wave and reverb", &[("head", "Clean"), ("gain", "50"), ("motion", "On"), ("kind", "Tremolo"), ("rate", "5.5"), ("depth", "45"), ("size", "70"), ("rooms", "38"), ("treble", "3"), ("level", "1.4")]),
+    ("Edge/Just breaking up", &[("head", "Edge"), ("gain", "35"), ("level", "1.4")]),
+    ("Edge/Dusty road", &[("head", "Edge"), ("gain", "45"), ("squeeze", "On"), ("hold", "45"), ("treble", "3"), ("box", "Small"), ("echo", "On"), ("time", "115"), ("repeats", "8"), ("echoes", "34"), ("level", "-0.7")]),
+    ("Edge/Slow blues", &[("head", "Edge"), ("gain", "65"), ("middle", "3"), ("mic", "45"), ("size", "50"), ("rooms", "26"), ("level", "-2.3")]),
+    ("Edge/Bells and pads", &[("head", "Edge"), ("gain", "20"), ("echo", "On"), ("time", "480"), ("repeats", "50"), ("echoes", "45"), ("size", "95"), ("rooms", "46"), ("level", "1.1")]),
+    ("Crunch/Garage crunch", &[("head", "Crunch"), ("gain", "45"), ("treble", "2"), ("box", "Medium"), ("level", "0.2")]),
+    ("Crunch/Two chords and a shout", &[("head", "Crunch"), ("gain", "75"), ("middle", "2"), ("presence", "3"), ("box", "Large"), ("room", "Off"), ("level", "-0.6")]),
+    ("Crunch/Seventies stack", &[("head", "Crunch"), ("gain", "58"), ("bass", "2"), ("box", "Large"), ("mic", "40"), ("rooms", "20"), ("level", "-0.5")]),
+    ("Crunch/Slow phaser", &[("head", "Crunch"), ("gain", "50"), ("motion", "On"), ("kind", "Phaser"), ("rate", "0.4"), ("depth", "75"), ("level", "0.6")]),
+    ("Lead/Singing lead", &[("head", "Lead"), ("gain", "45"), ("drive", "On"), ("pedal", "Warm"), ("push", "30"), ("echo", "On"), ("time", "390"), ("echoes", "30"), ("rooms", "22"), ("level", "-0.3")]),
+    ("Lead/Over the mountains", &[("head", "Lead"), ("gain", "60"), ("middle", "3"), ("echo", "On"), ("time", "520"), ("repeats", "42"), ("echoes", "40"), ("size", "80"), ("rooms", "34"), ("level", "-0.8")]),
+    ("Lead/Dust and fuzz", &[("head", "Edge"), ("gain", "40"), ("drive", "On"), ("pedal", "Fuzz"), ("push", "60"), ("tone", "40"), ("level", "-1.2")]),
+    ("Lead/Endless note", &[("head", "Lead"), ("gain", "72"), ("squeeze", "On"), ("hold", "60"), ("treble", "-3"), ("mic", "50"), ("rooms", "24"), ("level", "-0.4")]),
+    ("Heavy/Tight wall", &[("head", "High gain"), ("gain", "50"), ("threshold", "-48"), ("bass", "2"), ("box", "Large"), ("room", "Off"), ("level", "0.3")]),
+    ("Heavy/Low and slow", &[("head", "High gain"), ("gain", "65"), ("bass", "5"), ("treble", "-2"), ("box", "Large"), ("mic", "55"), ("drive", "On"), ("pedal", "Fuzz"), ("push", "25"), ("level", "0.2")]),
+    ("Heavy/Sharp and dry", &[("head", "High gain"), ("gain", "42"), ("drive", "On"), ("pedal", "Warm"), ("push", "10"), ("loud", "6"), ("threshold", "-44"), ("middle", "-3"), ("presence", "3"), ("room", "Off"), ("level", "0.5")]),
+    ("Bass/Round bass", &[("head", "Bass"), ("gain", "30"), ("box", "Bass"), ("squeeze", "On"), ("hold", "50"), ("room", "Off"), ("level", "3.3")]),
+    ("Bass/Bass with teeth", &[("head", "Bass"), ("gain", "68"), ("box", "Bass"), ("middle", "3"), ("treble", "3"), ("mic", "10"), ("room", "Off"), ("level", "-3.4")]),
+    ("Bass/Picked and bright", &[("head", "Bass"), ("gain", "45"), ("box", "Bass"), ("squeeze", "On"), ("hold", "40"), ("treble", "5"), ("presence", "4"), ("mic", "0"), ("room", "Off")]),
+    ("Bass/Fuzz bass", &[("head", "Bass"), ("gain", "35"), ("box", "Bass"), ("drive", "On"), ("pedal", "Fuzz"), ("push", "45"), ("tone", "35"), ("room", "Off"), ("level", "0.3")]),
 ];
 
 const GATE: Presets = &[
@@ -109,6 +138,7 @@ fn the_factory_presets_are_the_ones_written_here() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/os-session/factory-presets");
     let all = [
         (denoise::SPEC.name, files::<denoise::Denoise>(DENOISE)),
+        (pedals::SPEC.name, files::<pedals::Pedals>(PEDALS)),
         (gate::SPEC.name, files::<gate::Gate>(GATE)),
         (bus_comp::SPEC.name, files::<bus_comp::BusComp>(BUS_COMP)),
         (saturator::SPEC.name, files::<saturator::Saturator>(SATURATOR)),

@@ -15,6 +15,7 @@ use std::time::Instant;
 use aquila_fx::Effect;
 use aquila_fx::denoise::Denoise;
 use aquila_fx::filter::{Svf, Tuning};
+use aquila_fx::hall::Hall;
 use os_dsp::snaptune::SnapTune;
 use realfft::{RealFftPlanner, RealToComplex, num_complex::Complex};
 
@@ -315,25 +316,19 @@ impl Squeeze {
     }
 }
 
-/// An echo from side to side, and a hall of eight lines.
+/// An echo from side to side, and a hall.
 struct Space {
     rate: f32,
     echo: [Vec<f32>; 2],
     at: usize,
     long: usize,
     dull: [f32; 2],
-    lines: [Vec<f32>; 8],
-    place: [usize; 8],
-    damp: [f32; 8],
-    /// Every line loses 60 dB in some 1.7 s.
-    keep: [f32; 8],
+    hall: Hall,
 }
 
 impl Space {
     fn new(rate: f32) -> Space {
-        let lines = [29.7, 37.1, 41.1, 43.7, 53.3, 61.7, 71.3, 79.9].map(|ms: f32| vec![0.0; (ms * rate / 1000.0) as usize | 1]);
-        let keep = std::array::from_fn(|k| 10f32.powf(-3.0 * lines[k].len() as f32 / (1.7 * rate)));
-        let mut space = Space { rate, echo: [vec![0.0; rate as usize], vec![0.0; rate as usize]], at: 0, long: 1, dull: [0.0; 2], lines, place: [0; 8], damp: [0.0; 8], keep };
+        let mut space = Space { rate, echo: [vec![0.0; rate as usize], vec![0.0; rate as usize]], at: 0, long: 1, dull: [0.0; 2], hall: Hall::new(rate, 1.0) };
         space.beat(0.5);
         space
     }
@@ -353,18 +348,7 @@ impl Space {
         self.echo[0][self.at] = x + 0.42 * self.dull[1];
         self.echo[1][self.at] = 0.42 * self.dull[0];
         self.at = (self.at + 1) % size;
-        let mut heard = [0.0f32; 8];
-        for k in 0..8 {
-            let v = self.lines[k][self.place[k]];
-            self.damp[k] += (v - self.damp[k]) * (26_000.0 / self.rate).min(0.9);
-            heard[k] = self.damp[k];
-        }
-        let all = heard.iter().sum::<f32>() * 0.25;
-        for k in 0..8 {
-            self.lines[k][self.place[k]] = x * if k % 2 == 0 { 0.35 } else { -0.35 } + (heard[k] - all) * self.keep[k];
-            self.place[k] = (self.place[k] + 1) % self.lines[k].len();
-        }
-        let hall = [heard[0] + heard[2] - heard[4] + heard[6], heard[1] + heard[3] - heard[5] + heard[7]];
+        let hall = self.hall.run(x);
         [self.dull[0] * 0.9 + hall[0] * 0.8, self.dull[1] * 0.9 + hall[1] * 0.8]
     }
 }

@@ -2574,6 +2574,19 @@ Lower **Threshold** until the needle moves by 2 to 4 dB in the loudest parts, th
 
 Related: ML 11766 and ML LA2AA | ML Limiter
 
+### ML Pedals
+Keywords: guitar amp, amplifier, cabinet, pedalboard, stompbox, overdrive, distortion, fuzz, tuner, chorus, phaser, tremolo, echo, bass amp, guitar rig, play guitar
+
+Put **ML Pedals**, from **Distortion**, on a track with a guitar or a bass, and play: it sounds at once, without loading anything. Arm the track or turn its input monitoring on to hear yourself through it.
+
+The amplifier stands on top. Choose one of six, from **Clean** to **High gain** and **Bass**, and set its **Gain** first: it decides more than everything else. **Bass**, **Middle**, **Treble** and **Presence** leave the sound alone at 0 dB. Next to it is the cabinet. **Microphone** moves from the middle of the cone, which is bright, to its edge, which is dark. Turn **Cabinet** off when the sound goes to a real one or to a cabinet of your own.
+
+The pedals on the floor work from left to right, and the button under each turns it on. **Tuner** shows the note and mutes the sound; the dot in the middle is in tune. **Gate** silences the hum between the notes: raise its threshold until the hum is gone and the notes still ring out. **Squeeze** evens the playing. **Drive** pushes the amplifier: **Push** is clean, **Warm** keeps the low notes clear, **Hard** and **Fuzz** are what their names say. **Motion** (chorus, phaser or tremolo), **Echo** and **Room** come after the microphone, in stereo.
+
+The preset menu has 24 rigs, all as loud as each other. ML Pedals adds 0.7 ms of delay. **ML Amp** next to it plays captures of real amplifiers that you bring yourself.
+
+Related: ML Saturator | ML Gate | ML Denoise
+
 ### ML Saturator
 Keywords: saturation, saturator, distortion, warmth, harmonics, tube, tape, overdrive, wavefolder, multiband distortion, exciter
 

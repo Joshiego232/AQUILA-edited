@@ -2852,6 +2852,20 @@ Baissez **Threshold** jusqu’à ce que l’aiguille bouge de 2 à 4 dB dans les
 
 Related: ML 11766 and ML LA2AA | ML Limiter
 
+### ML Pedals
+<!-- article-id: ML Pedals -->
+Keywords: ampli guitare, amplificateur, baffle, pédalier, pédale, overdrive, distorsion, fuzz, accordeur, chorus, phaser, trémolo, écho, ampli basse, jouer de la guitare
+
+Mettez **ML Pedals**, dans **Distortion**, sur une piste avec une guitare ou une basse, et jouez : il sonne tout de suite, sans rien charger. Armez la piste ou activez l’écoute de son entrée pour vous entendre à travers lui.
+
+L’ampli est en haut. Choisissez-en un parmi six, de **Clean** à **High gain** et **Bass**, et réglez d’abord son **Gain** : il décide plus que tout le reste. **Bass**, **Middle**, **Treble** et **Presence** ne changent rien à 0 dB. À côté se trouve le baffle. **Microphone** va du milieu du cône, clair, à son bord, sombre. Éteignez **Cabinet** quand le son va vers un vrai baffle ou vers le vôtre.
+
+Les pédales au sol travaillent de gauche à droite, et le bouton sous chacune l’allume. **Tuner** montre la note et coupe le son ; le point au milieu est juste. **Gate** fait taire le ronflement entre les notes : montez son seuil jusqu’à ce que le ronflement disparaisse et que les notes sonnent encore jusqu’au bout. **Squeeze** égalise le jeu. **Drive** pousse l’ampli : **Push** est propre, **Warm** garde les graves clairs, **Hard** et **Fuzz** sont ce que leur nom dit. **Motion** (chorus, phaser ou trémolo), **Echo** et **Room** viennent après le micro, en stéréo.
+
+Le menu des préréglages a 24 sons, tous au même volume. ML Pedals ajoute 0,7 ms de retard. **ML Amp**, à côté de lui, joue des captures de vrais amplis que vous apportez vous-même.
+
+Related: ML Saturator | ML Gate | ML Denoise
+
 ### ML Saturator
 <!-- article-id: ML Saturator -->
 Keywords: saturation, saturateur, distorsion, chaleur, harmoniques, lampe, bande, overdrive, wavefolder, distorsion multibande, exciter

@@ -13,6 +13,7 @@ use bus_comp::BusComp;
 use denoise::Denoise;
 use gate::Gate;
 use low_end::LowEnd;
+use pedals::Pedals;
 use rotor::Rotor;
 use saturator::Saturator;
 use width::Width;
@@ -109,10 +110,12 @@ fn holds<E: Effect>(hidden: &[&str], and: &[(&str, &str)]) {
         let input = (noise(3, 0.9, 6000), noise(4, 0.9, 6000));
         let mut effect = made::<E>(rate, &[]);
         let (l, r) = play(&mut effect, &input, None, 512);
-        assert!(l.iter().chain(&r).all(|v| v.is_finite() && v.abs() < 8.0), "{} at {rate}", spec.name);
+        let most = l.iter().chain(&r).fold(0.0f32, |most, v| if v.is_finite() { most.max(v.abs()) } else { f32::INFINITY });
+        assert!(most < 8.0, "{} at {rate}: {most}", spec.name);
         // A silence after the sound ends in silence.
         let (l, r) = play(&mut effect, &both(vec![0.0; rate as usize]), None, 512);
-        assert!(l[l.len() / 2..].iter().chain(&r[r.len() / 2..]).all(|v| v.abs() < 1e-4), "{} at {rate}", spec.name);
+        let left = l[l.len() / 2..].iter().chain(&r[r.len() / 2..]).fold(0.0f32, |most, v| most.max(v.abs()));
+        assert!(left < 1e-4, "{} at {rate}: {left} is left", spec.name);
         // From the start again it is the same sound, in blocks of another size too.
         let again = |effect: &mut E, block| { effect.reset(); play(effect, &input, None, block) };
         let first = again(&mut effect, 512);
@@ -160,6 +163,8 @@ fn holds<E: Effect>(hidden: &[&str], and: &[(&str, &str)]) {
 
 #[test]
 fn the_denoiser_holds() { holds::<Denoise>(&[], &[("amount", "100")]); }
+#[test]
+fn the_pedals_hold() { holds::<Pedals>(&[], &[("drive", "On"), ("squeeze", "On"), ("motion", "On"), ("echo", "On")]); }
 #[test]
 fn the_gate_holds() { holds::<Gate>(&[], &[("mode", "Duck"), ("look", "5 ms")]); }
 #[test]
@@ -863,6 +868,7 @@ fn pictures() {
     }
     let beat = beat();
     let sung = mixed(&as_loud(&voice(196.0, 4.1, false), 0.16), &room(0.006, 196_800));
+    draw::<Pedals>("pedals.png", &[("drive", "On"), ("echo", "On"), ("head", "Lead")], &guitar(RATE)[..180_000]);
     draw::<Denoise>("denoise.png", &[("amount", "60")], &sung);
     draw::<Gate>("gate.png", &[("threshold", "-24"), ("release", "60 ms"), ("hold", "20 ms")], &beat[..180_000]);
     draw::<BusComp>("bus_comp.png", &[("threshold", "-22"), ("ratio", "4:1"), ("makeup", "3")], &beat[..180_000]);
@@ -872,6 +878,127 @@ fn pictures() {
     let chord: Vec<f32> = [220.0, 277.2, 329.6, 415.3, 660.0, 831.0].iter().fold(vec![0.0; 48_000], |sum, hz| sum.iter().zip(tone(*hz, 0.13, 48_000)).map(|(a, b)| a + b).collect());
     draw::<Width>("width.png", &[("width", "85")], &chord);
     draw::<Rotor>("rotor.png", &[("speed", "Fast")], &chord[..30_400]);
+}
+
+/// Strings that are plucked: sums of partials that die, the high ones first. Three chords and a run, four seconds.
+fn guitar(rate: f32) -> Vec<f32> {
+    let rate = f64::from(rate);
+    let pluck = |out: &mut [f32], at: f64, hz: f64, loud: f64| {
+        let from = (at * rate) as usize;
+        for (n, v) in out.iter_mut().skip(from).enumerate().take((1.6 * rate) as usize) {
+            let t = n as f64 / rate;
+            *v += (1..16).map(|k| { let k = f64::from(k); (std::f64::consts::TAU * hz * k * t).sin() / k * (std::f64::consts::PI * k * 0.17).sin() * (-t * (1.4 + 0.5 * k)).exp() }).sum::<f64>() as f32 * loud as f32 * (t / 0.001).min(1.0) as f32;
+        }
+    };
+    let mut out = vec![0.0; (4.0 * rate) as usize];
+    for (at, notes) in [(0.0, [82.4, 123.5, 164.8, 207.7, 246.9]), (1.0, [110.0, 164.8, 220.0, 277.2, 329.6]), (2.0, [98.0, 146.8, 196.0, 246.9, 392.0])] {
+        for (k, hz) in notes.into_iter().enumerate() { pluck(&mut out, at + 0.012 * k as f64, hz, 0.11); }
+    }
+    for (k, hz) in [329.6, 392.0, 440.0, 493.9, 587.3, 659.3].into_iter().enumerate() { pluck(&mut out, 3.0 + 0.16 * k as f64, hz, 0.24); }
+    out
+}
+
+/// How loud it is over all, as an ear weighs it: without the lows, a little more of the highs (ITU-R BS.1770).
+fn loudness(v: &[f32], rate: f32) -> f64 {
+    let (mut cut, at) = (crate::filter::Svf::default(), crate::filter::Tuning::flat(60.0, f64::from(rate)));
+    let (mut shelf, top) = (crate::filter::Svf::default(), crate::filter::Tuning::flat(1500.0, f64::from(rate)));
+    let sum: f64 = v.iter().map(|x| { let x = cut.high(&at, f64::from(*x)); let x = x + shelf.high(&top, x) * 0.585; x * x }).sum();
+    10.0 * (sum / v.len() as f64).max(1e-12).log10()
+}
+
+/// What every amplifier, cabinet and drive gives back, against what goes in: `trim` is made from this.
+#[test]
+#[ignore = "measures"]
+fn how_loud_the_amplifiers_are() {
+    let sound = guitar(RATE);
+    let plain = loudness(&sound, RATE);
+    for (what, id, names) in [("amp", "head", vec!["Clean", "Edge", "Crunch", "Lead", "High gain", "Bass"]), ("box", "box", vec!["Small", "Medium", "Large", "Bass"])] {
+        for name in names {
+            let set = [("room", "Off"), ("gate", "Off"), (id, name)];
+            let (out, _) = play(&mut made::<Pedals>(RATE, &set), &both(sound.clone()), None, 512);
+            println!("{what} {name:<10} {:+.1} dB", loudness(&out, RATE) - plain);
+        }
+    }
+    for kind in ["Push", "Warm", "Hard", "Fuzz"] {
+        let set = [("room", "Off"), ("gate", "Off"), ("amp", "Off"), ("cabinet", "Off"), ("drive", "On"), ("pedal", kind)];
+        let (out, _) = play(&mut made::<Pedals>(RATE, &set), &both(sound.clone()), None, 512);
+        println!("drive {kind:<8} {:+.1} dB", loudness(&out, RATE) - plain);
+    }
+}
+
+/// Another amplifier or pedal in the middle of a held note makes no click.
+#[test]
+fn an_amplifier_is_changed_without_a_click() {
+    for (id, from, to) in [("head", "Clean", "High gain"), ("box", "Small", "Bass"), ("pedal", "Push", "Fuzz"), ("amp", "On", "Off"), ("cabinet", "On", "Off"), ("drive", "Off", "On"), ("motion", "Off", "On"), ("gain", "0", "100")] {
+        let mut effect = made::<Pedals>(RATE, &[("room", "Off"), ("drive", if id == "pedal" { "On" } else { "Off" }), (id, from)]);
+        let sound = both(tone(110.0, 0.2, 48_000));
+        let highs = |v: &[f32]| { let (mut f, t) = (crate::filter::Steep::default(), crate::filter::Tuning::flat(9000.0, f64::from(RATE))); v.iter().map(|x| f.high(&t, f64::from(*x)).abs()).skip(2000).fold(0.0, f64::max) };
+        let (before, _) = play(&mut effect, &sound, None, 512);
+        effect.set(&with::<Pedals>(&[("room", "Off"), ("drive", if id == "pedal" || id == "drive" { "On" } else { "Off" }), (id, to)]), true);
+        let (turn, _) = play(&mut effect, &sound, None, 512);
+        let (after, _) = play(&mut effect, &sound, None, 512);
+        let still = highs(&before).max(highs(&after));
+        let whole: Vec<f32> = before[40_000..].iter().chain(&turn).copied().collect();
+        assert!(highs(&whole) < 2.0 * still + 0.004, "{id}: {} where it is {still} else", highs(&whole));
+    }
+}
+
+#[test]
+fn the_rigs_are_as_loud_as_each_other() {
+    let sound = guitar(RATE);
+    let levels: Vec<(&str, f64, f32)> = presets::PEDALS.iter().map(|(name, set)| {
+        let (l, _) = play(&mut made::<Pedals>(RATE, set), &both(sound.clone()), None, 512);
+        (*name, loudness(&l, RATE), l.iter().fold(0.0f32, |peak, x| peak.max(x.abs())))
+    }).collect();
+    let plain = levels[0].1;
+    if std::env::var_os("AQUILA_LEVELS").is_some() { for (name, level, peak) in &levels { println!("{name}\t{:.1}\t{peak:.2}", level - plain); } }
+    for (name, level, peak) in &levels { assert!((level - plain).abs() < 1.0 && *peak < 1.0, "{name}: {:+.1} dB, peak {peak:.2}", level - plain); }
+}
+
+#[test]
+fn a_guitar_comes_out_as_loud_at_every_rate() {
+    let level = |rate: f32| { let sound = guitar(rate); let (out, _) = play(&mut made::<Pedals>(rate, &[]), &both(sound), None, 512); loudness(&out, rate) };
+    let at = [44_100.0, 48_000.0, 96_000.0].map(level);
+    assert!(at.iter().all(|x| (x - at[1]).abs() < 0.5), "{at:.2?}");
+}
+
+#[test]
+fn an_amplifier_at_its_end_adds_only_what_belongs_there() {
+    // 1 kHz makes harmonics at every thousand; what lies between them was folded back.
+    for head in ["Clean", "Crunch", "High gain", "Bass"] {
+        let set = [("room", "Off"), ("gate", "Off"), ("cabinet", "Off"), ("head", head), ("gain", "100")];
+        let (out, _) = play(&mut made::<Pedals>(RATE, &set), &both(tone(1000.0, 0.5, 96_000)), None, 512);
+        let v = &out[48_000..96_000];
+        let first = level(v, 1000.0);
+        for hz in (1..90).map(|k| f64::from(k) * 250.0).filter(|hz| hz % 1000.0 != 0.0) { let off = db(level(v, hz) / first); assert!(off < -70.0, "{head}: {off:.1} dB at {hz} Hz"); }
+    }
+}
+
+#[test]
+fn the_pedals_are_silent_when_nobody_plays() {
+    for head in ["Clean", "High gain"] {
+        let mut effect = made::<Pedals>(RATE, &[("head", head), ("gain", "100"), ("drive", "On"), ("squeeze", "On"), ("echo", "On"), ("motion", "On")]);
+        let (out, _) = play(&mut effect, &both(vec![0.0; 24_000]), None, 512);
+        assert!(out.iter().all(|x| x.abs() < 1e-7), "{head}");
+        // What hums under the threshold does not pass the gate.
+        let (out, _) = play(&mut effect, &both(tone(50.0, 0.0008, 48_000)), None, 512);
+        assert!(rms(&out[24_000..]) < 1e-4, "{head}: {}", rms(&out[24_000..]));
+    }
+}
+
+#[test]
+fn the_tuner_names_the_string_and_mutes_it() {
+    for (hz, name) in [(82.41, "E"), (110.0, "A"), (146.83, "D"), (196.0, "G"), (246.94, "B"), (329.63, "E"), (41.2, "E"), (196.0 * 1.01, "G")] {
+        let mut effect = made::<Pedals>(RATE, &[("tuner", "On")]);
+        let window = <Pedals as Effect>::Window::default();
+        let sound: Vec<f32> = (0..48_000).map(|n| { let t = f64::from(n) / 48_000.0; (1..8).map(|k| (std::f64::consts::TAU * hz * f64::from(k) * t).sin() / f64::from(k)).sum::<f64>() as f32 * 0.1 }).collect();
+        let (mut l, mut r) = both(sound);
+        for (l, r) in l.chunks_mut(512).zip(r.chunks_mut(512)) { effect.process(l, r, None, Some(&window)); }
+        let (told, off) = window.told().unwrap_or(("nothing", 0.0));
+        let wanted = if hz == 196.0 * 1.01 { 17.2 } else { 0.0 };
+        assert!(told == name && (off - wanted).abs() < 2.5, "{hz} Hz: {told} {off:+.1}");
+        assert!(rms(&l[12_000..]) < 1e-4, "it plays on");
+    }
 }
 
 /// How much of one core each effect takes for a stereo track at 48 kHz: `cargo test -p aquila-fx load -- --ignored
@@ -888,6 +1015,8 @@ fn load() {
         println!("{:<14} {:5.2} %  {changes:?}", E::SPEC.name, started.elapsed().as_secs_f64() * 10.0);
     }
     of::<Denoise>(&[]);
+    of::<Pedals>(&[]);
+    of::<Pedals>(&[("head", "High gain"), ("drive", "On"), ("squeeze", "On"), ("motion", "On"), ("echo", "On")]);
     of::<Gate>(&[("low_cut", "100 Hz"), ("high_cut", "5 kHz")]);
     of::<BusComp>(&[("clip", "On")]);
     of::<Saturator>(&[]);

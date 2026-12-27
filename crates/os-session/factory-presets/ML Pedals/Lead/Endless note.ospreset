@@ -1,0 +1,10 @@
+OSPRESET 1
+plugin=ML Pedals	id=clap:org.aquila.ml-pedals	format=clap	body=params
+Amp type = 3
+Amp gain = 72
+Squeeze = 1
+Squeeze amount = 60
+Treble = 90
+Microphone = 50
+Room level = 24
+Amp level = 116

@@ -14,6 +14,7 @@ const SYNTH: &str = "synth synthesizer sintetizzatore synthétiseur sintetizador
 
 const WORDS: &[(&str, &str)] = &[
     // Dynamics
+    ("ML Pedals", "guitar amp amplifier cabinet cab pedalboard stompbox overdrive distortion fuzz tuner bass rig chitarra amplificatore cassa pedaliera pedali distorsore accordatore basso guitare ampli pédalier gitarre verstärker pedal guitarra amplificador"),
     ("ML Denoise", "noise suppressor reduction suppression denoiser remover hiss room fan air conditioner background hum clean ns1 togliere rumore soppressore fruscio ventola stanza sfondo pulire bruit souffle débruiteur rauschen entrauscher ruido supresor ruído supressor"),
     ("ML Gate", "noise gate expander ducker side chain sidechain porta rumore sibilo seuil bruit rauschen ruido puerta ruído"),
     ("ML Bus Comp", "glue vca mix bus drum bus master stereo side chain sidechain"),
@@ -142,7 +143,7 @@ mod tests {
         let technical = ["Lemon Peak Controller", "Lemon Formula Controller", "ML Audio Visualizer", "AudioVisualizer", "TIME-12"];
         assert!(unnamed.iter().all(|name| technical.contains(&name.as_str())), "{unnamed:?}");
         for (query, wanted) in [
-            ("compressor", "ML Bus Comp"), ("compressore", "ML LA2AA"), ("noise gate", "ML Gate"), ("noise suppressor", "ML Denoise"), ("togliere rumore", "ML Denoise"), ("fruscio", "ML Denoise"), ("tremolo", "ML Rotor"), ("riverbero", "ML Hall"),
+            ("compressor", "ML Bus Comp"), ("compressore", "ML LA2AA"), ("noise gate", "ML Gate"), ("noise suppressor", "ML Denoise"), ("togliere rumore", "ML Denoise"), ("fruscio", "ML Denoise"), ("guitar amp", "ML Pedals"), ("pedaliera", "ML Pedals"), ("accordatore", "ML Pedals"), ("tremolo", "ML Rotor"), ("riverbero", "ML Hall"),
             ("eco", "ML Delay"), ("distorsione", "ML Saturator"), ("sub", "ML Low End"), ("autotune", "ML Vocal Tune"), ("sibilanti", "ML De-Esser"),
             ("declipper", "ML Tesla"), ("égaliseur", "ML EQ"), ("stereo", "ML Width"),
         ] {

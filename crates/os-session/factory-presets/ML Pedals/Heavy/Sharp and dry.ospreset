@@ -1,0 +1,13 @@
+OSPRESET 1
+plugin=ML Pedals	id=clap:org.aquila.ml-pedals	format=clap	body=params
+Amp type = 4
+Amp gain = 42
+Drive = 1
+Drive type = 1
+Drive amount = 10
+Drive level = 180
+Gate threshold = 360
+Middle = 90
+Presence = 150
+Room = 0
+Amp level = 125

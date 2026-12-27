@@ -34,6 +34,7 @@ fn native()->&'static Images{
         ("ML Press", include_bytes!("../assets/plugin-picker/press_default.png") as &[u8]),
         ("ML Filter", include_bytes!("../assets/plugin-picker/pulp_default.png") as &[u8]),
         ("ML Tesla", include_bytes!("../assets/plugin-picker/tesla_empty.png") as &[u8]),
+        ("ML Pedals", include_bytes!("../assets/plugin-picker/pedals.png") as &[u8]),
         ("ML Denoise", include_bytes!("../assets/plugin-picker/denoise.png") as &[u8]),
         ("ML Gate", include_bytes!("../assets/plugin-picker/gate.png") as &[u8]),
         ("ML Bus Comp", include_bytes!("../assets/plugin-picker/bus_comp.png") as &[u8]),
