@@ -223,3 +223,43 @@ Bypass	Bypass	Bypass	Bypass	Bypass	Bypass	우회	バイパス	旁通
 + Add slot	+ Nouveau slot	+ Añadir ranura	+ Slot hinzufügen	+ Adicionar slot	+ Nuovo slot	+ 슬롯 추가	+ スロット追加	+ 添加插槽
 Collapse	Réduire	Contraer	Einklappen	Recolher	Comprimi	접기	折りたたむ	折叠
 Expand	Développer	Expandir	Ausklappen	Expandir	Espandi	펼치기	展開	展开
+Compare	Comparer	Comparar	Vergleichen	Comparar	Confronta	비교	比較	对比
+Match	Aligner	Ajustar	Abgleichen	Igualar	Abbina	맞추기	合わせる	匹配
+Curve	Courbe	Curva	Kurve	Curva	Curva	곡선	カーブ	曲线
+Amount	Quantité	Cantidad	Menge	Quantidade	Quantità	양	量	数量
+Balance	Équilibre	Equilibrio	Klangbalance	Equilíbrio	Bilanciamento	밸런스	バランス	平衡
+Width	Largeur	Anchura	Breite	Largura	Larghezza	폭	幅	宽度
+Loudness	Intensité	Sonoridad	Lautheit	Intensidade	Sonorità	라우드니스	ラウドネス	响度
+Minimum	Minimale	Mínima	Minimal	Mínima	Minima	최소	最小	最小
+Linear	Linéaire	Lineal	Lineare	Fase linear	Lineare	선형	リニア	线性
+Before	Avant	Antes	Vorher	Antes	Prima	앞	前	之前
+After	Après	Después	Nachher	Depois	Dopo	후	後	之后
+Phase	Phase	Fase	Phase	Fase	Fase	위상	位相	相位
+Reference	Référence	Referencia	Referenz	Referência	Riferimento	참조	リファレンス	参考
+Latency	Latence	Latencia	Latenz	Latência	Latenza	지연	レイテンシ	延迟
+samples	échantillons	muestras	Abtastwerte	amostras	campioni	샘플	サンプル	采样
+Load / relink…	Charger / relier…	Cargar / vincular…	Laden / verknüpfen…	Carregar / vincular…	Carica / collega…	불러오기 / 연결…	読み込み / 再リンク…	加载 / 重新链接…
+Clear	Effacer	Borrar	Leeren	Limpar	Svuota	지우기	クリア	清除
+Your mix	Votre mix	Tu mezcla	Dein Mix	Sua mixagem	Il tuo mix	내 믹스	あなたのミックス	你的混音
+A/B follows the DAW transport	A/B suit le transport du DAW	A/B sigue al transporte del DAW	A/B folgt dem DAW-Transport	A/B segue o transporte do DAW	A/B segue il trasporto della DAW	A/B는 DAW 재생을 따릅니다	A/B は DAW の再生に追従します	A/B 跟随 DAW 走带
+YOUR MIX	VOTRE MIX	TU MEZCLA	DEIN MIX	SUA MIXAGEM	IL TUO MIX	내 믹스	あなたのミックス	你的混音
+REFERENCE RAW	RÉFÉRENCE BRUTE	REFERENCIA PURA	REFERENZ ROH	REFERÊNCIA BRUTA	RIFERIMENTO GREZZO	참조 원본	リファレンス原本	原始参考
+MATCH GAIN	GAIN DE CORRESPONDANCE	GANANCIA DE AJUSTE	ABGLEICHVERSTÄRKUNG	GANHO DE IGUALAÇÃO	GUADAGNO DI CORRISPONDENZA	맞춤 게인	マッチゲイン	匹配增益
+Measuring…	Mesure…	Midiendo…	Messung…	Medindo…	Misura…	측정 중…	測定中…	测量中…
+Start is past the end of this reference. Reduce Start.	Le début dépasse la fin de cette référence. Réduisez Début.	El inicio está después del final de esta referencia. Reduce Inicio.	Der Start liegt hinter dem Ende dieser Referenz. Start verringern.	O início está além do fim desta referência. Reduza Início.	L’inizio supera la fine di questo riferimento. Riduci Inizio.	시작이 이 참조의 끝을 넘습니다. 시작을 줄이세요.	開始がこのリファレンスの終わりを超えています。開始を減らしてください。	起点超过此参考的结尾。请减小起点。
+Play your mix for at least 0.4 s to establish the level match.	Lisez votre mix au moins 0,4 s pour établir l’équilibre de niveau.	Reproduce tu mezcla al menos 0,4 s para establecer el ajuste de nivel.	Spiele deinen Mix mindestens 0,4 s, um den Pegelabgleich zu bestimmen.	Reproduza sua mixagem por pelo menos 0,4 s para estabelecer o ajuste de nível.	Riproduci il tuo mix per almeno 0,4 s per stabilire l’allineamento di livello.	레벨 맞춤을 정하려면 믹스를 0.4초 이상 재생하세요.	レベルを合わせるため、ミックスを 0.4 秒以上再生してください。	播放你的混音至少 0.4 秒以建立电平匹配。
+Use last on Master • loudness match freezes while listening to Reference	À placer en dernier sur Maître • l’alignement de volume se fige pendant l’écoute de Référence	Usar al final en Master • el ajuste de sonoridad se congela al escuchar Referencia	Zuletzt auf Master • Lautheitsabgleich friert beim Hören von Referenz ein	Use por último em Master • o ajuste de intensidade congela ao ouvir Referência	Usa per ultimo su Master • l’allineamento di loudness si blocca ascoltando Riferimento	마스터의 마지막에 사용 • 참조를 듣는 동안 라우드니스 맞춤이 고정됩니다	マスターの最後に使用 • リファレンス試聴中はラウドネス合わせが固定されます	最后用于主通道 • 试听参考时响度匹配会冻结
+Monitoring only: offline exports always keep your mix. Files stay linked.	Écoute seule : les exports hors ligne gardent toujours votre mix. Les fichiers restent liés.	Solo escucha: las exportaciones sin conexión siempre conservan tu mezcla. Los archivos siguen vinculados.	Nur Abhöre: Offline-Exporte behalten immer deinen Mix. Dateien bleiben verknüpft.	Somente monitoração: exportações offline sempre mantêm sua mixagem. Os arquivos permanecem vinculados.	Solo ascolto: le esportazioni offline mantengono sempre il tuo mix. I file restano collegati.	모니터링 전용: 오프라인 내보내기는 항상 믹스를 유지합니다. 파일은 연결된 채로 남습니다.	モニター専用：オフライン書き出しは常にミックスを保ちます。ファイルはリンクされたままです。	仅监听：离线导出始终保留你的混音。文件保持链接。
+Load a song, play your mix, then compare.	Chargez une chanson, lisez votre mix, puis comparez.	Carga una canción, reproduce tu mezcla y compara.	Lade einen Song, spiele deinen Mix und vergleiche.	Carregue uma música, reproduza sua mixagem e compare.	Carica una canzone, riproduci il tuo mix e confronta.	노래를 불러오고 믹스를 재생한 뒤 비교하세요.	曲を読み込み、ミックスを再生してから比較してください。	加载歌曲，播放你的混音，然后比较。
+Loading reference…	Chargement de la référence…	Cargando referencia…	Referenz wird geladen…	Carregando referência…	Caricamento riferimento…	참조 불러오는 중…	リファレンスを読み込み中…	正在加载参考…
+Ready. Reference gain is capped using source peaks (-1 dBFS target).	Prêt. Le gain de référence est plafonné selon les crêtes de la source (cible -1 dBFS).	Listo. La ganancia de referencia se limita con los picos de origen (objetivo -1 dBFS).	Bereit. Der Referenzpegel wird anhand der Quellspitzen begrenzt (Ziel -1 dBFS).	Pronto. O ganho de referência é limitado pelos picos da fonte (alvo -1 dBFS).	Pronto. Il guadagno di riferimento è limitato dai picchi della sorgente (obiettivo -1 dBFS).	준비됨. 참조 게인은 원본 피크로 제한됩니다(-1 dBFS 목표).	準備完了。リファレンスのゲインは元のピークで制限されます（目標 -1 dBFS）。	就绪。参考增益按源峰值限制（目标 -1 dBFS）。
+Missing file. Use Load / relink to locate the song.	Fichier manquant. Utilisez Charger / relier pour retrouver la chanson.	Falta el archivo. Usa Cargar / vincular para localizar la canción.	Datei fehlt. Mit Laden / verknüpfen den Song suchen.	Arquivo ausente. Use Carregar / vincular para localizar a música.	File mancante. Usa Carica / collega per trovare la canzone.	파일이 없습니다. 불러오기 / 연결로 노래를 찾으세요.	ファイルが見つかりません。読み込み / 再リンクで曲を探してください。	文件缺失。使用加载 / 重新链接来查找歌曲。
+Could not load reference:	Impossible de charger la référence :	No se pudo cargar la referencia:	Referenz konnte nicht geladen werden:	Não foi possível carregar a referência:	Impossibile caricare il riferimento:	참조를 불러오지 못했습니다:	リファレンスを読み込めませんでした：	无法加载参考：
+Reference file exceeds 256 MiB.	Le fichier de référence dépasse 256 Mio.	El archivo de referencia supera 256 MiB.	Die Referenzdatei überschreitet 256 MiB.	O arquivo de referência excede 256 MiB.	Il file di riferimento supera 256 MiB.	참조 파일이 256 MiB를 넘습니다.	リファレンスファイルが 256 MiB を超えています。	参考文件超过 256 MiB。
+Use audio between 8–192 kHz, up to 20 minutes.	Utilisez un audio de 8 à 192 kHz, jusqu’à 20 minutes.	Usa audio de 8 a 192 kHz, hasta 20 minutos.	Verwende Audio zwischen 8–192 kHz, bis 20 Minuten.	Use áudio entre 8–192 kHz, até 20 minutos.	Usa audio tra 8 e 192 kHz, fino a 20 minuti.	8–192 kHz 오디오를 20분까지 사용하세요.	8～192 kHz の音声を 20 分まで使用してください。	使用 8–192 kHz 的音频，最长 20 分钟。
+Reference contains invalid samples.	La référence contient des échantillons invalides.	La referencia contiene muestras no válidas.	Die Referenz enthält ungültige Samples.	A referência contém amostras inválidas.	Il riferimento contiene campioni non validi.	참조에 잘못된 샘플이 있습니다.	リファレンスに無効なサンプルが含まれています。	参考包含无效采样。
+The song is silent.	La chanson est silencieuse.	La canción está en silencio.	Der Song ist stumm.	A música está em silêncio.	La canzone è silenziosa.	노래가 무음입니다.	曲が無音です。	歌曲是静音的。
+The song is too short to measure.	La chanson est trop courte pour être mesurée.	La canción es demasiado corta para medirla.	Der Song ist zu kurz zum Messen.	A música é curta demais para ser medida.	La canzone è troppo corta per essere misurata.	노래가 너무 짧아 측정할 수 없습니다.	曲が短すぎて測定できません。	歌曲太短，无法测量。
+Load or relink reference song	Charger ou relier la chanson de référence	Cargar o vincular la canción de referencia	Referenzsong laden oder verknüpfen	Carregar ou vincular a música de referência	Carica o collega la canzone di riferimento	참조 노래 불러오기 또는 연결	リファレンス曲を読み込みまたは再リンク	加载或重新链接参考歌曲
+Ref trim	Correction réf.	Ajuste ref.	Ref-Pegel	Ajuste ref.	Correzione rif.	참조 트림	リファレンス調整	参考微调
+Level match	Équilibre de niveau	Ajuste de nivel	Pegelabgleich	Ajuste de nível	Allineamento di livello	레벨 맞춤	レベル合わせ	电平匹配

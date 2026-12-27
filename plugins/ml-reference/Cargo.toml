@@ -10,4 +10,14 @@ linked = []
 [dependencies]
 nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", default-features = false, features = ["vst3"] }
 ml-mix-core = { path = "../ml-mix-core" }
+ml-space-core = { path = "../ml-space-core" }
+lemon-small-fx = { path = "../lemon-small-fx" }
 os-plugkit = { path = "../../crates/os-plugkit" }
+os-ui = { path = "../../crates/os-ui" }
+os-theme = { path = "../../crates/os-theme" }
+os-engine = { path = "../../crates/os-engine" }
+os-dsp = { path = "../../crates/os-dsp" }
+rfd = "0.15"
+realfft = "3.5"
+ebur128 = { version = "0.1.11", default-features = false }
+serde_json = { version = "1", features = ["float_roundtrip"] }

@@ -13,6 +13,21 @@
 //!
 // spec: plugins/lemon-sampler.md §4 (edits apply at once, menus), plugins/lemon-parametric-eq-2.md, plugins/plugin-formats.md
 
+/// The host's translator, when this process is AQUILA: source text in, the interface language's word out.
+static TRANSLATOR: std::sync::OnceLock<fn(&str) -> String> = std::sync::OnceLock::new();
+
+/// Installs the host translator once at startup. Standalone plugin builds keep the source words.
+pub fn set_translator(translator: fn(&str) -> String) {
+    let _ = TRANSLATOR.set(translator);
+}
+
+/// A plug-in editor's visible text in the host's interface language, or the source text when standalone.
+pub fn text(source: &str) -> String {
+    TRANSLATOR
+        .get()
+        .map_or_else(|| source.to_owned(), |translate| translate(source))
+}
+
 pub mod levels;
 pub use os_paths::control_input;
 
