@@ -896,6 +896,66 @@ use crate::edit::playlist::{arr_mut};
         assert_eq!(clips(&app2.state.session).len(), 0);
     }
 
+    /// Reset empty tracks clears loose empty rows but keeps folders, group members, comps, frozen, locked,
+    /// audio-mode, attached and instrument-bound rows.
+    #[test]
+    fn reset_empty_tracks_keeps_folders_and_protected_rows() {
+        let mut app = app();
+        arr_mut(&mut app.state.session).clips.clear();
+        let number = app.state.session.project.arrangement().unwrap().number;
+        app.state.session.project.instrument_lanes = vec![(0, number, 6, 1)];
+        {
+            let arr = arr_mut(&mut app.state.session);
+            for i in 0..8 {
+                arr.tracks[i].folder = false;
+                arr.tracks[i].grouped = false;
+                arr.tracks[i].comp = None;
+                arr.tracks[i].frozen = None;
+                arr.tracks[i].locked = false;
+                arr.tracks[i].attached_mixer = None;
+                arr.tracks[i].mode = os_model::PlaylistTrackMode::Legacy;
+                arr.tracks[i].name = None;
+                arr.tracks[i].color = None;
+            }
+            arr.tracks[0].name = Some("Drums".into());
+            arr.tracks[0].folder = true;
+            arr.tracks[0].color = Some(os_model::Rgb::new(1, 2, 3));
+            arr.tracks[1].name = Some("Kick".into());
+            arr.tracks[1].grouped = true;
+            arr.tracks[2].name = Some("Snare".into());
+            arr.tracks[2].grouped = true;
+            arr.tracks[3].name = Some("Hat".into());
+            arr.tracks[3].grouped = true;
+            arr.tracks[4].name = Some("Rec".into());
+            arr.tracks[4].mode = os_model::PlaylistTrackMode::Audio;
+            arr.tracks[4].attached_mixer = Some(1);
+            arr.tracks[5].name = Some("Empty".into());
+            arr.tracks[6].name = Some("Bound".into());
+        }
+        {
+            let arr = arr_mut(&mut app.state.session);
+            arr.clips = vec![
+                Clip::new(0, 384, 1, ClipSource::Pattern(1)),
+                Clip::new(0, 384, 3, ClipSource::Pattern(1)),
+            ];
+        }
+        run(&mut app, crate::playlist::Cmd::ResetEmptyTracks);
+        let info = |i: u16| track_info(&app.state.session, i).unwrap();
+        assert_eq!(info(0).name.as_deref(), Some("Drums"));
+        assert!(info(0).folder);
+        assert_eq!(info(0).color, Some(os_model::Rgb::new(1, 2, 3)));
+        assert_eq!(info(2).name.as_deref(), Some("Snare"));
+        assert!(info(2).grouped);
+        assert_eq!(crate::playlist::group_track(&app.state, 1), Some(0));
+        assert_eq!(crate::playlist::group_track(&app.state, 2), Some(0));
+        assert_eq!(crate::playlist::group_track(&app.state, 3), Some(0));
+        assert_eq!(info(4).name.as_deref(), Some("Rec"));
+        assert_eq!(info(4).mode, os_model::PlaylistTrackMode::Audio);
+        assert_eq!(info(4).attached_mixer, Some(1));
+        assert_eq!(info(6).name.as_deref(), Some("Bound"));
+        assert_eq!(info(5).name, None);
+    }
+
     /// The ▸ menu's Collapse all / Expand all grouped tracks set every group; undo puts them back.
     #[test]
     fn collapse_and_expand_all() {

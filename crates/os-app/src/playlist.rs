@@ -9992,10 +9992,31 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
         Cmd::ResetEmptyTracks => {
             snapshot(s);
             let used: Vec<u16> = clips(s).iter().map(|c| c.track).collect();
-            for (k, tr) in arr_mut(s).tracks.iter_mut().enumerate() {
-                if !used.contains(&(k as u16)) {
+            let number = s.project.arrangement().map_or(0, |a| a.number);
+            let bound: Vec<u16> = s.project.instrument_lanes.iter().filter(|v| v.1 == number).map(|v| v.2).collect();
+            let len = s.project.arrangement().map_or(0, |a| a.tracks.len());
+            let skip: Vec<bool> = (0..len).map(|k| {
+                let row = k as u16;
+                track_info(s, row).is_some_and(|tr| {
+                    tr.folder || tr.grouped || tr.comp.is_some() || tr.frozen.is_some() || tr.locked
+                        || tr.attached_mixer.is_some() || tr.mode != os_model::PlaylistTrackMode::Legacy
+                        || is_group_track(s, row) || bound.contains(&row)
+                })
+            }).collect();
+            let mut changed = false;
+            {
+                let arr = arr_mut(s);
+                for (k, tr) in arr.tracks.iter_mut().enumerate() {
+                    let row = k as u16;
+                    if used.contains(&row) || skip.get(k).copied().unwrap_or(true) {
+                        continue;
+                    }
                     *tr = PlaylistTrack::new(tr.number);
+                    changed = true;
                 }
+            }
+            if !changed {
+                crate::history::unrecord(s);
             }
             s.piano.dirty = true;
             None
