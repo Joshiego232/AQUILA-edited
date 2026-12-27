@@ -193,7 +193,7 @@ pub(crate) fn paint(ui: &mut Ui, tips: &Tips, s: &State) {
     let language = Language::current();
     if let Some(note) = &tips.note {
         let font = Font::new(14);
-        let text = lines(ui, font, language.text(&note.text), 520.0, 4);
+        let text = lines(ui, font, &language.message(&note.text), 520.0, 4);
         let sign = if note.grave { 24.0 } else { 0.0 };
         let btn_label = note.file.as_ref().map(|_| language.text(reveal_label()));
         let btn_font = Font::new(12).bold();
@@ -228,7 +228,7 @@ pub(crate) fn paint(ui: &mut Ui, tips: &Tips, s: &State) {
         }
     }
     if let Some(tag) = &tips.tag {
-        let words = crate::views::popup::sentence(language.text(&tag.text)).into_owned();
+        let words = crate::views::popup::sentence(&language.message(&tag.text)).into_owned();
         let text = lines(ui, FONT, &words, WIDTH, 5);
         let w = text.iter().map(|line| ui.c.text_width(FONT, line)).fold(0.0, f32::max).ceil() + 14.0;
         let h = text.len() as f32 * LINE + 7.0;
@@ -314,5 +314,21 @@ mod tests {
         app.mouse_move(start.cx(), start.cy());
         demo(&mut app);
         assert!(app.tips.tag.is_some(), "another one says what it does");
+    }
+
+    #[test]
+    fn formatted_note_uses_translated_template_in_studio() {
+        let (mut app, mut canvas) = studio();
+        let prev = crate::prefs::index(&crate::prefs::INTERFACE_LANGUAGE);
+        crate::prefs::set_choice(&crate::prefs::INTERFACE_LANGUAGE, 5);
+        app.state.message = Some("System: not available yet".into());
+        tick(&mut app);
+        app.paint(&mut canvas, None);
+        if let Ok(out) = std::env::var("AQUILA_P8_SHOT") {
+            let _ = std::fs::create_dir_all(&out);
+            canvas.pixmap.save_png(std::path::Path::new(&out).join("note.png")).unwrap();
+        }
+        assert_eq!(Language::current().message("System: not available yet").as_ref(), "System: non ancora disponibile");
+        crate::prefs::set_choice(&crate::prefs::INTERFACE_LANGUAGE, prev);
     }
 }

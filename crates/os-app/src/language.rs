@@ -356,6 +356,21 @@ impl Language {
         };
         translations.get(self.0 - 1).copied().unwrap_or(source)
     }
+
+    /// Translates a finished sentence, falling back to `{}` / `{name}` message templates when no exact entry matches.
+    pub fn message<'a>(self, source: &'a str) -> std::borrow::Cow<'a, str> {
+        if self.english() {
+            return std::borrow::Cow::Borrowed(source);
+        }
+        let exact = self.text(source);
+        if exact != source {
+            return std::borrow::Cow::Borrowed(exact);
+        }
+        match catalog::format(self.0, source) {
+            Some(text) => std::borrow::Cow::Owned(text),
+            None => std::borrow::Cow::Borrowed(source),
+        }
+    }
 }
 
 /// For the developers (`--features shots`): with `AQUILA_WORDS` set, each phrase that has no Italian yet, once.
@@ -460,5 +475,17 @@ mod deeper_tests {
         assert_eq!(choice_for_locales(["zh-TW", "fr-FR"]), 1);
         assert_eq!(choice_for_locales(["pl-PL", "nl-NL"]), 0);
         assert_eq!(choice_for_locales(std::iter::empty::<&str>()), 0);
+    }
+
+    #[test]
+    fn formatted_messages_match_translated_templates() {
+        let italian = Language(catalog::ITALIAN);
+        assert_eq!(italian.message("System: not available yet").as_ref(), "System: non ancora disponibile");
+        assert_eq!(italian.message("Backup failed: disk full").as_ref(), "Backup fallito: disk full");
+        assert_eq!(italian.message("Could not open song.flp: permission denied").as_ref(), "Impossibile aprire song.flp: permission denied");
+        assert_eq!(italian.message("Audio input: USB Mic").as_ref(), "Ingresso audio: USB Mic");
+        assert_eq!(italian.message("Skin: Studio").as_ref(), "Skin: Studio");
+        assert_eq!(italian.message("My Project 01").as_ref(), "My Project 01");
+        assert_eq!(Language(0).message("Backup failed: disk full").as_ref(), "Backup failed: disk full");
     }
 }
