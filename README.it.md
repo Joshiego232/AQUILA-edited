@@ -18,8 +18,11 @@
   <a href="#strumenti-ed-effetti-inclusi">Strumenti ed effetti</a> ·
   <a href="#compilazione-dai-sorgenti">Compilazione</a> ·
   <a href="#scorciatoie-da-tastiera">Scorciatoie</a> ·
-  <a href="#crediti-e-licenza">Crediti</a> ·
-  <a href="https://ko-fi.com/adelajdo">Sostieni AQUILA</a>
+  <a href="#crediti-e-licenza">Crediti</a>
+</p>
+
+<p align="center">
+  <a href="https://ko-fi.com/adelajdo"><img src="docs/assets/aquila/ko-fi-it.png" height="44" alt="Sostieni AQUILA su Ko-fi"></a>
 </p>
 
 ![Un brano in AQUILA: tracce e regioni, l'ispettore con il channel strip della voce e la barra con riproduzione e tempo](docs/assets/aquila/arrangement.png)
@@ -50,6 +53,10 @@ codesign --force --deep --sign - "/Applications/AQUILA.app"
 Così puoi provare le build senza un certificato Developer ID. Non sostituisce la firma e la notarizzazione che servono per distribuire senza avvisi.
 
 AQUILA non si aggiorna da sola. **Aiuto ▸ Aggiornamenti** apre la pagina delle release, dove vengono pubblicate le nuove versioni.
+
+<a href="https://ko-fi.com/adelajdo"><img src="docs/assets/aquila/support-it.png" alt="Sostieni AQUILA: lascia una mancia su Ko-fi"></a>
+
+Le mance pagano gli strumenti con cui AQUILA viene sviluppata. Vanno allo sviluppo di AQUILA, non agli autori di ML Studio e Lemon Studio.
 
 ## Novità di questa versione
 
@@ -288,10 +295,6 @@ Dove hanno costruito la stessa cosa in modo diverso, AQUILA ne ha scelta una:
 - Il mix multi-core, i contenitori di plug-in, la modalità performance, l'event editor e il control plane di Lemon Studio sono inclusi.
 - I progetti si salvano come `.lmn`. I file `.lemon` e `.mls` si aprono e mantengono il proprio formato quando li salvi nello stesso file.
 - Quello che richiede il server di ML Studio, come i suoi caricamenti della community, non è in AQUILA.
-
-## Sostieni AQUILA
-
-AQUILA è gratis e resta gratis. Se ti aiuta a fare musica, puoi [lasciare una mancia su Ko-fi](https://ko-fi.com/adelajdo): paga gli strumenti con cui AQUILA viene sviluppata. Le mance vanno allo sviluppo di AQUILA, non agli autori di ML Studio e Lemon Studio.
 
 ## Crediti e licenza
 
