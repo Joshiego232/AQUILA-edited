@@ -1,4 +1,7 @@
+# Copyright (C) 2026 AQUILA contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
+# This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
+
 """Runs every test of the workspace, as CI does.
 
 A busy runner can make a test with a time limit fall. When no more than three tests fell, each of them runs once more,

@@ -79,15 +79,17 @@ pub fn add_timer(period: Duration, call: impl FnMut() + 'static) -> Token {
     t
 }
 
-/// Removes a descriptor or timer; whether it was registered.
+/// Removes a descriptor or timer; whether it was registered. A plugin that goes as its thread ends comes here when the
+/// list is already gone, and the program stopped with an error as it closed.
 pub fn remove(token: Token) -> bool {
-    LOOP.with(|l| {
+    LOOP.try_with(|l| {
         let mut l = l.borrow_mut();
         let before = l.fds.len() + l.timers.len();
         l.fds.retain(|f| f.token != token);
         l.timers.retain(|t| t.token != token);
         before != l.fds.len() + l.timers.len()
     })
+    .unwrap_or(false)
 }
 
 /// Anything registered: the app ticks at frame rate while it is, so editors stay responsive.
@@ -232,5 +234,26 @@ mod tests {
             libc::close(r);
             libc::close(w);
         }
+    }
+
+    /// Thread-locals go last made first: what was there before the list outlives it, as the retired plugins do.
+    #[test]
+    fn a_timer_can_be_removed_as_its_thread_ends() {
+        struct Last(Cell<Token>);
+        impl Drop for Last {
+            fn drop(&mut self) {
+                remove(self.0.get());
+            }
+        }
+        thread_local! {
+            static LAST: Last = const { Last(Cell::new(0)) };
+        }
+        std::thread::spawn(|| {
+            LAST.with(|last| last.0.set(0));
+            let token = add_timer(Duration::from_secs(60), || ());
+            LAST.with(|last| last.0.set(token));
+        })
+        .join()
+        .unwrap();
     }
 }
