@@ -14,6 +14,152 @@ mod catalog;
 
 pub const VISIBILITY: &str = "visible_interface-language";
 
+/// Maps a BCP 47 or POSIX locale tag (for example `it-IT` or `pt_BR.UTF-8`) to its index in
+/// `INTERFACE_LANGUAGE.choices` when supported.
+pub fn choice_for_locale(tag: &str) -> Option<usize> {
+    let base = tag.split(['.', '@']).next().unwrap_or(tag).trim();
+    if base.is_empty() {
+        return None;
+    }
+    let normalized = base.replace('_', "-").to_ascii_lowercase();
+    let mut parts = normalized.split('-');
+    let lang = parts.next()?;
+    let rest: Vec<&str> = parts.collect();
+    match lang {
+        "en" => Some(0),
+        "fr" => Some(1),
+        "es" => Some(2),
+        "de" => Some(3),
+        "pt" => Some(4),
+        "it" => Some(5),
+        "ko" => Some(6),
+        "ja" => Some(7),
+        // The bundled Chinese translation is Simplified Chinese only.
+        "zh" if !rest.iter().any(|p| matches!(*p, "hant" | "tw" | "hk" | "mo")) => Some(8),
+        "ru" => Some(9),
+        _ => None,
+    }
+}
+
+/// First supported interface language among `tags` in preference order, else English (`0`).
+pub fn choice_for_locales<'a>(tags: impl IntoIterator<Item = &'a str>) -> usize {
+    tags.into_iter().find_map(choice_for_locale).unwrap_or(0)
+}
+
+/// Preferred UI languages reported by the operating system.
+pub fn system_locales() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let locales = macos_preferred_languages();
+        if !locales.is_empty() {
+            return locales;
+        }
+    }
+    #[cfg(windows)]
+    {
+        let locales = windows_preferred_languages();
+        if !locales.is_empty() {
+            return locales;
+        }
+    }
+    env_locales()
+}
+
+fn env_locales() -> Vec<String> {
+    let primary = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .find_map(|key| std::env::var(key).ok().filter(|v| !v.is_empty()));
+    let is_posix = primary.as_deref().is_some_and(|v| {
+        let base = v.split(['.', '@']).next().unwrap_or(v);
+        base == "C" || base == "POSIX"
+    });
+    let mut out = Vec::new();
+    if !is_posix && let Ok(list) = std::env::var("LANGUAGE") {
+        out.extend(list.split(':').filter(|s| !s.is_empty()).map(str::to_owned));
+    }
+    if let Some(locale) = primary {
+        out.push(locale);
+    }
+    out
+}
+
+#[cfg(target_os = "macos")]
+fn macos_preferred_languages() -> Vec<String> {
+    use std::ffi::{c_char, c_void};
+    type CFTypeRef = *const c_void;
+    type CFArrayRef = *const c_void;
+    type CFStringRef = *const c_void;
+    type CFIndex = isize;
+    const UTF8: u32 = 0x0800_0100;
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFLocaleCopyPreferredLanguages() -> CFArrayRef;
+        fn CFArrayGetCount(array: CFArrayRef) -> CFIndex;
+        fn CFArrayGetValueAtIndex(array: CFArrayRef, idx: CFIndex) -> CFTypeRef;
+        fn CFGetTypeID(cf: CFTypeRef) -> usize;
+        fn CFStringGetTypeID() -> usize;
+        fn CFStringGetLength(string: CFStringRef) -> CFIndex;
+        fn CFStringGetMaximumSizeForEncoding(length: CFIndex, encoding: u32) -> CFIndex;
+        fn CFStringGetCString(string: CFStringRef, buffer: *mut c_char, buffer_size: CFIndex, encoding: u32) -> u8;
+        fn CFRelease(cf: CFTypeRef);
+    }
+    // SAFETY: Core Foundation returns an owned array released before returning; each element is verified to be a
+    // CFString before copying its UTF-8 bytes into a sized buffer.
+    unsafe {
+        let array = CFLocaleCopyPreferredLanguages();
+        if array.is_null() {
+            return Vec::new();
+        }
+        let string_type = CFStringGetTypeID();
+        let count = CFArrayGetCount(array);
+        let mut out = Vec::new();
+        for idx in 0..count {
+            let item = CFArrayGetValueAtIndex(array, idx);
+            if item.is_null() || CFGetTypeID(item) != string_type {
+                continue;
+            }
+            let len = CFStringGetLength(item);
+            let max = CFStringGetMaximumSizeForEncoding(len, UTF8).saturating_add(1);
+            if max <= 0 {
+                continue;
+            }
+            let mut buf = vec![0u8; max as usize];
+            if CFStringGetCString(item, buf.as_mut_ptr().cast(), max, UTF8) != 0 {
+                let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+                if let Ok(tag) = std::str::from_utf8(&buf[..end]) && !tag.is_empty() {
+                    out.push(tag.to_owned());
+                }
+            }
+        }
+        CFRelease(array);
+        out
+    }
+}
+
+#[cfg(windows)]
+fn windows_preferred_languages() -> Vec<String> {
+    const MUI_LANGUAGE_NAME: u32 = 0x8;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetUserPreferredUILanguages(flags: u32, num_languages: *mut u32, buffer: *mut u16, buffer_len: *mut u32) -> i32;
+    }
+    // SAFETY: Two-step Win32 query: first call retrieves the UTF-16 multi-string length, second fills the allocated buffer.
+    unsafe {
+        let (mut count, mut len) = (0u32, 0u32);
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, std::ptr::null_mut(), &mut len) == 0 || len == 0 {
+            return Vec::new();
+        }
+        let mut buf = vec![0u16; len as usize];
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, buf.as_mut_ptr(), &mut len) == 0 {
+            return Vec::new();
+        }
+        buf.split(|&u| u == 0)
+            .filter(|s| !s.is_empty())
+            .map(String::from_utf16_lossy)
+            .collect()
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Language(usize);
 
@@ -210,6 +356,21 @@ impl Language {
         };
         translations.get(self.0 - 1).copied().unwrap_or(source)
     }
+
+    /// Translates a finished sentence, falling back to `{}` / `{name}` message templates when no exact entry matches.
+    pub fn message<'a>(self, source: &'a str) -> std::borrow::Cow<'a, str> {
+        if self.english() {
+            return std::borrow::Cow::Borrowed(source);
+        }
+        let exact = self.text(source);
+        if exact != source {
+            return std::borrow::Cow::Borrowed(exact);
+        }
+        match catalog::format(self.0, source) {
+            Some(text) => std::borrow::Cow::Owned(text),
+            None => std::borrow::Cow::Borrowed(source),
+        }
+    }
 }
 
 /// For the developers (`--features shots`): with `AQUILA_WORDS` set, each phrase that has no Italian yet, once.
@@ -278,7 +439,6 @@ mod deeper_tests {
         assert_eq!(Language(0).text("Remove collection"), "Remove collection");
     }
 
-    /// Not GATE, DRIVE, Slot and the like: those are said in English at every mixing desk.
     #[test]
     fn reference_match_words_translate_in_every_interface_language() {
         for words in [
@@ -301,6 +461,7 @@ mod deeper_tests {
         }
     }
 
+    /// Not GATE, DRIVE, Slot and the like: those are said in English at every mixing desk.
     #[test]
     fn modern_mixer_words_translate_in_every_interface_language() {
         for words in [
@@ -320,5 +481,55 @@ mod deeper_tests {
                 "missing translation for {words}"
             );
         }
+    }
+
+    #[test]
+    fn system_locale_maps_supported_languages_in_preference_order() {
+        for (tag, expected) in [
+            ("en-US", Some(0)),
+            ("en_GB.UTF-8", Some(0)),
+            ("fr-FR", Some(1)),
+            ("fr_CA@euro", Some(1)),
+            ("es-ES", Some(2)),
+            ("es-419", Some(2)),
+            ("de-DE", Some(3)),
+            ("pt-BR", Some(4)),
+            ("pt_PT", Some(4)),
+            ("it-IT", Some(5)),
+            ("it_CH.UTF-8", Some(5)),
+            ("ko-KR", Some(6)),
+            ("ja-JP", Some(7)),
+            ("zh-CN", Some(8)),
+            ("zh-Hans-CN", Some(8)),
+            ("zh-SG", Some(8)),
+            ("zh", Some(8)),
+            ("zh-TW", None),
+            ("zh-HK", None),
+            ("zh-Hant", None),
+            ("ru-RU", Some(9)),
+            ("pl-PL", None),
+            ("C", None),
+            ("POSIX", None),
+            ("", None),
+        ] {
+            assert_eq!(choice_for_locale(tag), expected, "locale {tag}");
+        }
+        assert_eq!(choice_for_locales(["pl-PL", "it-IT", "en-US"]), 5);
+        assert_eq!(choice_for_locales(["en-US", "it-IT"]), 0);
+        assert_eq!(choice_for_locales(["zh-TW", "fr-FR"]), 1);
+        assert_eq!(choice_for_locales(["pl-PL", "nl-NL"]), 0);
+        assert_eq!(choice_for_locales(std::iter::empty::<&str>()), 0);
+    }
+
+    #[test]
+    fn formatted_messages_match_translated_templates() {
+        let italian = Language(catalog::ITALIAN);
+        assert_eq!(italian.message("System: not available yet").as_ref(), "System: non ancora disponibile");
+        assert_eq!(italian.message("Backup failed: disk full").as_ref(), "Backup fallito: disk full");
+        assert_eq!(italian.message("Could not open song.flp: permission denied").as_ref(), "Impossibile aprire song.flp: permission denied");
+        assert_eq!(italian.message("Audio input: USB Mic").as_ref(), "Ingresso audio: USB Mic");
+        assert_eq!(italian.message("Skin: Studio").as_ref(), "Skin: Studio");
+        assert_eq!(italian.message("My Project 01").as_ref(), "My Project 01");
+        assert_eq!(Language(0).message("Backup failed: disk full").as_ref(), "Backup failed: disk full");
     }
 }

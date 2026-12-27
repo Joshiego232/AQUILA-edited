@@ -723,6 +723,23 @@ fn ch_index(s: &State, r: usize) -> Option<u16> {
     s.project.channels.get(r).map(|c| c.index)
 }
 
+/// The three core pads of ML Drums shown as separate step-sequencer rows in the Studio skin (default kit MIDI keys:
+/// 36 = Kick, 37 = Snare, 38 = Hat; legacy 60..=62 also trigger those pads).
+pub const DRUM_PADS: [(u16, &str); 3] = [(36, "Kick"), (37, "Snare"), (38, "Hat")];
+
+pub(crate) fn is_drum_kit(s: &State, r: usize) -> bool {
+    s.project.channels.get(r).is_some_and(|c| c.plugin.as_deref() == Some("ML Drums"))
+}
+
+pub(crate) fn pad_matches(note_key: u16, pad_key: u16) -> bool {
+    note_key == pad_key || (matches!(pad_key, 36..=38) && note_key == pad_key + 24)
+}
+
+/// Whether step `k` of channel `ch` has a note for drum pad `key`.
+pub fn step_on_key(notes: &[Note], ch: u16, k: u32, ps: u32, key: u16) -> bool {
+    notes.iter().any(|n| n.channel == ch && n.position / ps == k && !n.muted() && pad_matches(n.key, key))
+}
+
 /// Whether step `k` of channel `ch` has a note (a note anywhere inside the step counts); a muted note, which a removed
 /// step leaves with Mute removed steps on, does not.
 pub fn step_on(notes: &[Note], ch: u16, k: u32, ps: u32) -> bool {
@@ -819,6 +836,43 @@ pub fn snapshot(s: &mut State) {
     crate::history::record(s, crate::history::STEP_SEQ_EDIT, snap);
     s.session.history.set_run(crate::history::Run::Steps);
     s.rack.paint_at = Some(s.session.history.changes());
+}
+
+/// Turn step `k` of row `r` on or off for a specific MIDI `key` (drum-kit pad rows).
+pub fn set_step_key(s: &mut State, r: usize, k: u32, on: bool, key: u16) {
+    let Some(ch) = ch_index(s, r) else { return };
+    if s.rack.paint_at != Some(s.session.history.changes()) {
+        snapshot(s);
+    }
+    let ps = per_step(s);
+    let n = s.pattern.max(1);
+    let mute = s.rack.opts.contains(MUTE_REMOVED);
+    let id = s.session.control.fresh_note();
+    let p = crate::patterns::pat_mut(s, n);
+    let has = step_on_key(&p.notes, ch, k, ps, key);
+    let at = |x: &Note| x.channel == ch && x.position / ps == k && pad_matches(x.key, key);
+    if on && !has {
+        if p.notes.iter().any(at) {
+            p.notes.iter_mut().filter(|x| at(x)).for_each(|x| x.set_muted(false));
+        } else {
+            p.notes.push(Note { id, key, ..Note::step(ch, k * ps) });
+            p.notes.sort_by_key(|x| (x.position, x.channel, x.key));
+        }
+    } else if !on && has {
+        if mute {
+            p.notes.iter_mut().filter(|x| at(x)).for_each(|x| x.set_muted(true));
+        } else {
+            p.notes.retain(|x| !at(x));
+        }
+    }
+    s.piano.dirty = true;
+}
+
+/// Toggle step `k` of row `r` for drum pad `key`; returns its new state.
+pub fn toggle_step_key(s: &mut State, r: usize, k: u32, key: u16) -> bool {
+    let on = !ch_index(s, r).is_some_and(|ch| s.project.pattern(s.pattern).is_some_and(|p| step_on_key(&p.notes, ch, k, per_step(s), key)));
+    set_step_key(s, r, k, on, key);
+    on
 }
 
 /// Toggle step `k` of row `r`; returns its new state (§9).

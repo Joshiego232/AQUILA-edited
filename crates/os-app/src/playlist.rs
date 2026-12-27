@@ -2791,6 +2791,13 @@ fn remove(s: &mut State, idx: Vec<usize>) {
     s.piano.dirty = true;
 }
 
+const SELECT_CLIP_FIRST: &str = "Select a clip first";
+
+/// First arrangement tool for a fresh profile: the pointer in Studio, the brush in the other looks.
+pub(crate) fn default_tool(design: os_theme::design::Design) -> PlTool {
+    if design == os_theme::design::Design::Lemon { PlTool::Select } else { PlTool::Paint }
+}
+
 /// Clips an edit applies to: the selection, else all.
 pub fn targets(s: &State) -> Vec<usize> {
     if s.playlist.sel.is_empty() { (0..clips(s).len()).collect() } else { compound::linked_selection(s, s.playlist.sel.clone()) }
@@ -3368,8 +3375,11 @@ pub fn with_edges(s: &State, g: &PGeom, c: &Clip, left: f32, right: f32) -> Clip
     drawn
 }
 
-/// Ctrl+B: duplicate the selection (or all clips) right after itself, or by the time selection's length.
+/// Ctrl+B: duplicate the selection right after itself, or by the time selection's length.
 pub fn duplicate(s: &mut State) {
+    if s.playlist.sel.is_empty() {
+        return;
+    }
     let idx = copy_indices(s, targets(s));
     let cs: Vec<Clip> = idx.iter().filter_map(|&i| clips(s).get(i).cloned()).collect();
     let (Some(a), Some(b)) = (cs.iter().map(|c| c.position).min(), cs.iter().map(Clip::end).max()) else { return };
@@ -4309,7 +4319,9 @@ pub fn drop_audio_clip(s: &mut State, path: &str, from: u16, tick: u32) -> Resul
 
 fn empty_audio_lane_insert(s: &State, row: u16) -> Option<(u16, bool)> {
     use os_model::PlaylistTrackMode;
-    if !crate::attached_mixer::active(s) || !crate::prefs::check(&crate::prefs::ATTACHED_DROPS)
+    let attached = crate::attached_mixer::active(s);
+    if !(attached || s.studio)
+        || (attached && !crate::prefs::check(&crate::prefs::ATTACHED_DROPS))
         || !crate::prefs::check(&crate::prefs::ROUTE_RACK_SAMPLES)
         || track_info(s, row).is_some_and(|track| {
             track.mode != PlaylistTrackMode::Legacy
@@ -4326,6 +4338,9 @@ fn empty_audio_lane_insert(s: &State, row: u16) -> Option<(u16, bool)> {
     }
     if let Some(insert) = crate::attached_mixer::owner(s, row) {
         return crate::sample_route::unused(s, insert).then_some((insert, false));
+    }
+    if s.studio && !attached {
+        return crate::sample_route::available_insert(s);
     }
     None
 }
@@ -4634,10 +4649,15 @@ fn place_loaded_audio(
     if let Some(route) = route {
         let lane_name = track_info(s, track).and_then(|lane| lane.name.clone())
             .filter(|name| !name.is_empty()).unwrap_or(name);
-        let insert_name = crate::prefs::check(&crate::prefs::ATTACHED_NAMES).then(|| lane_name.clone());
+        let insert_name = (crate::prefs::check(&crate::prefs::ATTACHED_NAMES) || (s.studio && !crate::attached_mixer::active(s)))
+            .then(|| lane_name.clone());
         crate::sample_route::assign(s, row, route, insert_name);
         // An automatic drop uses the current preference. Only an explicit Audio track
         // should keep routing future drops to this insert after detaching.
+        if s.studio && !crate::attached_mixer::active(s) {
+            crate::attached_mixer::bind(s, track, route.0);
+            s.selected_mixer = route.0;
+        }
         arr_mut(s).tracks[usize::from(track)].name = Some(lane_name);
     }
     if let Some(beats) = fit { crate::loop_fit::set_fitted_time(&mut s.project.channels[row].sound, beats); }
@@ -6408,7 +6428,7 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
         }
     }
 
-    if tool == PlTool::Select && !right {
+    if tool == PlTool::Select && !right && !(s.studio && hit.is_some()) {
         s.playlist.sel = hit.map_or_else(Vec::new, |i| with_groups(s, vec![i]));
         if let Some(i) = hit {
             let clip = clips(s)[i].clone();
@@ -6655,11 +6675,7 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
                 s.playlist.picker = source_kind(s, c.source);
                 set_brush(s, c.clone());
                 if !was_selected {
-                    s.playlist.sel = if tool == PlTool::Select || grouped || matches!(c.source, ClipSource::Pattern(_)) {
-                        group.clone()
-                    } else {
-                        Vec::new()
-                    };
+                    s.playlist.sel = group.clone();
                 }
                 // The clicked clip first.
                 group.retain(|&j| j != i);
@@ -8935,6 +8951,9 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             None
         }
         Cmd::Duplicate => {
+            if s.playlist.sel.is_empty() {
+                return Some(SELECT_CLIP_FIRST.into());
+            }
             duplicate(s);
             None
         }
@@ -8946,6 +8965,9 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             None
         }
         Cmd::ShiftTime(d) => {
+            if s.playlist.sel.is_empty() {
+                return Some(SELECT_CLIP_FIRST.into());
+            }
             let idx = targets(s);
             if indices_position_locked(s, &idx) { return Some(CLIP_LOCK_MESSAGE.into()); }
             snapshot(s);
@@ -8972,6 +8994,8 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
                 if let Some(to) = crate::attached_mixer::adjacent_lane(s, row, d) {
                     crate::attached_mixer::move_lane(s, row, to);
                 }
+            } else if s.playlist.sel.is_empty() {
+                return Some(SELECT_CLIP_FIRST.into());
             } else {
                 let sources: Vec<_> = s.playlist.sel.iter().filter_map(|&i| clips(s).get(i).map(|c| c.source)).collect();
                 snapshot_placement(s, "Playlist edit", sources);
@@ -8980,6 +9004,9 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             None
         }
         Cmd::Mute(on) => {
+            if s.playlist.sel.is_empty() {
+                return Some(SELECT_CLIP_FIRST.into());
+            }
             snapshot(s);
             let idx = targets(s);
             let arr = arr_mut(s);
@@ -11200,5 +11227,111 @@ mod tests {
         crate::history::undo(&mut app.state);
         crate::history::undo(&mut app.state);
         assert!(crate::mixer::track(&app.state, t).unwrap().slot_cpu.iter().all(|c| c.threaded));
+    }
+
+    #[test]
+    fn clicking_an_audio_clip_selects_it_and_empty_selection_commands_refuse() {
+        let mut app = app();
+        app.set_design(os_theme::design::Design::Lemon, false);
+        crate::prefs::set_check(&crate::dock::ONE_WINDOW, true);
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("Loop.wav");
+        os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&wav).unwrap(), 48_000, &[0.25; 96_000]).unwrap();
+        let bar = bar(&app.state);
+        arr_mut(&mut app.state).clips.clear();
+        let audio = drop_audio_clip(&mut app.state, wav.to_str().unwrap(), 0, 0).unwrap();
+        arr_mut(&mut app.state).clips.push(Clip::new(0, bar, 1, ClipSource::Pattern(1)));
+        app.state.playlist.sel.clear();
+        app.state.playlist.tool = PlTool::Paint;
+        let mut c = os_ui::Canvas::new(1600, 1000, 1.0).unwrap();
+        app.paint(&mut c, None);
+        let grid = app.pl_grid().unwrap();
+        let rect = PGeom::new(&app.state, grid).clip_rect(&clips(&app.state)[audio]);
+        app.mouse = (rect.cx(), rect.cy());
+        press_grid(&mut app, grid, false);
+        app.drag = None;
+        app.paint(&mut c, None);
+        if let Ok(out) = std::env::var("AQUILA_P3_SHOT") {
+            let _ = std::fs::create_dir_all(&out);
+            c.pixmap.save_png(std::path::Path::new(&out).join("audio-click.png")).unwrap();
+        }
+        assert_eq!(app.state.playlist.sel, vec![audio], "clicking an audio clip with the brush selects it");
+        // Duplicate copies only the selected audio clip, not the whole song.
+        assert_eq!(run(&mut app, Cmd::Duplicate), None);
+        assert_eq!(clips(&app.state).len(), 3);
+        assert_eq!(clips(&app.state)[2].source, clips(&app.state)[audio].source);
+        // Empty selection: Duplicate, Mute and Shift+arrows do nothing and say so.
+        app.state.playlist.sel.clear();
+        let before_clips = clips(&app.state).to_vec();
+        let before_done = app.state.history.done();
+        for cmd in [Cmd::Duplicate, Cmd::Mute(true), Cmd::Mute(false), Cmd::ShiftTime(-1), Cmd::ShiftTime(1), Cmd::ShiftTracks(-1), Cmd::ShiftTracks(1)] {
+            assert_eq!(run(&mut app, cmd.clone()).as_deref(), Some(SELECT_CLIP_FIRST), "{cmd:?}");
+            assert_eq!(clips(&app.state), before_clips.as_slice(), "{cmd:?}");
+            assert_eq!(app.state.history.done(), before_done, "{cmd:?}");
+        }
+        // Delete removes only the clicked clip.
+        app.state.playlist.last_clip = None;
+        app.mouse = (rect.cx(), rect.cy());
+        press_grid(&mut app, grid, false);
+        app.drag = None;
+        assert_eq!(run(&mut app, Cmd::Delete), None);
+        assert_eq!(clips(&app.state).len(), 2);
+    }
+
+    #[test]
+    fn studio_dropped_audio_gets_its_own_mixer_channel_and_inspector_follows_master_tracks() {
+        let mut app = app();
+        app.set_design(os_theme::design::Design::Lemon, false);
+        crate::prefs::set_check(&crate::dock::ONE_WINDOW, true);
+        crate::prefs::set_check(&crate::prefs::ROUTE_RACK_SAMPLES, true);
+        let mut c = os_ui::Canvas::new(1600, 1000, 1.0).unwrap();
+        app.paint(&mut c, None);
+
+        let dir = tempfile::tempdir().unwrap();
+        let backing = dir.path().join("Backing.wav");
+        os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&backing).unwrap(), 48_000, &[0.2; 48_000]).unwrap();
+        let clip_idx = drop_audio_clip(&mut app.state, backing.to_str().unwrap(), 0, 0).unwrap();
+        let ch_id = match clips(&app.state)[clip_idx].source { ClipSource::Channel(id) => id, _ => panic!("audio clip") };
+        let backing_insert = app.state.project.channel(ch_id).unwrap().mixer_track;
+        assert!(backing_insert > 0, "dropped audio in Studio must get its own mixer channel");
+        assert_eq!(app.state.selected_mixer, backing_insert, "inspector shows the new strip at once");
+        assert_eq!(track_info(&app.state, 0).and_then(|t| t.attached_mixer), Some(backing_insert));
+
+        // Selecting a track routed straight to Master must switch the inspector to Master instead of keeping the old strip.
+        let legacy_ch = crate::app::add_channel(&mut app.state.project);
+        let legacy_id = app.state.project.channels[legacy_ch].index;
+        app.state.project.channels[legacy_ch].mixer_track = 0;
+        arr_mut(&mut app.state).clips.push(Clip::new(0, 384, 2, ClipSource::Channel(legacy_id)));
+        crate::inspector::follow(&mut app.state, 2);
+        assert_eq!(app.state.selected_mixer, 0, "inspector must not stay stuck on the previous track's strip");
+
+        // Switching back to the dropped audio track brings its strip back.
+        crate::inspector::follow(&mut app.state, 0);
+        assert_eq!(app.state.selected_mixer, backing_insert);
+    }
+
+    #[test]
+    fn studio_defaults_to_pointer_and_drags_clips_directly() {
+        assert_eq!(default_tool(os_theme::design::Design::Lemon), PlTool::Select);
+        assert_eq!(default_tool(os_theme::design::Design::Citrus), PlTool::Paint);
+        let mut app = app();
+        app.set_design(os_theme::design::Design::Lemon, false);
+        crate::prefs::set_check(&crate::dock::ONE_WINDOW, true);
+        let bar = bar(&app.state);
+        arr_mut(&mut app.state).clips.clear();
+        arr_mut(&mut app.state).clips.push(Clip::new(0, bar, 0, ClipSource::Pattern(1)));
+        app.state.playlist.tool = default_tool(app.design());
+        let mut c = os_ui::Canvas::new(1600, 1000, 1.0).unwrap();
+        app.paint(&mut c, None);
+        let grid = app.pl_grid().unwrap();
+        let rect = PGeom::new(&app.state, grid).clip_rect(&clips(&app.state)[0]);
+        app.mouse = (rect.cx(), rect.cy());
+        press_grid(&mut app, grid, false);
+        assert!(matches!(app.drag, Some(Drag::Pl(PlDrag::Move { .. }))), "dragging a clip with the Studio pointer moves it");
+        assert_eq!(app.state.playlist.sel, vec![0]);
+        app.drag = None;
+        app.mouse = (grid.right() - 40.0, rect.cy());
+        press_grid(&mut app, grid, false);
+        assert!(matches!(app.drag, Some(Drag::Pl(PlDrag::Marquee { .. }))), "dragging empty grid draws a marquee");
     }
 }

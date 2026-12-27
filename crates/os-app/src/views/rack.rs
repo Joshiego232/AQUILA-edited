@@ -277,12 +277,14 @@ pub fn visible_steps(s: &State) -> u32 {
     (((rect(s).w - base_w(s)) / step_width(s)).floor() as i32 + 1).max(1) as u32
 }
 
-/// A shown row: its channel, the content offset of its name button top, and whether it is zipped (§17).
+/// A shown row: its channel, the content offset of its name button top, whether it is zipped (§17), and for
+/// ML Drums in the Studio step sequencer, the pad MIDI key and label this row controls.
 #[derive(Debug, Clone, Copy)]
 pub struct RowPos {
     pub row: usize,
     pub top: f32,
     pub zipped: bool,
+    pub pad: Option<(u16, &'static str)>,
     pitch: f32,
 }
 
@@ -292,22 +294,43 @@ impl RowPos {
     }
 }
 
+fn drum_pad_rows(s: &State, row: usize) -> bool {
+    if !s.studio || !rk::show_steps() || s.rack_roll_view || s.rack.zipped.contains(&row) || !rk::is_drum_kit(s, row) {
+        return false;
+    }
+    let Some(ch) = s.project.channels.get(row).map(|c| c.index) else { return false };
+    let ps = rk::per_step(s).max(1);
+    let notes = s.project.pattern(s.pattern).map_or(&[][..], |p| p.notes.as_slice());
+    notes.iter().filter(|n| n.channel == ch).all(|n| {
+        rk::DRUM_PADS.iter().any(|&(k, _)| rk::pad_matches(n.key, k))
+            && (n.length == 0 || (n.length <= ps && n.position % ps == 0))
+    })
+}
+
 pub fn layout(s: &State) -> Vec<RowPos> {
     let mut y = row_padding(s) + 2.0;
     let pitch = row_pitch(s);
-    rk::shown(s)
-        .into_iter()
-        .map(|row| {
-            let zipped = s.rack.zipped.contains(&row);
-            let p = RowPos { row, top: y, zipped, pitch };
+    let mut out = Vec::new();
+    for row in rk::shown(s) {
+        let zipped = s.rack.zipped.contains(&row);
+        if !zipped && drum_pad_rows(s, row) {
+            for pad in rk::DRUM_PADS {
+                let p = RowPos { row, top: y, zipped: false, pad: Some(pad), pitch };
+                y += p.pitch() + graph_lane(s, &p);
+                out.push(p);
+            }
+        } else {
+            let p = RowPos { row, top: y, zipped, pad: None, pitch };
             y += p.pitch() + graph_lane(s, &p);
-            p
-        })
-        .collect()
+            out.push(p);
+        }
+    }
+    out
 }
 
 fn graph_lane(s: &State, row: &RowPos) -> f32 {
-    if !s.vintage_2005 && s.rack.graph_open && row.row == s.selected_channel && !row.zipped && rk::show_steps() {
+    let last_row = row.pad.is_none_or(|(k, _)| k == rk::DRUM_PADS.last().unwrap().0);
+    if !s.vintage_2005 && s.rack.graph_open && row.row == s.selected_channel && !row.zipped && last_row && rk::show_steps() {
         STUDIO_GRAPH_H
     } else {
         0.0
@@ -413,7 +436,9 @@ pub fn graph_rect(s: &State) -> Option<Rect> {
     if !s.rack.graph_open || !rk::show_steps() || !s.shown(Win::ChannelRack) {
         return None;
     }
-    let p = layout(s).into_iter().find(|p| p.row == s.selected_channel && !p.zipped)?;
+    let p = layout(s).into_iter().find(|p| {
+        p.row == s.selected_channel && !p.zipped && p.pad.is_none_or(|(k, _)| k == rk::DRUM_PADS.last().unwrap().0)
+    })?;
     if !s.vintage_2005 {
         let panel = panel(s);
         return Some(Rect::new(panel.x, row_y(s, &p) + p.pitch(), panel.w - STUDIO_SCROLL_GUTTER, STUDIO_GRAPH_H - 4.0));

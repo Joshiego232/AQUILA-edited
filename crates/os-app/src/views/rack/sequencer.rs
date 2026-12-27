@@ -95,7 +95,7 @@ pub(super) fn paint(ui: &mut Ui, s: &State, frame: &FrameInfo) {
             end = y + row.pitch();
             if end <= rows.y || y >= rows.bottom() { continue; }
             head(ui, s, Rect::new(heads.x, y, heads.w, row.pitch()), &row, frame);
-            if let Some(steps) = steps.as_ref().filter(|_| !row.zipped) { sequence(ui, s, row.row, y, steps, notes, frame.rack_play_step); }
+            if let Some(steps) = steps.as_ref().filter(|_| !row.zipped) { sequence(ui, s, row.row, row.pad, y, steps, notes, frame.rack_play_step); }
         }
         if let (Some(steps), Some(lane), Some(bars)) = (&steps, graph_rect(s), graph_bars(s)) {
             if !lane.intersect(&rows).is_empty() { values(ui, s, Rect::new(heads.x, lane.y, window.w - SCROLL, lane.h), bars, steps); }
@@ -238,14 +238,29 @@ fn head(ui: &mut Ui, s: &State, r: Rect, row: &RowPos, f: &FrameInfo) {
         ui.hit(r, Action::ChannelSelect(index), "Zipped channel - Alt+U unzips all");
         return;
     }
+    let sub_pad = row.pad.is_some_and(|(k, _)| k != rk::DRUM_PADS[0].0);
     let cy = r.y + (r.h - 1.0) / 2.0;
+    let language = Language::current();
+    if sub_pad {
+        let (_, pad_name) = row.pad.unwrap();
+        // Indent secondary kit lanes under the instrument's main row; channel controls live on the main row only so
+        // mute, solo and level never appear to affect a single pad.
+        ui.c.fill_cell(Rect::new(r.x + 31.0, r.y, px, r.h - px), t.rack_control_border);
+        ui.c.fill_cell(Rect::new(r.x + 31.0, cy, 10.0, px), t.rack_control_border);
+        let font = Font::new(14);
+        let y = cy - ui.c.line_height(font) / 2.0;
+        let ink = if on { t.text } else { t.text.mix(face, 0.45) };
+        ui.c.text_clip(font, r.x + 52.0, y, (r.right() - r.x - 60.0).max(0.0), if hot { ink.mix(WHITE, 0.4) } else { ink }, language.text(pad_name));
+        return;
+    }
     if rk::show_steps() {
         let open = s.rack.graph_open && focused;
         let arrow = Rect::new(r.x + 5.0, cy - 9.0, 13.0, 18.0);
-        let hot = ui.hit(arrow, Action::RackSelect(index), Language::current().text("The steps' values: velocity, pan, pitch..."));
+        let hot = ui.hit(arrow, Action::RackSelect(index), language.text("The steps' values: velocity, pan, pitch..."));
         glyphs::draw(ui, if open { &glyphs::DOWN } else { &glyphs::RIGHT }, arrow, 10.0, if hot || open { t.glyph } else { t.text_faint });
     }
-    let name = crate::loop_starter::rack_role_label(channel).map(str::to_owned)
+    let name = row.pad.map(|(_, label)| language.text(label).to_owned())
+        .or_else(|| crate::loop_starter::rack_role_label(channel).map(str::to_owned))
         .or_else(|| channel.name.clone()).unwrap_or_else(|| format!("Channel {}", channel.index + 1));
     let tile = Rect::new(r.x + 20.0, (cy - 12.0).round(), 24.0, 24.0);
     let kind = track::Picture::named(&name).unwrap_or(match channel.kind {
@@ -315,7 +330,7 @@ fn cell(ui: &mut Ui, r: Rect, face: Color, on: bool, flash: bool) {
     }
 }
 
-fn sequence(ui: &mut Ui, s: &State, index: usize, y: f32, steps: &Steps, notes: &[os_model::Note], play_step: Option<u32>) {
+fn sequence(ui: &mut Ui, s: &State, index: usize, pad: Option<(u16, &'static str)>, y: f32, steps: &Steps, notes: &[os_model::Note], play_step: Option<u32>) {
     let t = ui.t;
     let px = 1.0 / ui.c.scale;
     let channel = &s.project.channels[index];
@@ -327,7 +342,7 @@ fn sequence(ui: &mut Ui, s: &State, index: usize, y: f32, steps: &Steps, notes: 
     ui.c.push_clip(row);
     ui.c.fill_cell(Rect::new(row.x, row.bottom() - px, row.w, px), t.rack_control_border);
     let audio = channel.kind == os_model::ChannelKind::AudioClip && channel.sample_path.is_some();
-    if audio || s.rack_roll_view || !on_steps(notes, channel.index, steps.per_step) {
+    if pad.is_none() && (audio || s.rack_roll_view || !on_steps(notes, channel.index, steps.per_step)) {
         // Real notes, or a recording: the region they make, as over the timeline.
         let whole = Rect::span(steps.x(0.0) + 1.5, steps.x(length as f32) - 1.5, y + 3.0, y + ROW_H - 4.0);
         ui.c.fill_rrect(whole, 4.0, hue.mix(BLACK, 0.60));
@@ -368,8 +383,15 @@ fn sequence(ui: &mut Ui, s: &State, index: usize, y: f32, steps: &Steps, notes: 
             let place = Rect::span(snap(steps.x(step as f32) + 1.5), snap(steps.x(step as f32 + 1.0) - 1.5), y + 3.0, y + ROW_H - 4.0);
             let hit = Rect::new(steps.x(step as f32), y, steps.w, ROW_H).intersect(&row);
             if hit.w <= 0.0 { continue; }
-            let on = rk::step_on(notes, channel.index, step, steps.per_step);
-            let hot = ui.hit(hit, Action::Step(index, step), "");
+            let on = match pad {
+                Some((key, _)) => rk::step_on_key(notes, channel.index, step, steps.per_step, key),
+                None => rk::step_on(notes, channel.index, step, steps.per_step),
+            };
+            let action = match pad {
+                Some((key, _)) => Action::PadStep(index, key, step),
+                None => Action::Step(index, step),
+            };
+            let hot = ui.hit(hit, action, "");
             let past = step >= own;
             let other = (step / steps.beat) % 2 == 1;
             let rest = match (past, other) { (true, true) => t.step_dim_b, (true, false) => t.step_dim_a, (false, true) => t.step_b, (false, false) => t.step_a };

@@ -31,8 +31,25 @@ pub(crate) struct Tips {
     pressed: Option<Action>,
     left: Option<Instant>,
     note: Option<Note>,
+    pending_file: Option<std::path::PathBuf>,
     /// The message shown last, by its place in memory: the same words again are a new message.
     said: Option<(usize, usize)>,
+}
+
+impl Tips {
+    pub(crate) fn set_note_file(&mut self, path: std::path::PathBuf) {
+        self.pending_file = Some(path);
+    }
+
+    pub(crate) fn note_file(&self) -> Option<std::path::PathBuf> {
+        self.note.as_ref().and_then(|n| n.file.clone())
+    }
+}
+
+pub(crate) fn reveal_label() -> &'static str {
+    #[cfg(target_os = "macos")] { "Show in Finder" }
+    #[cfg(windows)] { "Show in Explorer" }
+    #[cfg(not(any(target_os = "macos", windows)))] { "Show in folder" }
 }
 
 struct Tag {
@@ -45,6 +62,7 @@ struct Tag {
 struct Note {
     text: String,
     grave: bool,
+    file: Option<std::path::PathBuf>,
     until: Instant,
     rect: Cell<Rect>,
 }
@@ -53,7 +71,7 @@ struct Note {
 fn silent(action: &Action) -> bool {
     !crate::app::hover_is_visible(action)
         || matches!(action, Action::PlPopup(_) | Action::PlPopupSub(_) | Action::PlPopupDeep(..) | Action::MenuItem(..) | Action::MenuSub(..)
-            | Action::Menu(_) | Action::NewTrack(_) | Action::Settings(crate::views::settings::SAct::Tab(_)) | Action::TextCaret(..) | Action::Step(..) | Action::PianoCommand(crate::piano_tools::NCmd::SessionPart(..)))
+            | Action::Menu(_) | Action::NewTrack(_) | Action::Settings(crate::views::settings::SAct::Tab(_)) | Action::TextCaret(..) | Action::Step(..) | Action::PadStep(..) | Action::NoteAction | Action::PianoCommand(crate::piano_tools::NCmd::SessionPart(..)))
 }
 
 /// A button of the mouse went down.
@@ -127,10 +145,14 @@ fn message(app: &mut App, now: Instant) {
         if let Some(text) = app.state.message.clone().filter(|_| said.is_some()) {
             let low = text.to_lowercase();
             let grave = ["could not", "couldn't", "failed", "error", "cannot", "can't"].iter().any(|word| low.contains(word));
-            let time = Duration::from_millis(1800 + 35 * text.chars().count().min(160) as u64 + if grave { 2500 } else { 0 });
-            app.tips.note = Some(Note { text, grave, until: now + time, rect: Cell::new(Rect::default()) });
+            let file = app.tips.pending_file.take();
+            let extra = if file.is_some() { 3500 } else { 0 };
+            let time = Duration::from_millis(1800 + 35 * text.chars().count().min(160) as u64 + if grave { 2500 } else { 0 } + extra);
+            app.tips.note = Some(Note { text, grave, file, until: now + time, rect: Cell::new(Rect::default()) });
             let (w, h) = app.state.screen;
-            app.damage_rect(Rect::new(w / 2.0 - 320.0, h - 150.0, 640.0, 150.0));
+            app.damage_rect(Rect::new(w / 2.0 - 360.0, h - 150.0, 720.0, 150.0));
+        } else {
+            app.tips.pending_file = None;
         }
     } else if app.tips.note.as_ref().is_some_and(|note| now >= note.until) {
         let old = app.tips.note.take().expect("a note");
@@ -171,10 +193,14 @@ pub(crate) fn paint(ui: &mut Ui, tips: &Tips, s: &State) {
     let language = Language::current();
     if let Some(note) = &tips.note {
         let font = Font::new(14);
-        let text = lines(ui, font, language.text(&note.text), 520.0, 4);
+        let text = lines(ui, font, &language.message(&note.text), 520.0, 4);
         let sign = if note.grave { 24.0 } else { 0.0 };
-        let w = text.iter().map(|line| ui.c.text_width(font, line)).fold(0.0, f32::max).ceil() + 32.0 + sign;
-        let h = text.len() as f32 * 17.0 + 17.0;
+        let btn_label = note.file.as_ref().map(|_| language.text(reveal_label()));
+        let btn_font = Font::new(12).bold();
+        let btn_w = btn_label.map_or(0.0, |label| ui.c.text_width(btn_font, label).ceil() + 20.0);
+        let btn_gap = if btn_label.is_some() { 14.0 } else { 0.0 };
+        let w = text.iter().map(|line| ui.c.text_width(font, line)).fold(0.0, f32::max).ceil() + 32.0 + sign + btn_gap + btn_w;
+        let h = (text.len() as f32 * 17.0 + 17.0).max(if btn_label.is_some() { 38.0 } else { 0.0 });
         let r = Rect::new(((s.screen.0 - w) / 2.0).round(), s.screen.1 - h - 26.0, w, h);
         note.rect.set(r);
         let radius = 11.0;
@@ -189,12 +215,20 @@ pub(crate) fn paint(ui: &mut Ui, tips: &Tips, s: &State) {
             ui.c.fill_circle(x, y, 8.0, Color::rgb(0xf0524b));
             ui.c.text_center(Font::new(13).bold(), Rect::new(x - 8.0, y - 8.0, 16.0, 16.0), Color::rgb(0xffffff), "!");
         }
+        let text_top = r.y + (r.h - text.len() as f32 * 17.0) / 2.0;
         for (i, line) in text.iter().enumerate() {
-            ui.c.text(font, r.x + 16.0 + sign, r.y + 8.0 + i as f32 * 17.0, ui.t.text, line);
+            ui.c.text(font, r.x + 16.0 + sign, text_top + i as f32 * 17.0, ui.t.text, line);
+        }
+        if let Some(label) = btn_label {
+            let btn = Rect::new(r.right() - 12.0 - btn_w, (r.cy() - 12.0).round(), btn_w, 24.0);
+            let hot = ui.hit(btn, Action::NoteAction, "");
+            ui.c.fill_rrect(btn, 5.0, if hot { ui.t.button_hi } else { ui.t.button });
+            ui.c.stroke_rrect(btn.inset(0.5), 5.0, px, ui.t.menu_pop_border);
+            ui.c.text_center(btn_font, btn, ui.t.text, label);
         }
     }
     if let Some(tag) = &tips.tag {
-        let words = crate::views::popup::sentence(language.text(&tag.text)).into_owned();
+        let words = crate::views::popup::sentence(&language.message(&tag.text)).into_owned();
         let text = lines(ui, FONT, &words, WIDTH, 5);
         let w = text.iter().map(|line| ui.c.text_width(FONT, line)).fold(0.0, f32::max).ceil() + 14.0;
         let h = text.len() as f32 * LINE + 7.0;
@@ -280,5 +314,21 @@ mod tests {
         app.mouse_move(start.cx(), start.cy());
         demo(&mut app);
         assert!(app.tips.tag.is_some(), "another one says what it does");
+    }
+
+    #[test]
+    fn formatted_note_uses_translated_template_in_studio() {
+        let (mut app, mut canvas) = studio();
+        let prev = crate::prefs::index(&crate::prefs::INTERFACE_LANGUAGE);
+        crate::prefs::set_choice(&crate::prefs::INTERFACE_LANGUAGE, 5);
+        app.state.message = Some("System: not available yet".into());
+        tick(&mut app);
+        app.paint(&mut canvas, None);
+        if let Ok(out) = std::env::var("AQUILA_P8_SHOT") {
+            let _ = std::fs::create_dir_all(&out);
+            canvas.pixmap.save_png(std::path::Path::new(&out).join("note.png")).unwrap();
+        }
+        assert_eq!(Language::current().message("System: not available yet").as_ref(), "System: non ancora disponibile");
+        crate::prefs::set_choice(&crate::prefs::INTERFACE_LANGUAGE, prev);
     }
 }
