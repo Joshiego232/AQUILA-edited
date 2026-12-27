@@ -369,12 +369,15 @@ fn name_list(mut names: Vec<String>, max: usize) -> String {
     s
 }
 
-/// What a channel's plugin is called on screen: a wrapped plugin's own name, else the plugin name.
+/// What a channel's plugin is called, on screen and by the control plane: a wrapped plugin's own name, else the plugin
+/// name. Only the name is read: the wrapper holds the plugin's whole saved state too, which can be large.
 pub fn plugin_title(ch: &Channel) -> Option<String> {
-    wrapped_channel(ch).map(|r| r.name).filter(|n| !n.is_empty()).or_else(|| ch.plugin.as_deref().map(|n| crate::osc3::label(n).to_string()))
+    let name = (ch.kind == ChannelKind::Plugin && ch.plugin.as_deref() == Some(WRAPPER))
+        .then(|| wrapper::plugin_name(ch.plugin_state.as_deref()?)).flatten();
+    name.map(|n| crate::plugins::canonical_name(&n).to_string())
+        .or_else(|| ch.plugin.as_deref().map(|n| crate::osc3::label(n).to_string()))
 }
 
-/// What a mixer slot shows: a wrapped plugin's own name, else the slot's label (spec: ui/mixer.md §7).
 pub fn slot_ports(project: &Project, track: usize, slot: usize) -> (usize, usize) {
     let Some(s) = project.mixer.iter().find(|m| usize::from(m.index) == track).and_then(|m| m.slots.get(slot)?.as_ref()) else {
         return (0, 0);
@@ -509,9 +512,11 @@ pub fn substitute_notice(d:&Descriptor,r:&PluginRef)->Option<String>{
     })
 }
 
+/// What a mixer slot's plugin is called, as [`plugin_title`] a channel's: a wrapped plugin's own name, else the slot's
+/// label (spec: ui/mixer.md §7).
 pub fn slot_title(s: &SlotPlugin) -> String {
-    match wrapped_slot(s).map(|r| r.name).filter(|n| !n.is_empty()) {
-        Some(n) => n,
+    match (s.name == WRAPPER).then(|| wrapper::plugin_name(&s.state)).flatten() {
+        Some(n) => crate::plugins::canonical_name(&n).to_string(),
         None => crate::plugins::slot_label(&s.name).to_string(),
     }
 }
@@ -881,6 +886,23 @@ mod tests {
         assert_eq!(find(&list, &r), Some(0), "same name, moved file");
         r.name = "Something else".into();
         assert_eq!(find(&list, &r), None);
+    }
+
+    /// A wrapped plugin goes by its own name, a built-in one by the name it has now. One whose name the wrapper does not
+    /// hold goes by the wrapper's.
+    #[test]
+    fn a_wrapped_plugin_goes_by_its_own_name() {
+        let list = crate::plugins::builtin_effects();
+        let tape = &list.iter().find(|a| a.desc.name == "ML Tape").unwrap().desc;
+        for (saved, shown) in [("ML Tape", "ML Tape"), ("Lemon Tape", "ML Tape"), ("Someone's Tape", "Someone's Tape"), ("", WRAPPER)] {
+            let mut r = plugin_ref(tape, vec![1, 2, 3]);
+            r.name = saved.into();
+            let slot = SlotPlugin { state: wrapper::encode(None, &r), ..crate::plugins::new_slot(WRAPPER) };
+            assert_eq!(slot_title(&slot), shown);
+            let mut channel = crate::projects::test_project().channels.remove(0);
+            (channel.kind, channel.plugin, channel.plugin_state) = (ChannelKind::Plugin, Some(slot.name), Some(slot.state));
+            assert_eq!(plugin_title(&channel).as_deref(), Some(shown));
+        }
     }
 }
 

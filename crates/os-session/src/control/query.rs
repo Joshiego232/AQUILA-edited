@@ -5,7 +5,7 @@
 //! The project as clients read it: JSON with everything named by id (the same ids commands take), in the units the
 //! commands use. `changes` compares two readings (what a proposal changes).
 
-use os_model::{ChannelKind, ClipSource, Project};
+use os_model::{Channel, ChannelKind, ClipSource, Project};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
@@ -26,6 +26,14 @@ fn track_id(p: &Project, n: u16) -> Option<u32> {
     p.mixer.iter().find(|m| m.index == n).map(|m| m.id.0)
 }
 
+/// A channel's plugin by the name `add_channel` takes. A MIDI Out channel goes by another on screen.
+fn plugin(c: &Channel) -> Option<String> {
+    if crate::lemon_midi_out::is_midi_out(c) {
+        return Some(crate::lemon_midi_out::LEMON_MIDI_OUT.into());
+    }
+    crate::project_plugins::plugin_title(c)
+}
+
 /// `project` on the session; `selected` is the channel the interface has selected (0 without one).
 pub fn project_in(s: &crate::session::Session, selected: usize) -> Value {
     let p = &s.project;
@@ -40,7 +48,7 @@ pub fn project_in(s: &crate::session::Session, selected: usize) -> Value {
                 "row": row,
                 "name": crate::edit::rack::channel_name(s, row),
                 "kind": kind(c.kind),
-                "plugin": c.plugin.as_deref().map(crate::osc3::label),
+                "plugin": plugin(c),
                 "sample": c.sample_path,
                 "color": color_text(c.color),
                 "volume": c.volume,
@@ -63,7 +71,7 @@ pub fn project_in(s: &crate::session::Session, selected: usize) -> Value {
                 .enumerate()
                 .filter_map(|(k, sl)| {
                     let sl = sl.as_ref()?;
-                    Some(json!({ "slot": k, "id": sl.id.0, "plugin": crate::plugins::slot_label(&sl.name), "enabled": m.slot_on[k], "mix": m.slot_mix[k] }))
+                    Some(json!({ "slot": k, "id": sl.id.0, "plugin": crate::project_plugins::slot_title(sl), "enabled": m.slot_on[k], "mix": m.slot_mix[k] }))
                 })
                 .collect();
             let sends: Vec<Value> = m

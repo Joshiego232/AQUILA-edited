@@ -1987,7 +1987,7 @@ fn every_project_knob_turns_through_its_command() {
 fn state_names_a_channels_plugin_as_commands_take_it() {
     let mut ses = crate::session::Session::new(crate::projects::test_project(), os_session::transport::Transport::new(None), crate::settings_file::store());
     let by = By::Client("Names".into());
-    for plugin in [crate::smith::SMITH, crate::citrus::CITRUS, crate::osc3::LEMON_TRIO] {
+    for plugin in [crate::smith::SMITH, crate::citrus::CITRUS, crate::osc3::LEMON_TRIO, crate::lemon_midi_out::LEMON_MIDI_OUT] {
         let r = crate::control::apply_in(&mut ses, &by, None, vec![cmd(json!({"op": "add_channel", "plugin": plugin}))]).unwrap();
         let id = r[0]["channel"].as_u64().unwrap();
         let row = ses.project.channels.iter().position(|c| u64::from(c.id.0) == id).unwrap();

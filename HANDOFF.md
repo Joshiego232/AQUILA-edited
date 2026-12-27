@@ -1753,3 +1753,12 @@ Da `5bff4410` in poi lavora una sola sessione. Tutto è nel ramo `prova/ricerca-
 - **Stesso difetto nel Mix Assistant** (`mix_assistant/setup.rs`): una traccia con un nome che non dice nulla ("Beat") era Drums per via dello strumento, e dopo il salvataggio diventava Unknown: livello di partenza −5 dB invece di −2, prima della correzione del genere.
 - **Regola:** per riconoscere uno strumento usare `plugin_title(ch)`, mai `ch.plugin`. Fanno eccezione i nomi che il salvataggio non cambia: quelli di FL (`is_fpc`, `is_slicer`...), i contenitori e i nostri nativi (ML MIDI Out, ML Arcade).
 - **Prove:** `saving_a_song_leaves_the_drum_kits_rows`, `a_song_opened_again_has_the_drum_kits_rows`, `mix_assistant_keeps_an_instruments_role_once_the_song_is_saved`.
+
+## 45. `state` chiamava tutto "Fruity Wrapper" dopo il salvataggio — 27 dicembre 2026
+
+- **Difetto:** dopo il primo salvataggio, e in ogni canzone riaperta, il metodo `state` del piano di controllo dava "Fruity Wrapper" per 70 degli 82 plug-in di serie. Uno script o un assistente non li riconosceva più, e quel nome non si può ridare ad `add_channel` e `add_effect`. Nella finestra (`--control`) succedeva già prima di salvare con gli effetti che AQUILA mette da sé nel wrapper: catene, sidechain rapido, Mix Assistant.
+- **Causa:** la stessa del §44. `project_in` (`os-session/src/control/query.rs`) leggeva `Channel::plugin` e `SlotPlugin::name`, che dopo il salvataggio sono il nome del wrapper.
+- **Ora** chiede `plugin_title` e `slot_title` di `os-session`. Leggono solo il nome: prima copiavano tutto lo stato del plug-in, circa 0,1 s per un kit con 64 MB di campioni. Un nome di una volta ("Lemon Tape") esce con quello di adesso.
+- **MIDI Out:** `state` diceva "Lemon MIDI Out", anche prima di salvare, e `add_channel` con quel nome crea un canale che non è un MIDI Out. Ora dice "MIDI Out".
+- **Resta da fare:** l'assistente dentro la finestra ha lo stesso difetto (`ai_commands.rs`: `lemon_state`, e `lemon_effect` che in una canzone salvata aggiunge un secondo effetto invece di aprire quello che c'è). Una canzone salvata con `--serve` perde nella finestra il sidechain automatico di ML Gate, ML Bus Comp e ML Spacer, perché `plugin_ref` di `os-session` non scrive l'id CLAP.
+- **Prove:** `state_names_every_plugin_as_commands_take_it_in_a_saved_song` (tutti i plug-in che `plugins` elenca), `state_names_a_channels_plugin_as_commands_take_it` (ora anche MIDI Out), `a_wrapped_plugin_goes_by_its_own_name`.

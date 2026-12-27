@@ -1950,6 +1950,50 @@ mod tests {
         assert!(native.plugins.native_failed.is_empty());
     }
 
+    /// `state` names every plugin as `plugins` lists it, so a client can give the name back to `add_channel` and
+    /// `add_effect`: before a save, which puts most of them in the wrapper, after it, and in the song opened again, whoever
+    /// saved it. (ML Sampler's channels are samplers, without a plugin.)
+    #[test]
+    fn state_names_every_plugin_as_commands_take_it_in_a_saved_song() {
+        use serde_json::{json, Value};
+        let dir = tempfile::tempdir().unwrap();
+        let [by_session, by_window] = ["Session.lmn", "Window.lmn"].map(|name| dir.path().join(name));
+
+        let mut made = served();
+        serve(&mut made);
+        let listed = ask(&mut made, "plugins", Value::Null);
+        let names = |list: &str| serde_json::from_value::<Vec<String>>(listed[list].clone()).unwrap();
+        let (mut instruments, effects) = (names("instruments"), names("effects"));
+        instruments.retain(|name| name != LEMON_SAMPLER);
+        let row = made.project.channels.len();
+        // Ten slots a track.
+        let tracks: Vec<u32> = made.project.mixer[1..].iter().map(|m| m.id.0).collect();
+        let channels = instruments.iter().map(|name| json!({"op": "add_channel", "plugin": name}));
+        let slots = effects.iter().enumerate().map(|(k, name)| json!({"op": "add_effect", "track": tracks[k / 10], "plugin": name}));
+        ask(&mut made, "apply", json!({"commands": channels.chain(slots).collect::<Vec<_>>()}));
+        serve(&mut made);
+
+        let check = |state: Value, when: &str| {
+            let name = |v: &Value| v["plugin"].as_str().unwrap_or("no plugin").to_string();
+            let channels: Vec<String> = state["channels"].as_array().unwrap()[row..].iter().map(name).collect();
+            assert_eq!(channels, instruments, "{when}");
+            let slots: Vec<String> = state["mixer"].as_array().unwrap().iter().flat_map(|t| t["slots"].as_array().unwrap()).map(name).collect();
+            assert_eq!(slots, effects, "{when}");
+        };
+        check(ask(&mut made, "state", Value::Null), "before a save");
+        ask(&mut made, "save", json!({"path": by_session}));
+        let wrapped = made.project.channels.iter().filter(|c| c.plugin.as_deref() == Some(WRAPPER)).count();
+        let wrapped_fx = made.project.mixer.iter().flat_map(|m| m.slots.iter().flatten()).filter(|s| s.name == WRAPPER).count();
+        assert!(wrapped >= linked().len() && wrapped_fx >= crate::plugins::LINKED_EFFECTS.len(), "{wrapped} and {wrapped_fx} in the wrapper");
+        check(ask(&mut made, "state", Value::Null), "after a save");
+        check(ask(&mut open_served(&by_session), "state", Value::Null), "opened again");
+
+        let mut window = open_in_a_window(&by_session);
+        window.save_to(by_window.clone());
+        check(crate::control::query_ui::project(&window.state), "after the window's save");
+        check(ask(&mut open_served(&by_window), "state", Value::Null), "opened from the window's file");
+    }
+
     /// A song saved before a session without a window knew these instruments holds their names alone: it opens with them
     /// at their starting sound, and says so. A plugin AQUILA does not have stays as the file has it.
     #[test]
