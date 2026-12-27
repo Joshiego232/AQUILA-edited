@@ -54,9 +54,9 @@ Così puoi provare le build senza un certificato Developer ID. Non sostituisce l
 
 AQUILA non si aggiorna da sola. **Aiuto ▸ Aggiornamenti** apre la pagina delle release, dove vengono pubblicate le nuove versioni.
 
-<a href="https://ko-fi.com/adelajdo"><img src="docs/assets/aquila/support-it.png" alt="Sostieni AQUILA: lascia una mancia su Ko-fi"></a>
+<a href="https://ko-fi.com/adelajdo"><img src="docs/assets/aquila/support-it.png" alt="Sostieni AQUILA: fai una donazione su Ko-fi"></a>
 
-Le mance pagano gli strumenti con cui AQUILA viene sviluppata. Vanno allo sviluppo di AQUILA, non agli autori di ML Studio e Lemon Studio.
+Le donazioni pagano gli strumenti con cui AQUILA viene sviluppata. Vanno allo sviluppo di AQUILA, non agli autori di ML Studio e Lemon Studio.
 
 ## Novità di questa versione
 
@@ -302,4 +302,4 @@ AQUILA si basa su [ML Studio di Michael Lane](https://github.com/Dorfhaus/ML-Stu
 
 AQUILA è software libero sotto la GNU GPL v3 o successiva. La build Windows include l'ASIO SDK ed è quindi solo sotto GPL v3. I [crediti](CREDITS.md) elencano tutto quello che AQUILA usa e come chiedere una modifica. Vedi la [licenza](LICENSE) e le [note di terze parti](THIRD-PARTY-NOTICES.txt) per i termini di ogni componente incluso.
 
-AQUILA si sviluppa con strumenti di programmazione assistita dall'AI, come gran parte di Lemon Studio, il progetto da cui è partita. Molti commit indicano lo strumento come coautore. Una versione esce solo dopo essere stata compilata e aver superato i suoi test su macOS, Windows e Linux.
+AQUILA è sviluppata con strumenti di programmazione assistita dall'AI, come gran parte di Lemon Studio, il progetto da cui è partita. Molti commit indicano lo strumento come coautore. Una versione esce solo dopo essere stata compilata e aver superato i suoi test su macOS, Windows e Linux.
