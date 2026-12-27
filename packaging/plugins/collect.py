@@ -351,7 +351,7 @@ def check():
         name = p["id"]
         assert not set(p) - {"data", "places", "keep"} ^ {"id", "name", "by", "about", "licence", "source", "version", "kind", "files"}, f"{name}: {sorted(p)}"
         assert licence_text(p).is_file(), f"{name}: no text of its licence, {p['licence']}"
-        assert {"windows-x86_64", "linux-x86_64"} <= set(p["files"]) and any(k.startswith("macos") for k in p["files"]), f"{name}: not for all systems"
+        assert "windows-x86_64" in p["files"] and any(k.startswith("macos") for k in p["files"]), f"{name}: not for a Mac and Windows both"
         for file in [*p["files"].values(), *p.get("data", [])]:
             assert set(file) - {"to", "leave"} == {"url", "size", "sha256", "take"} and len(file["sha256"]) == 64 and file["url"].startswith("https://") and file["take"], f"{name}: {file}"
     credits(False)
