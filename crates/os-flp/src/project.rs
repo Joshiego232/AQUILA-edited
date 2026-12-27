@@ -2889,6 +2889,7 @@ pub fn apply(project: &Project, file: &mut FlpFile) -> Result<(), ProjectError> 
         match (l.performance, l.fast_declick.or(l.current_arrangement)) {
             (Some(i), _) => set_int(&mut events[i], u32::from(on)),
             (None, Some(at)) => inserts.push((at + 1, Event::new(id::PERFORMANCE, Value::U8(u8::from(on))))),
+            // Behind the event 100 the file gets below.
             (None, None) => {}
         }
     }
@@ -3450,9 +3451,13 @@ pub fn apply(project: &Project, file: &mut FlpFile) -> Result<(), ProjectError> 
             removals.extend(loc.start..end);
         }
     }
-    if let (None, Some(n), Some(at)) = (l.current_arrangement, project.current_arrangement, arr_end) {
-        // A file without event 100 (an older Lemon Studio save) gets it after its last arrangement.
-        inserts.push((at, Event::new(id::CURRENT_ARRANGEMENT, Value::U16(n))));
+    if let (None, Some(at)) = (l.current_arrangement, arr_end) {
+        // A file without event 100 (an older Lemon Studio save, a song in which no arrangement was chosen) gets it after
+        // its last arrangement, and behind it performance mode, which is read there only.
+        let performs = project.performance.filter(|&on| Some(on) != current.performance);
+        inserts.extend(performs.map(|on| (at, Event::new(id::PERFORMANCE, Value::U8(u8::from(on))))));
+        let shown = project.current_arrangement.or_else(|| performs.and(project.arrangements.first()).map(|a| a.number));
+        inserts.extend(shown.map(|n| (at, Event::new(id::CURRENT_ARRANGEMENT, Value::U16(n)))));
     }
     // The playlist view (event 242) sits right before event 100, as FL writes it.
     if let Some(v) = project.playlist_view.filter(|&v| Some(v) != current.playlist_view) {
@@ -4408,7 +4413,9 @@ pub fn create(project: &Project) -> Result<FlpFile, ProjectError> {
     if let Some(v) = project.playlist_view.filter(|_| !project.arrangements.is_empty()) {
         ev.push(Event::new(id::PLAYLIST_VIEW, Value::var(v.raw.to_vec())));
     }
-    if let Some(n) = project.current_arrangement.filter(|_| !project.arrangements.is_empty()) {
+    // Both settings behind it are read there only: with them it names the first one when none was chosen.
+    let shown = project.current_arrangement.or_else(|| project.performance.or(project.fast_declick).and(project.arrangements.first()).map(|a| a.number));
+    if let Some(n) = shown.filter(|_| !project.arrangements.is_empty()) {
         ev.push(Event::new(id::CURRENT_ARRANGEMENT, Value::U16(n)));
         // Fast declick for cut groups stands after event 100 (spec: flp/engine-events.md "Project").
         if let Some(on) = project.fast_declick {
@@ -6047,6 +6054,24 @@ mod tests {
         let ev = events_of(&file).unwrap();
         assert_eq!((ev[at + 1].id, ev[at + 2].id, int(&ev[at + 2])), (id::FAST_DECLICK, id::PERFORMANCE, 1));
         assert_eq!(load(&file).unwrap().performance, Some(true));
+    }
+
+    /// A song in which no arrangement was chosen keeps performance mode too, in a new file and in one saved before.
+    #[test]
+    fn performance_mode_needs_no_chosen_arrangement() {
+        let reparse = |f: &FlpFile| FlpFile::parse(&f.to_bytes().unwrap()).unwrap();
+        let mut p = new_project();
+        p.arrangements.push(default_arrangement());
+        let mut file = reparse(&create(&p).unwrap());
+        let mut q = load(&file).unwrap();
+        assert_eq!((q.performance, q.current_arrangement), (None, None));
+        for on in [true, false] {
+            (p.performance, q.performance) = (Some(on), Some(on));
+            apply(&q, &mut file).unwrap();
+            for (back, how) in [(load(&reparse(&create(&p).unwrap())).unwrap(), "new"), (load(&reparse(&file)).unwrap(), "saved again")] {
+                assert_eq!((back.performance, back.current_arrangement), (Some(on), Some(back.arrangements[0].number)), "{how}");
+            }
+        }
     }
 
     /// A plugin's CPU switches (spec: flp/events/plugins.md §3, ui/plugin-window.md "CPU"): event 212's flags 0x40

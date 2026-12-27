@@ -123,7 +123,7 @@ impl Pack {
     pub(super) fn files(&'static self) -> Vec<(PathBuf, Format, Vec<Descriptor>)> {
         let Some(home) = self.home() else { return Vec::new() };
         self.bundles.iter().filter(|bundle| version(&bundle.system) <= system()).filter_map(|bundle| {
-            let (format, path) = (Format::parse(&bundle.format)?, home.join(&bundle.path));
+            let (format, path) = (Format::parse(&bundle.format)?, bundle.path.split('/').fold(home.clone(), |at, part| at.join(part)));
             let descriptor = |held: &Held| Descriptor {
                 format, id: held.id.clone(), name: held.name.clone(), version: held.version.clone(), path: path.clone(),
                 features: held.features.iter().chain((!self.kind.is_empty()).then_some(&self.kind)).cloned().collect(),

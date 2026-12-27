@@ -42,7 +42,8 @@ fn all(folder: &Path) {
     for pack in &mut packs {
         let id = pack["id"].as_str().unwrap_or_default().to_owned();
         for bundle in pack["bundles"].as_array_mut().into_iter().flatten() {
-            let (path, format) = (folder.join(&id).join(bundle["path"].as_str().unwrap_or_default()), bundle["format"].as_str().unwrap_or("clap").to_owned());
+            let inside = bundle["path"].as_str().unwrap_or_default().split('/');
+            let (path, format) = (inside.fold(folder.join(&id), |at, part| at.join(part)), bundle["format"].as_str().unwrap_or("clap").to_owned());
             let started = Instant::now();
             let (plugins, trouble) = tried(&format, &path);
             for wrong in &trouble { println!("  !! {id}: {wrong}"); }

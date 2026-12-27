@@ -2637,13 +2637,28 @@
   "version": "0.5.5",
   "kind": "reverb",
   "files": {
-   "macos": {
+   "macos-arm64": {
     "url": "https://github.com/reillypascal/RSAlgorithmicVerb/releases/download/v0.5.5/RSAlgorithmicVerb-v0.5.5-macOS.zip",
     "size": 12638320,
     "sha256": "ed18948fd51537b49c09ad8caa03bf2ea98bfaf673ccf95cbfe7102f8892a1de",
     "take": [
      "RSAlgorithmicVerb.vst3"
-    ]
+    ],
+    "tried": {
+     "RSAlgorithmicVerb.vst3": [
+      {
+       "features": [
+        "Fx"
+       ],
+       "id": "ABCDEF019182FAEB5273706952736176",
+       "kind": "effect",
+       "name": "RSAlgorithmicVerb",
+       "silent": false,
+       "vendor": "Reilly Spitzfaden",
+       "version": "0.5.5"
+      }
+     ]
+    }
    },
    "windows-x86_64": {
     "url": "https://github.com/reillypascal/RSAlgorithmicVerb/releases/download/v0.5.5/RSAlgorithmicVerb-v0.5.5-Windows.zip",
@@ -2757,26 +2772,34 @@
   "version": "1.2",
   "kind": "distortion",
   "files": {
-   "macos": {
+   "macos-arm64": {
     "url": "https://github.com/astriiddev/BitDOS-VST/releases/download/1.2/BitDOS_macOS.pkg",
     "size": 21068608,
     "sha256": "9c7f9c38645505aedb0ffe65a5869d34f59ded8f7965f46317602ea85afb4983",
     "take": [
      "BitDOS.vst3"
-    ]
+    ],
+    "tried": {
+     "BitDOS.vst3": [
+      {
+       "features": [
+        "Fx",
+        "Distortion"
+       ],
+       "id": "ABCDEF019182FAEB4D616E7556656F72",
+       "kind": "effect",
+       "name": "BitDOS",
+       "silent": false,
+       "vendor": "_astriid_",
+       "version": "1.0.0"
+      }
+     ]
+    }
    },
    "windows-x86_64": {
     "url": "https://github.com/astriiddev/BitDOS-VST/releases/download/1.2/BitDOS_win_x86_64.7z",
     "size": 10155098,
     "sha256": "6032437b460a037f7b51434b2a75b6618745ea0b12581447483789fffe65e709",
-    "take": [
-     "BitDOS.vst3"
-    ]
-   },
-   "linux-x86_64": {
-    "url": "https://github.com/astriiddev/BitDOS-VST/releases/download/1.2/BitDOS_linux_x86_64.7z",
-    "size": 23320647,
-    "sha256": "c507589990978f661f63faed5d8f157b0e18ff8a915b2477b98e12796718559e",
     "take": [
      "BitDOS.vst3"
     ]
@@ -2877,14 +2900,6 @@
     "url": "https://github.com/themightyzq/unravel-vst/releases/download/v1.7.0/Unravel-Windows.zip",
     "size": 5251664,
     "sha256": "3ae90a45c0e2b3e29ce152115630da89da6c85b2f4a7dcd87794a4687ec8ae43",
-    "take": [
-     "Unravel.vst3"
-    ]
-   },
-   "linux-x86_64": {
-    "url": "https://github.com/themightyzq/unravel-vst/releases/download/v1.7.0/Unravel-Linux.zip",
-    "size": 5203717,
-    "sha256": "954daa66435797ba0e6fceea265a123ad06151a8f6b46e9bacc9be4b577843c7",
     "take": [
      "Unravel.vst3"
     ]

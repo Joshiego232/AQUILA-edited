@@ -201,6 +201,14 @@ def take(plugin, file, platform, cache, into):
     return taken
 
 
+def opens(name, into):
+    """What a host opens of it. Away from the Mac a CLAP is one file; some lie in a folder of the same name."""
+    place = into / name
+    if name.endswith(".clap") and place.is_dir() and not (place / "Contents/MacOS").is_dir():
+        return next(p for p in sorted(place.rglob("*.clap")) if p.is_file()).relative_to(into).as_posix()
+    return name
+
+
 def lay_out(plugin, file, platform, cache, folder):
     into = folder / plugin["id"]
     taken = [name for name in take(plugin, file, platform, cache, into) if name.endswith((".clap", ".vst3"))]
@@ -210,7 +218,7 @@ def lay_out(plugin, file, platform, cache, folder):
         lighten(into / name, platform)
     shutil.copy(licence_text(plugin), into / "LICENCE.txt")
     (into / "SOURCE.txt").write_text(f"{plugin['name']} {plugin['version']} by {plugin['by']}\nLicence: {plugin['licence']}\nSource: {plugin['source']}\nThis file: {file['url']}\n", encoding="utf-8")
-    return [{"path": name, "format": name.rsplit(".", 1)[1]} | asks_for(into / name, platform) for name in sorted(taken)]
+    return [{"path": opens(name, into), "format": name.rsplit(".", 1)[1]} | asks_for(into / name, platform) for name in sorted(taken)]
 
 
 def asks_for(bundle, platform):
@@ -287,7 +295,14 @@ def pack(folder, out, checked=None):
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     index, total = [], 0
-    for entry in json.loads(pathlib.Path(checked or folder / "checked.json").read_text(encoding="utf-8")):
+    entries = json.loads(pathlib.Path(checked or folder / "checked.json").read_text(encoding="utf-8"))
+    # Those with a file for this processor alone were tried on one by hand: their file says what was found.
+    known = {entry["id"] for entry in entries}
+    for entry in json.loads((folder / "packs.json").read_text(encoding="utf-8")):
+        found = next(p["files"] for p in PLUGINS if p["id"] == entry["id"]).get(folder.name, {}).get("tried", {})
+        if entry["id"] not in known and found:
+            entries.append(entry | {"bundles": [b | {"plugins": found.get(b["path"], [])} for b in entry["bundles"]]})
+    for entry in entries:
         if not (folder / entry["id"]).is_dir():
             continue
         entry["bundles"] = [{k: b[k] for k in ("path", "format", "system", "plugins") if k in b} for b in entry["bundles"] if b["plugins"]]
@@ -353,7 +368,7 @@ def check():
         assert licence_text(p).is_file(), f"{name}: no text of its licence, {p['licence']}"
         assert "windows-x86_64" in p["files"] and any(k.startswith("macos") for k in p["files"]), f"{name}: not for a Mac and Windows both"
         for file in [*p["files"].values(), *p.get("data", [])]:
-            assert set(file) - {"to", "leave"} == {"url", "size", "sha256", "take"} and len(file["sha256"]) == 64 and file["url"].startswith("https://") and file["take"], f"{name}: {file}"
+            assert set(file) - {"to", "leave", "tried"} == {"url", "size", "sha256", "take"} and len(file["sha256"]) == 64 and file["url"].startswith("https://") and file["take"], f"{name}: {file}"
     credits(False)
     print(f"{len(PLUGINS)} projects, {sum(p['files']['windows-x86_64']['size'] for p in PLUGINS) / 1e6:.0f} MB of files for Windows")
 

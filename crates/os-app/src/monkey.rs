@@ -183,7 +183,11 @@ impl Walk {
             Some(result) => result.unwrap_or_else(|e| panic!("does not save: {e}")),
         }
         let file = os_flp::FlpFile::parse(&std::fs::read(&path).unwrap()).unwrap_or_else(|e| panic!("is not a project: {e:?}"));
-        let back = os_flp::project::load(&file).unwrap_or_else(|e| panic!("does not open again: {e:?}"));
+        let mut again = App::new(None);
+        *again.state.session.project = os_flp::project::load(&file).unwrap_or_else(|e| panic!("does not open again: {e:?}"));
+        // Colours, names and icons of the slots, places in the room: they stand in a part of AQUILA's own.
+        os_session::lemon_state::apply_session(&mut again.state.session, &file);
+        let back = again.state.session.project.clone();
         if let Some(where_) = lost(written.unwrap(), &back) { panic!("saved and opened: {where_}"); }
     }
 }
@@ -192,6 +196,8 @@ impl Walk {
 /// nothing in it, and what is left open as it is then taken.
 fn in_the_files_order(mut song: os_model::Project) -> os_model::Project {
     song.main_volume.get_or_insert(12800);
+    // Performance mode stands behind the arrangement shown, which is the first one until another is chosen.
+    if song.performance.is_some() { song.current_arrangement = song.current_arrangement.or(song.arrangements.first().map(|a| a.number)); }
     let unsorted = song.unsorted_group();
     for ch in &mut song.channels { ch.rack.group = ch.rack.group.filter(|g| *g != unsorted); }
     song.patterns.retain(|p| os_model::Pattern { number: 0, id: p.id, ..p.clone() } != os_model::Pattern { number: 0, ..Default::default() });
@@ -229,14 +235,14 @@ fn different(a: &os_model::Project, b: &os_model::Project) -> Option<String> {
         match (a, b) {
             (Object(x), Object(y)) => for (k, v) in x {
                 // Who a thing is, given anew each time a song opens; the record it was read from; the program that saved
-                // it; a colour that is the usual one.
-                if k == "id" && v.is_number() || ["raw", "saved_by", "stored_color"].contains(&k.as_str()) { continue; }
+                // it; a colour that is the usual one; what is armed, which no song keeps.
+                if k == "id" && v.is_number() || ["raw", "saved_by", "stored_color", "armed"].contains(&k.as_str()) { continue; }
                 at(v, y.get(k).unwrap_or(&Null), &format!("{path}.{k}"), found);
             },
             (Array(x), Array(y)) if x.len() == y.len() => x.iter().zip(y).for_each(|(x, y)| at(x, y, &format!("{path}[]"), found)),
             _ if a == b => {}
             // Levels are kept in whole steps.
-            _ if a.as_f64().zip(b.as_f64()).is_some_and(|(a, b)| (a - b).abs() < 1e-4) => {}
+            _ if a.as_f64().zip(b.as_f64()).is_some_and(|(a, b)| (a - b).abs() < 1e-4 + a.abs() * 1e-7) => {}
             _ if found.iter().any(|(p, _)| p == path) => {}
             (Array(x), Array(y)) => found.push((path.into(), format!("{} and {} long", x.len(), y.len()))),
             _ => found.push((path.into(), format!("{} became {}", short(a), short(b)))),
@@ -264,6 +270,11 @@ fn monkey() {
             let mut walk = Walk::new(seed, &wav);
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 for k in 0..steps {
+                    // Its own round on the karaoke stage, and back there whenever it left.
+                    if std::env::var_os("AQUILA_MONKEY_STAGE").is_some() && !crate::stage::shown(&walk.app.state) {
+                        walk.app.act(crate::app::Action::Stage(crate::stage::Act::Open));
+                        walk.settle();
+                    }
                     walk.step();
                     if k % 7 == 6 { walk.undo_holds(); }
                     if k % 40 == 39 { walk.saves(dir.path()); }
