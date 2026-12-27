@@ -1000,6 +1000,8 @@ pub struct PlaylistState {
     pub key_root: u8,
     pub key_scale: i32,
     pub clipboard: Vec<Clip>,
+    /// Stable source ids of the clipboard clips, so paste follows patterns and channels through renumbering.
+    pub clipboard_sources: Vec<os_model::Id>,
     pub overlay: Option<Overlay>,
     pub popup: Option<Popup>,
     pub edit: Option<TextEdit>,
@@ -1216,6 +1218,7 @@ impl Default for PlaylistState {
             key_root: 0,
             key_scale: -2,
             clipboard: Vec::new(),
+            clipboard_sources: Vec::new(),
             overlay: None,
             popup: None,
             edit: None,
@@ -3482,14 +3485,60 @@ pub fn duplicate(s: &mut State) {
     s.piano.dirty = true;
 }
 
+fn source_ids(s: &State, cs: &[Clip]) -> Vec<os_model::Id> {
+    cs.iter()
+        .map(|c| match c.source {
+            ClipSource::Pattern(n) => s.project.patterns.iter().find(|p| p.number == n).map(|p| p.id).unwrap_or(os_model::Id::NONE),
+            ClipSource::Channel(ch) => s.project.channel(ch).map(|c| c.id).unwrap_or(os_model::Id::NONE),
+        })
+        .collect()
+}
+
 pub fn copy(s: &mut State) {
+    crate::control_ui::settle_ids(s);
     let idx = copy_indices(s, with_groups(s, s.playlist.sel.clone()));
-    s.playlist.clipboard = idx.iter().filter_map(|&i| clips(s).get(i).cloned()).collect();
+    let cs: Vec<Clip> = idx.iter().filter_map(|&i| clips(s).get(i).cloned()).collect();
+    s.playlist.clipboard_sources = source_ids(s, &cs);
+    s.playlist.clipboard = cs;
 }
 
 /// Paste at the song position, anchoring to the selected lane in the attached view.
 pub fn paste(s: &mut State) {
-    let cb = s.playlist.clipboard.clone();
+    let raw = s.playlist.clipboard.clone();
+    let ids = s.playlist.clipboard_sources.clone();
+    let mut cb = Vec::with_capacity(raw.len());
+    for (i, mut clip) in raw.into_iter().enumerate() {
+        let Some(&id) = ids.get(i) else {
+            cb.push(clip);
+            continue;
+        };
+        let mapped = match clip.source {
+            ClipSource::Pattern(n) => {
+                if id.0 == 0 {
+                    s.project.patterns.iter().any(|p| p.number == n).then_some(ClipSource::Pattern(n))
+                } else {
+                    s.project.patterns.iter().find(|p| p.id.0 == id.0).map(|p| ClipSource::Pattern(p.number))
+                }
+            }
+            ClipSource::Channel(ch) => {
+                if id.0 == 0 {
+                    s.project.channel(ch).map(|_| ClipSource::Channel(ch))
+                } else {
+                    s.project.channels.iter().find(|c| c.id.0 == id.0).map(|c| ClipSource::Channel(c.index))
+                }
+            }
+        };
+        if let Some(source) = mapped {
+            clip.source = source;
+            cb.push(clip);
+        }
+    }
+    if cb.is_empty() {
+        if !s.playlist.clipboard.is_empty() {
+            s.message = Some("The copied clips' patterns or channels are gone.".into());
+        }
+        return;
+    }
     let Some(first) = cb.iter().map(|c| c.position).min() else { return };
     if let Err(message) = crate::clip_effects::check_placements(s, cb.iter().map(|c| c.source)) {
         s.message = Some(message.into());
@@ -9079,8 +9128,11 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
         Cmd::Cut => {
             let sel = with_groups(s, s.playlist.sel.clone());
             if indices_position_locked(s, &sel) { return Some(CLIP_LOCK_MESSAGE.into()); }
+            crate::control_ui::settle_ids(s);
             snapshot(s);
-            s.playlist.clipboard = sel.iter().filter_map(|&i| clips(s).get(i).cloned()).collect();
+            let cs: Vec<Clip> = sel.iter().filter_map(|&i| clips(s).get(i).cloned()).collect();
+            s.playlist.clipboard_sources = source_ids(s, &cs);
+            s.playlist.clipboard = cs;
             delete(s, sel);
             None
         }

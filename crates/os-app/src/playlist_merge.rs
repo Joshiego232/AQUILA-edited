@@ -872,6 +872,30 @@ use crate::edit::playlist::{arr_mut};
         assert_eq!(crate::comping::parent(&app.state, 2), Some(1));
     }
 
+    /// A pasted clip keeps its own pattern or channel through renumbering, and is skipped when that source is gone.
+    #[test]
+    fn pasted_clips_follow_their_source_id_and_skip_deleted_ones() {
+        let mut first = app();
+        first.state.session.project.patterns = (1..=4).map(|n| Pattern { number: n, ..Pattern::default() }).collect();
+        arr_mut(&mut first.state.session).clips = vec![Clip::new(0, 384, 0, ClipSource::Pattern(3))];
+        first.state.playlist.sel = vec![0];
+        run(&mut first, crate::playlist::Cmd::Copy);
+        crate::patterns::renumber(&mut first.state, |n| if n == 1 { None } else { Some(n - 1) });
+        first.state.playlist.pos = 1000;
+        run(&mut first, crate::playlist::Cmd::Paste);
+        let pasted = clips(&first.state.session).last().unwrap().clone();
+        assert_eq!(pasted.source, ClipSource::Pattern(2));
+
+        let mut app2 = app();
+        arr_mut(&mut app2.state.session).clips = vec![Clip::new(0, 384, 0, ClipSource::Pattern(1))];
+        app2.state.playlist.sel = vec![0];
+        run(&mut app2, crate::playlist::Cmd::Copy);
+        crate::patterns::renumber(&mut app2.state, |n| if n == 1 { None } else { Some(n) });
+        app2.state.playlist.pos = 1000;
+        run(&mut app2, crate::playlist::Cmd::Paste);
+        assert_eq!(clips(&app2.state.session).len(), 0);
+    }
+
     /// The ▸ menu's Collapse all / Expand all grouped tracks set every group; undo puts them back.
     #[test]
     fn collapse_and_expand_all() {
