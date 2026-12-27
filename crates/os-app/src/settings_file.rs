@@ -302,7 +302,33 @@ pub(crate) fn set_flag(key: &str, on: bool) {
 
 #[cfg_attr(test, allow(dead_code))]
 fn load() -> Store {
-    os_paths::user_file("settings.txt").and_then(|f| std::fs::read_to_string(f).ok()).map(|t| Store::parse(&t)).unwrap_or_default()
+    let path = os_paths::user_file("settings.txt");
+    let (store, should_save) = load_from(path.as_deref(), &crate::prefs::language::system_locales());
+    if should_save {
+        save(&store);
+    }
+    store
+}
+
+/// Reads `settings.txt` when present without changing existing profiles. Only on a fresh profile (no `settings.txt`)
+/// does it pick the system language when supported, signalling that the choice should be saved.
+#[cfg_attr(not(test), allow(dead_code))]
+fn load_from(path: Option<&std::path::Path>, locales: &[String]) -> (Store, bool) {
+    if let Some(f) = path {
+        if let Ok(text) = std::fs::read_to_string(f) {
+            return (Store::parse(&text), false);
+        }
+        if f.exists() {
+            return (Store::default(), false);
+        }
+    }
+    let mut store = Store::default();
+    let index = crate::prefs::language::choice_for_locales(locales.iter().map(String::as_str));
+    if index != 0 {
+        store.set(crate::prefs::INTERFACE_LANGUAGE.key, crate::prefs::INTERFACE_LANGUAGE.choices[index]);
+        return (store, path.is_some());
+    }
+    (store, false)
 }
 
 /// Writes a whole new file beside the old one and then puts it in its place, so a crash part-way leaves the old file.
@@ -379,5 +405,36 @@ mod tests {
         assert_eq!(get("clock_mode").as_deref(), Some("two lines"));
         write("clock_mode", "");
         assert_eq!(get("clock_mode"), None);
+    }
+
+    #[test]
+    fn first_start_picks_system_language_without_touching_existing_profiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.txt");
+        let italian = vec!["it-IT".to_owned(), "en-US".to_owned()];
+
+        let (fresh, should_save) = load_from(Some(&file), &italian);
+        assert!(should_save);
+        assert_eq!(fresh.get(crate::prefs::INTERFACE_LANGUAGE.key), Some("Italiano"));
+
+        let (unsupported, should_save) = load_from(Some(&file), &["pl-PL".to_owned()]);
+        assert!(!should_save);
+        assert_eq!(unsupported.get(crate::prefs::INTERFACE_LANGUAGE.key), None);
+
+        std::fs::write(&file, "theme=dark\n").unwrap();
+        let (existing, should_save) = load_from(Some(&file), &italian);
+        assert!(!should_save);
+        assert_eq!(existing.get(crate::prefs::INTERFACE_LANGUAGE.key), None);
+        assert_eq!(existing.get("theme"), Some("dark"));
+
+        std::fs::write(&file, "interface_language=English\n").unwrap();
+        let (chosen_english, should_save) = load_from(Some(&file), &italian);
+        assert!(!should_save);
+        assert_eq!(chosen_english.get(crate::prefs::INTERFACE_LANGUAGE.key), Some("English"));
+
+        std::fs::write(&file, "interface_language=Deutsch\n").unwrap();
+        let (chosen_other, should_save) = load_from(Some(&file), &italian);
+        assert!(!should_save);
+        assert_eq!(chosen_other.get(crate::prefs::INTERFACE_LANGUAGE.key), Some("Deutsch"));
     }
 }
