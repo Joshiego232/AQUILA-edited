@@ -43388,6 +43388,37 @@ app.state.cables.borrow_mut().animate(false);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Export all playlist tracks gives no file for a row that holds only an automation clip, while the exported
+    /// file still plays that automation curve over the song.
+    #[test]
+    fn playlist_export_tracks_keeps_automation_with_the_song_and_skips_its_row() {
+        use crate::playlist as pl;
+        use os_model::{ChannelKind, Clip, ClipSource};
+        let Ok(mut c) = Canvas::new(1920, 1080, 1.0) else { return };
+        let (mut app, _, _, bar) = ruler_app(&mut c);
+        let ppq = u32::from(app.state.session.project.ppq);
+        let ch = app.state.session.project.channels[0].index;
+        app.state.session.project.patterns[0].notes = vec![os_model::Note { length: ppq, ..os_model::Note::step(ch, 0) }];
+        crate::playlist::add_clip_channel(&mut app.state, ChannelKind::Automation);
+        let auto = app.state.session.project.channels.iter().rfind(|ch| ch.kind == ChannelKind::Automation).unwrap().index;
+        let a = pl::arr_mut(&mut app.state);
+        a.clips = vec![
+            Clip::new(0, 2 * bar, 0, ClipSource::Pattern(1)),
+            Clip::new(0, 2 * bar, 2, ClipSource::Channel(auto)),
+        ];
+        let stem = format!("os-automation-export-{}", std::process::id());
+        let dir = std::env::temp_dir().join("Rendered").join(format!("{stem} tracks"));
+        let _ = std::fs::remove_dir_all(&dir);
+        app.state.session.path = Some(std::env::temp_dir().join(format!("{stem}.flp")));
+        pl::run(&mut app, pl::Cmd::ExportTracks).unwrap();
+        let done = finish_playlist_render(&mut app);
+        assert!(done.starts_with("Exported 1 track"), "{done}");
+        let files: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(files[0].starts_with("01 "), "{files:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Arrangements (spec: ui/playlist.md §12): add, rename, clone, merge, delete, switch; saved and read back with
     /// the shown one.
     #[test]

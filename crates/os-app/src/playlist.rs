@@ -10030,6 +10030,7 @@ pub(crate) fn export_tracks_replacing(app: &mut App, approved: &[PathBuf]) -> St
     let Some(end) = audible.iter().map(|c| c.end()).max() else { return "Export tracks: the arranger has no clips to play".into() };
     let todo: Vec<Part> = audible
         .iter()
+        .filter(|c| source_kind(s, c.source) != PickKind::Automation)
         .map(|c| c.track)
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
@@ -10091,10 +10092,14 @@ fn next_track(app: &mut App) -> String {
         app.playlist_render = None;
         return m;
     };
-    let (dir, mine): (PathBuf, Vec<Clip>) =
-        (dir.clone(), audible.iter().filter(|c| part.tracks.contains(&c.track)).cloned().collect());
-    let approved = approved.clone();
     let s = &app.state;
+    // Automation curves play with every file, wherever their row is: they shape the tracks beside them.
+    let (dir, mine): (PathBuf, Vec<Clip>) = (dir.clone(), audible
+        .iter()
+        .filter(|c| part.tracks.contains(&c.track) || source_kind(s, c.source) == PickKind::Automation)
+        .cloned()
+        .collect());
+    let approved = approved.clone();
     let t = part.tracks[0];
     let mut job = render_job(s, &dir, &part.name, part.end, part.ring);
     job.approved_replacements = approved;
