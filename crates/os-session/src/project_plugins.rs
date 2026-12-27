@@ -885,6 +885,8 @@ mod tests {
         r.path = "D:/elsewhere/Other.clap".into();
         assert_eq!(find(&list, &r), Some(0), "same name, moved file");
         r.name = "Something else".into();
+        assert_eq!(find(&list, &r), Some(0), "same id, another name");
+        r.id.clear();
         assert_eq!(find(&list, &r), None);
     }
 
