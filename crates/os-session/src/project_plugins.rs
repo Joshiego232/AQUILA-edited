@@ -97,9 +97,9 @@ pub fn plugin_ref(d: &Descriptor, state: Vec<u8>) -> PluginRef {
     };
     PluginRef {
         format: d.format.as_str().into(),
-        // A CLAP id has no place in the wrapper state (spec §4): such plugins are found by file and name.
+        // With the id a song opens in the window as one that the window saved: its automatic sidechains go by it.
         id: if d.is_vst2_x86() { format!("{}:x86", d.id) }
-            else if matches!(d.format, Format::Vst3 | Format::Vst2 | Format::AudioUnit) { d.id.clone() }
+            else if matches!(d.format, Format::Clap | Format::Vst3 | Format::Vst2 | Format::AudioUnit) { d.id.clone() }
             else { String::new() },
         name: d.name.clone(),
         vendor: d.vendor.clone(),

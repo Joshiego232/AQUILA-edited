@@ -47,7 +47,7 @@ pub fn routing_items(s: &State, row: usize) -> Vec<crate::playlist::PItem> {
         let mut choices = vec![choose("None".into(), None)];
         for destination in &s.project.channels {
             if s.project.can_send_plugin_notes(channel.index, destination.index) {
-                let name = destination.name.as_deref().or(destination.plugin.as_deref()).unwrap_or("Instrument");
+                let name = destination.name.clone().or_else(|| crate::project_plugins::plugin_title(destination)).unwrap_or_else(|| "Instrument".into());
                 choices.push(choose(format!("{} · {name}", u32::from(destination.index) + 1), Some(destination.index)));
             }
         }

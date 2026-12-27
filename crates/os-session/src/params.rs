@@ -173,7 +173,7 @@ pub fn owner_name(s: &crate::session::Session, key: usize) -> String {
         }
         None => {
             let ch = s.project.channels.get(key);
-            ch.and_then(|c| c.name.clone().or_else(|| c.plugin.clone())).unwrap_or_else(|| format!("Channel {}", key + 1))
+            ch.and_then(|c| c.name.clone().or_else(|| crate::project_plugins::plugin_title(c))).unwrap_or_else(|| format!("Channel {}", key + 1))
         }
     }
 }

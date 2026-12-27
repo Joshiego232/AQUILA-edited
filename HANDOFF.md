@@ -1762,3 +1762,10 @@ Da `5bff4410` in poi lavora una sola sessione. Tutto è nel ramo `prova/ricerca-
 - **MIDI Out:** `state` diceva "Lemon MIDI Out", anche prima di salvare, e `add_channel` con quel nome crea un canale che non è un MIDI Out. Ora dice "MIDI Out".
 - **Resta da fare:** l'assistente dentro la finestra ha lo stesso difetto (`ai_commands.rs`: `lemon_state`, e `lemon_effect` che in una canzone salvata aggiunge un secondo effetto invece di aprire quello che c'è). Una canzone salvata con `--serve` perde nella finestra il sidechain automatico di ML Gate, ML Bus Comp e ML Spacer, perché `plugin_ref` di `os-session` non scrive l'id CLAP.
 - **Prove:** `state_names_every_plugin_as_commands_take_it_in_a_saved_song` (tutti i plug-in che `plugins` elenca), `state_names_a_channels_plugin_as_commands_take_it` (ora anche MIDI Out), `a_wrapped_plugin_goes_by_its_own_name`.
+
+## 46. Assistente, sidechain automatico e nomi dei canali dopo il salvataggio — 27 dicembre 2026
+
+- **Stessa causa dei §44 e §45**, in altri tre punti.
+- **Assistente nella finestra** (`ai_commands.rs`): in una canzone salvata `lemon_state` chiamava ogni effetto "Fruity Wrapper" e `lemon_effect` con `open` ne aggiungeva un secondo. Ora usano `slot_title`. Prova: `a_saved_songs_effects_keep_their_names`.
+- **Sidechain automatico** di ML Gate, ML Bus Comp e ML Spacer: una canzone salvata senza finestra lo perdeva quando la finestra la apriva. `plugin_ref` di `os-session` non scriveva l'id CLAP, e `finds_its_key` riconosce i tre solo da quello. Ora l'id si scrive come fa la finestra, e nelle canzoni già salvate senza id basta il nome dentro il wrapper. Prova: `a_song_saved_without_a_window_keeps_its_automatic_keys`.
+- **Canali senza un nome loro** (canzoni importate): `owner_name` e il menu "Send VST3 output notes to" danno il nome dello strumento. `os-app` usa `plugin_title` di `os-session`, senza più una copia. Prova: `a_channel_without_a_name_goes_by_its_instruments`.

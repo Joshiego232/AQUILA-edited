@@ -18,6 +18,7 @@ use os_flp::wrapper::{self, WRAPPER};
 use os_host::{Descriptor, Format};
 use os_model::{Channel, ChannelKind, PluginRef, Project, SlotPlugin};
 use os_session::project_plugins::has_companion_clap;
+pub use os_session::project_plugins::plugin_title;
 
 use crate::plugins::{format_name, fx_of, Available, Plugins};
 
@@ -286,7 +287,11 @@ const AUTOMATIC_KEY_PORT: i32 = -1;
 const KEYED: [(&str, &str); 3] = [(ml_spacer::NAME, ml_spacer::ID), ("ML Gate", "org.aquila.ml-gate"), ("ML Bus Comp", "org.aquila.ml-bus-comp")];
 
 pub(crate) fn finds_its_key(slot: &SlotPlugin) -> bool {
-    KEYED.iter().any(|(name, id)| slot.name == *name || slot.name == WRAPPER && wrapper::clap_id(&slot.state) == Some(*id))
+    KEYED.iter().any(|(name, id)| slot.name == *name || slot.name == WRAPPER && match wrapper::clap_id(&slot.state) {
+        Some(found) => found == *id,
+        // Songs saved without a window held no id at first: the name inside says which effect it is.
+        None => wrapper::plugin_name(&slot.state).as_deref() == Some(*name),
+    })
 }
 
 pub(crate) fn key_is_automatic(slot: &SlotPlugin) -> bool {
@@ -612,14 +617,6 @@ fn name_list(mut names: Vec<String>, max: usize) -> String {
         s.push_str(&format!(" and {more} more"));
     }
     s
-}
-
-/// What a channel's plugin is called on screen: a wrapped plugin's own name, else the plugin name.
-pub fn plugin_title(ch: &Channel) -> Option<String> {
-    let name = (ch.kind == ChannelKind::Plugin && ch.plugin.as_deref() == Some(WRAPPER))
-        .then(|| wrapper::plugin_name(ch.plugin_state.as_deref()?)).flatten();
-    name.map(|n| crate::plugins::canonical_name(&n).to_string())
-        .or_else(|| ch.plugin.as_deref().map(|n| crate::osc3::label(n).to_string()))
 }
 
 /// What a mixer slot shows: a wrapped plugin's own name, else the slot's label (spec: ui/mixer.md §7).
@@ -995,6 +992,25 @@ mod tests {
     use super::*;
     use crate::app::App;
     use crate::plugins::{fx_key, LEMON_EQ, LEMON_SAMPLER};
+
+    /// ML Gate, ML Bus Comp and ML Spacer find their key by themselves in a song saved without a window too, also in one
+    /// from before such songs held the effects' ids. Another maker's effect of the same name does not.
+    #[test]
+    fn a_song_saved_without_a_window_keeps_its_automatic_keys() {
+        for (name, id) in KEYED {
+            let effect = crate::plugins::builtin_effects().into_iter().find(|p| p.desc.id == id).unwrap();
+            let slot = |r: &PluginRef| SlotPlugin {
+                id: os_model::Id::NONE, midi: Default::default(), name: WRAPPER.into(), state: wrapper::encode(None, r),
+            };
+            let mut saved = os_session::project_plugins::plugin_ref(&effect.desc, Vec::new());
+            assert_eq!((saved.name.as_str(), saved.id.as_str()), (name, id));
+            assert!(key_is_automatic(&slot(&saved)), "{name}");
+            saved.id.clear();
+            assert!(key_is_automatic(&slot(&saved)), "{name} in an older song");
+            saved.id = "com.example.same-name".into();
+            assert!(!finds_its_key(&slot(&saved)), "another {name}");
+        }
+    }
 
     #[test]
     fn stock_catalog_brands_current_metadata_and_resolves_legacy_clap_projects() {

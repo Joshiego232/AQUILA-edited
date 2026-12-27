@@ -233,7 +233,7 @@ pub(crate) fn owner_name(s: &State, key: usize) -> String {
         }
         None => {
             let ch = s.project.channels.get(key);
-            ch.and_then(|c| c.name.clone().or_else(|| c.plugin.clone())).unwrap_or_else(|| format!("Channel {}", key + 1))
+            ch.and_then(|c| c.name.clone().or_else(|| crate::project_plugins::plugin_title(c))).unwrap_or_else(|| format!("Channel {}", key + 1))
         }
     }
 }
@@ -1162,6 +1162,27 @@ mod tests {
         p.note(Tweak::Host(Action::Tempo));
         p.note(Tweak::Plugin { key: 0, index: 0 });
         assert_eq!(p.last, vec![Tweak::Plugin { key: 0, index: 0 }, Tweak::Host(Action::Tempo)]);
+    }
+
+    /// A channel without a name of its own (an imported song's) goes by its instrument's: the one inside the wrapper, once
+    /// the song is saved.
+    #[test]
+    fn a_channel_without_a_name_goes_by_its_instruments() {
+        let mut app = App::new(None);
+        *app.state.project = crate::app::test_project();
+        let keys = crate::plugins::builtin().into_iter().find(|a| a.desc.name == "ML Keys").unwrap();
+        let state = os_flp::wrapper::encode(None, &crate::project_plugins::plugin_ref(&keys.desc, Vec::new()));
+        for (plugin, plugin_state) in [("ML Keys", None), (os_flp::wrapper::WRAPPER, Some(state))] {
+            for ch in &mut app.state.project.channels[..2] {
+                (ch.kind, ch.name) = (os_model::ChannelKind::Plugin, None);
+                (ch.plugin, ch.plugin_state) = (Some(plugin.into()), plugin_state.clone());
+            }
+            assert_eq!(owner_name(&app.state, 1), "ML Keys");
+            assert_eq!(os_session::params::owner_name(&app.state.session, 1), "ML Keys");
+            let menu = crate::rack_controls::routing_items(&app.state, 0);
+            let sends = menu.iter().find(|item| item.label == "Send VST3 output notes to").unwrap();
+            assert_eq!(sends.children[1].label, "2 · ML Keys");
+        }
     }
 
     /// "Most recent" follows its plugin's parameter when the plugin's rack row moves, and is forgotten when the row goes.

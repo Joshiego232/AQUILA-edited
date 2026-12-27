@@ -194,7 +194,7 @@ fn state(app: &App) -> Value {
     let s = &app.state;
     json!({"tempo":s.tempo,"ppq":s.project.ppq,"pattern":s.pattern,"song":s.song_mode,"playing":app.transport.playing(),"selected_channel":s.selected_channel,"selected_mixer":s.selected_mixer,
  "channels":s.project.channels.iter().enumerate().map(|(i,c)|json!({"row":i,"index":c.index,"name":c.name,"kind":format!("{:?}",c.kind),"mixer_track":c.mixer_track,"enabled":c.enabled,"volume":c.volume,"pan":c.pan})).collect::<Vec<_>>(),
- "mixer":s.project.mixer.iter().filter(|m|m.index<=crate::mixer::max_insert(&s.project)).map(|m|json!({"track":m.index,"name":m.name,"volume":m.volume.unwrap_or(0.8),"pan":m.pan.unwrap_or(0.),"enabled":m.enabled,"effects":m.slots_enabled,"strip_bypassed":m.strip_bypassed,"strip":m.strip,"eq":m.eq,"routes":m.routes,"slots":m.slots.iter().enumerate().filter_map(|(k,p)|p.as_ref().map(|p|json!({"physical_slot":k,"user_slot":if k==10{Value::Null}else{json!(crate::mixer::user_slot_index(k as u8)+1)},"name":p.name,"hosted_key":crate::plugins::fx_key(m.index,k as u8)}))).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+ "mixer":s.project.mixer.iter().filter(|m|m.index<=crate::mixer::max_insert(&s.project)).map(|m|json!({"track":m.index,"name":m.name,"volume":m.volume.unwrap_or(0.8),"pan":m.pan.unwrap_or(0.),"enabled":m.enabled,"effects":m.slots_enabled,"strip_bypassed":m.strip_bypassed,"strip":m.strip,"eq":m.eq,"routes":m.routes,"slots":m.slots.iter().enumerate().filter_map(|(k,p)|p.as_ref().map(|p|json!({"physical_slot":k,"user_slot":if k==10{Value::Null}else{json!(crate::mixer::user_slot_index(k as u8)+1)},"name":crate::project_plugins::slot_title(p),"hosted_key":crate::plugins::fx_key(m.index,k as u8)}))).collect::<Vec<_>>()})).collect::<Vec<_>>(),
  "patterns":s.project.patterns.iter().map(|p|json!({"number":p.number,"name":p.name,"notes":p.notes.len()})).collect::<Vec<_>>(),
  "playlist_tracks":s.project.arrangement().map(|a|a.tracks.iter().enumerate().map(|(i,t)|json!({"track":i,"name":t.name,"frozen":t.frozen.is_some(),"comp":t.comp})).collect::<Vec<_>>()),
  "clip_count":pl::clips(s).len(),"automation":s.project.automations.iter().map(|a|json!({"channel":a.channel,"targets":a.targets,"points":a.points.len()})).collect::<Vec<_>>(),
@@ -305,7 +305,7 @@ pub fn call_voice(app: &mut App, name: &str, args: &Value) -> Result<Value> {
             if !matches!(mode,"load"|"open") {return Err("Unknown effect operation.".into());}
             let matches:Vec<_>=app.plugins.effects.iter().enumerate().filter(|(_,p)|p.desc.name.eq_ignore_ascii_case(name)).map(|(i,_)|i).collect();
             if matches.len()!=1 {return Err(format!("The installed effect name {name} is missing or ambiguous."));}
-            let existing:Vec<_>=crate::mixer::track(&app.state,t).unwrap().slots.iter().enumerate().filter(|(_,p)|p.as_ref().is_some_and(|p|crate::plugins::slot_label(&p.name).eq_ignore_ascii_case(name))).map(|(i,_)|i as u8).collect();
+            let existing:Vec<_>=crate::mixer::track(&app.state,t).unwrap().slots.iter().enumerate().filter(|(_,p)|p.as_ref().is_some_and(|p|crate::project_plugins::slot_title(p).eq_ignore_ascii_case(name))).map(|(i,_)|i as u8).collect();
             app.state.selected_mixer=t; app.state.mixer.sel.clear(); app.state.raise(Win::Mixer);
             let slot=if mode=="open" && !existing.is_empty() {
                 if existing.len()!=1 {return Err("Several matching effects are on this track. Specify a slot.".into());}
@@ -987,6 +987,27 @@ mod mix_lens_mcp_tests {
             MixLensCommand::parse(&json!({"op":"present","request_id":"2"})),
             Ok(MixLensCommand::Present { .. })
         ));
+    }
+
+    /// In a saved song the assistant still sees an effect by its own name, and "open" finds the one a track has instead of
+    /// adding another.
+    #[test]
+    fn a_saved_songs_effects_keep_their_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(None);
+        *app.state.project = crate::app::test_project();
+        app.plugins = crate::plugins::Plugins::builtins();
+        let open = |app: &mut App| call_voice(app, "lemon_effect", &json!({"name": "ML Tape", "track": 1, "mode": "open"})).unwrap()["slot"].clone();
+        let slot = open(&mut app);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !app.plugins.hosted.contains_key(&crate::plugins::fx_key(1, slot.as_u64().unwrap() as u8)) {
+            app.tick();
+            app.plugin_tick();
+            assert!(std::time::Instant::now() < until, "{:?}", app.state.message);
+        }
+        app.save_to(dir.path().join("Song.lmn"));
+        assert_eq!(state(&app)["mixer"][1]["slots"][0]["name"], "ML Tape");
+        assert_eq!(open(&mut app), slot);
     }
 
     #[test]
