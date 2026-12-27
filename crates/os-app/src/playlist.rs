@@ -11187,8 +11187,8 @@ mod tests {
         let expected = [
             (0, 6 * bar, None, 0),
             (8 * bar, 6 * bar, Some((0., 8000.)), 0),
-            // Pitched-down clip is not trimmed below what fit_clips would keep audible.
-            (8 * bar, 12 * bar, None, -1200),
+            // A pitched-down whole clip plays its sample at half speed, so fit_clips gives it twice the bars.
+            (8 * bar, 24 * bar, None, -1200),
             // Unfaded trimmed clip played past its old 3-bar box to the end of its trim at bar 20.
             (14 * bar, 6 * bar, Some((4000., 12000.)), 0),
             // Faded trimmed clip faded to silence at its old 3-bar box end.
