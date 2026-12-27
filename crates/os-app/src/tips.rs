@@ -53,7 +53,7 @@ struct Note {
 fn silent(action: &Action) -> bool {
     !crate::app::hover_is_visible(action)
         || matches!(action, Action::PlPopup(_) | Action::PlPopupSub(_) | Action::PlPopupDeep(..) | Action::MenuItem(..) | Action::MenuSub(..)
-            | Action::Menu(_) | Action::NewTrack(_) | Action::Settings(crate::views::settings::SAct::Tab(_)) | Action::TextCaret(..) | Action::Step(..) | Action::PianoCommand(crate::piano_tools::NCmd::SessionPart(..)))
+            | Action::Menu(_) | Action::NewTrack(_) | Action::Settings(crate::views::settings::SAct::Tab(_)) | Action::TextCaret(..) | Action::Step(..) | Action::PadStep(..) | Action::PianoCommand(crate::piano_tools::NCmd::SessionPart(..)))
 }
 
 /// A button of the mouse went down.

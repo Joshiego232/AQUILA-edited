@@ -36,7 +36,7 @@ impl RowDrag {
         }
         let row = match *action {
             Action::ChannelSelect(row) | Action::RackSelect(row) | Action::RackSelection(row) | Action::RackRoll(row) => Some(row),
-            Action::Step(row, _) if app.ctrl => Some(row),
+            Action::Step(row, _) | Action::PadStep(row, _, _) if app.ctrl => Some(row),
             Action::RackArea | Action::RackStepGap => views::rack::row_at(s, y),
             _ => return None,
         };

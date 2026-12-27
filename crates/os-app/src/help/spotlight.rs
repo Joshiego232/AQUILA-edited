@@ -199,7 +199,7 @@ impl Target {
                 (2, "Open the Browser's files tab to find samples.")
             }
             (Browser, Action::BrowserList) => (1, "Browse files and other sources here."),
-            (RackSteps, Action::Step(..)) => (1, "Click a step to turn it on or off."),
+            (RackSteps, Action::Step(..) | Action::PadStep(..)) => (1, "Click a step to turn it on or off."),
             (RackRoute, Action::RackMixer(_)) => (
                 1,
                 "Click a channel's Mixer track number to choose its destination.",

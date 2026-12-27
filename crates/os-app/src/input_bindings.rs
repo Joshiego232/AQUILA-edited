@@ -1018,6 +1018,7 @@ pub fn press(app: &mut App, button: usize) -> bool {
                 | Action::RackArea
                 | Action::RackStepGap
                 | Action::Step(..)
+                | Action::PadStep(..)
                 | Action::RackSelect(_)
                 | Action::RackSelection(_)
                 | Action::BrowserRow(_)

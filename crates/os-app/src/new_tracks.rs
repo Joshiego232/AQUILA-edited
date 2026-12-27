@@ -230,7 +230,15 @@ pub(crate) fn instrument_added(app: &mut App, row: u16, pattern: u16) {
     notes.color = notes.color.or(color);
     let bar = s.project.bar_ticks();
     let at = s.playlist.pos / bar.max(1) * bar;
-    pl::arr_mut(s).clips.push(Clip::new(at, 4 * bar, row, ClipSource::Pattern(pattern)));
+    let drums = channel.is_some_and(|ch| s.project.channels[ch].plugin.as_deref() == Some("ML Drums"));
+    if drums {
+        // ML Drums opens the 1-bar step sequencer: place four 1-bar clips so the engine plays every bar.
+        for i in 0..4u32 {
+            pl::arr_mut(s).clips.push(Clip::new(at + i * bar, bar, row, ClipSource::Pattern(pattern)));
+        }
+    } else {
+        pl::arr_mut(s).clips.push(Clip::new(at, 4 * bar, row, ClipSource::Pattern(pattern)));
+    }
     s.song_mode = true;
     s.raise(Win::PianoRoll);
     let height = app.piano_height();
@@ -369,11 +377,47 @@ mod tests {
         app.act(Action::NewTrack(Kind::Drums));
         app.paint(&mut c, None);
         assert_eq!(pl::track_count(&app.state), 1);
-        let clip = &pl::clips(&app.state)[0];
-        assert!(matches!(clip.source, ClipSource::Pattern(n) if n == app.state.pattern));
-        assert_eq!((clip.track, clip.length), (0, 4 * app.state.project.bar_ticks()));
+        let bar = app.state.project.bar_ticks();
+        let clips = pl::clips(&app.state);
+        assert_eq!(clips.len(), 4);
+        for (i, clip) in clips.iter().enumerate() {
+            assert!(matches!(clip.source, ClipSource::Pattern(n) if n == app.state.pattern));
+            assert_eq!((clip.track, clip.position, clip.length), (0, i as u32 * bar, bar));
+        }
+        // The engine plays every bar without silent gaps.
+        let plays = os_engine::engine::arrangement_pattern_plays(&app.state.project);
+        assert_eq!(plays.len(), 4);
+        for i in 0..4u32 {
+            let tick = f64::from(i * bar + bar / 2);
+            assert_eq!(os_engine::engine::arrangement_pattern_tick(&app.state.project, app.state.pattern, tick), Some(f64::from(bar / 2)));
+        }
         assert_eq!(crate::dock::editor(&app.state), Some(Win::ChannelRack));
         assert!(app.state.song_mode);
+        // The step sequencer exposes kick, snare and hat pad rows for ML Drums.
+        for (key, step) in [(36, 0), (36, 4), (36, 8), (36, 12), (37, 4), (37, 12), (38, 2), (38, 6), (38, 10), (38, 14)] {
+            assert!(app.hits.iter().any(|h| h.action == Action::PadStep(0, key, step)), "missing pad {key} step {step}");
+            app.act(Action::PadStep(0, key, step));
+        }
+        app.paint(&mut c, None);
+        if let Ok(out) = std::env::var("AQUILA_P2_SHOT") {
+            let _ = std::fs::create_dir_all(&out);
+            c.pixmap.save_png(std::path::Path::new(&out).join("drums.png")).unwrap();
+        }
+        let ps = crate::rack::per_step(&app.state);
+        let pat = app.state.project.pattern(app.state.pattern).unwrap();
+        assert!(pat.notes.iter().any(|n| n.key == 36 && n.position == 0));
+        assert!(pat.notes.iter().any(|n| n.key == 37 && n.position == 4 * ps));
+        assert!(pat.notes.iter().any(|n| n.key == 38 && n.position == 2 * ps));
+        assert!(app.hits.iter().any(|h| h.action == Action::PadStep(0, 36, 0)), "pad rows stay visible after adding steps");
+        assert!(app.hits.iter().any(|h| h.action == Action::PadStep(0, 37, 0)));
+        assert!(app.hits.iter().any(|h| h.action == Action::PadStep(0, 38, 0)));
+        // Non-core drum notes fall back cleanly to the single preview row instead of hiding notes.
+        let mut tom = os_model::Note::step(0, 0);
+        tom.key = 41;
+        let pattern = app.state.pattern;
+        crate::patterns::pat_mut(&mut app.state, pattern).notes.push(tom);
+        app.paint(&mut c, None);
+        assert!(!app.hits.iter().any(|h| matches!(h.action, Action::PadStep(..))));
         // Its colour goes with it, and Play does not record by itself.
         let color = pl::track_info(&app.state, 0).unwrap().color;
         assert!(color.is_some() && app.state.project.pattern(app.state.pattern).unwrap().color == color);

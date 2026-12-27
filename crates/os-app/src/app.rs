@@ -269,6 +269,7 @@ pub enum Action {
     ChannelEnable(usize),
     RackSolo(usize),
     Step(usize, u32),
+    PadStep(usize, u16, u32),
     /// Channel rack: activity / select slot, mixer track box (drag), add channel, resize edges
     /// (`views::rack::EDGE_*` bits).
     RackSelect(usize),
@@ -1406,7 +1407,7 @@ pub enum Drag {
     Browser { item: views::browser::Item, label: String, m0: (f32, f32), started: bool },
     /// Channel rack (spec: ui/channel-rack.md): step painting along the start row (§9),
     /// name width (§7), pattern length (§7), a row's loop length (§15), graph editor values (§14).
-    RackPaint { row: usize, on: bool, last: u32 },
+    RackPaint { row: usize, key: Option<u16>, on: bool, last: u32 },
     RackDots { x0: f32, p0: u32 },
     RackLen { y0: f32, v0: u32 },
     RackLoopLen { row: usize, y0: f32, v0: i32 },
@@ -9426,13 +9427,17 @@ impl App {
                         self.invalidate();
                     }
                 }
-                Drag::RackPaint { row, on, last } => {
+                Drag::RackPaint { row, key, on, last } => {
                     if let Some(k) = views::rack::step_at(&self.state, x) {
                         if k != last {
                             for j in last.min(k)..=last.max(k) {
-                                crate::rack::set_step(&mut self.state, row, j, on);
+                                if let Some(key) = key {
+                                    crate::rack::set_step_key(&mut self.state, row, j, on, key);
+                                } else {
+                                    crate::rack::set_step(&mut self.state, row, j, on);
+                                }
                             }
-                            self.drag = Some(Drag::RackPaint { row, on, last: k });
+                            self.drag = Some(Drag::RackPaint { row, key, on, last: k });
                             self.invalidate();
                         }
                     }
@@ -15903,6 +15908,7 @@ impl App {
             Action::ChannelEnable(_)
             | Action::RackSolo(_)
             | Action::Step(..)
+            | Action::PadStep(..)
             | Action::RackOptions
             | Action::RackFilter
             | Action::RackDots
@@ -16260,6 +16266,10 @@ impl App {
     /// it and the right one clears it. Either way the drag that follows sets (left) or clears (right) each step it
     /// crosses.
     fn rack_step(&mut self, i: usize, k: u32, right: bool) {
+        self.rack_step_key(i, None, k, right);
+    }
+
+    fn rack_step_key(&mut self, i: usize, key: Option<u16>, k: u32, right: bool) {
         self.state.rack.select_only(i);
         self.focus_channel(i);
         let s = &mut self.state;
@@ -16274,11 +16284,14 @@ impl App {
             }
         }
         if crate::prefs::check(&crate::prefs::BOTH_MOUSE_BUTTONS) {
-            crate::rack::set_step(s, i, k, !right);
+            if let Some(key) = key { crate::rack::set_step_key(s, i, k, !right, key); }
+            else { crate::rack::set_step(s, i, k, !right); }
+        } else if let Some(key) = key {
+            crate::rack::toggle_step_key(s, i, k, key);
         } else {
             crate::rack::toggle_step(s, i, k);
         }
-        self.drag = Some(Drag::RackPaint { row: i, on: !right, last: k });
+        self.drag = Some(Drag::RackPaint { row: i, key, on: !right, last: k });
     }
 
     /// Play the current pattern, or stop it and return to its start.
@@ -16310,7 +16323,7 @@ impl App {
     /// Channel rack left clicks (spec: ui/channel-rack.md §7-15, §22). Returns whether `a` was one.
     fn rack_act(&mut self, a: &Action) -> bool {
         use crate::rack as rk;
-        if matches!(a, Action::RackSelect(_) | Action::RackSelection(_) | Action::ChannelSelect(_) | Action::Step(..)) {
+        if matches!(a, Action::RackSelect(_) | Action::RackSelection(_) | Action::ChannelSelect(_) | Action::Step(..) | Action::PadStep(..)) {
             self.state.playlist.rename_focus = crate::playlist::RenameFocus::Clips;
         }
         let (shift, ctrl, alt) = (self.shift, self.ctrl, self.alt);
@@ -16364,6 +16377,7 @@ impl App {
             }
             Action::RackSolo(i) => rk::solo_selection(&mut self.state, i),
             Action::Step(i, k) => self.rack_step(i, k, false),
+            Action::PadStep(i, key, k) => self.rack_step_key(i, Some(key), k, false),
             Action::RackMixer(i) => {
                 let s = &mut self.state;
                 if double {
@@ -16446,6 +16460,10 @@ impl App {
             }
             Action::Step(i, k) => {
                 self.rack_step(i, k, true);
+                return true;
+            }
+            Action::PadStep(i, key, k) => {
+                self.rack_step_key(i, Some(key), k, true);
                 return true;
             }
             Action::RackGraphArea => {
