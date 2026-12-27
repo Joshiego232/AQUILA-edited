@@ -2791,6 +2791,8 @@ fn remove(s: &mut State, idx: Vec<usize>) {
     s.piano.dirty = true;
 }
 
+const SELECT_CLIP_FIRST: &str = "Select a clip first";
+
 /// Clips an edit applies to: the selection, else all.
 pub fn targets(s: &State) -> Vec<usize> {
     if s.playlist.sel.is_empty() { (0..clips(s).len()).collect() } else { compound::linked_selection(s, s.playlist.sel.clone()) }
@@ -3368,8 +3370,11 @@ pub fn with_edges(s: &State, g: &PGeom, c: &Clip, left: f32, right: f32) -> Clip
     drawn
 }
 
-/// Ctrl+B: duplicate the selection (or all clips) right after itself, or by the time selection's length.
+/// Ctrl+B: duplicate the selection right after itself, or by the time selection's length.
 pub fn duplicate(s: &mut State) {
+    if s.playlist.sel.is_empty() {
+        return;
+    }
     let idx = copy_indices(s, targets(s));
     let cs: Vec<Clip> = idx.iter().filter_map(|&i| clips(s).get(i).cloned()).collect();
     let (Some(a), Some(b)) = (cs.iter().map(|c| c.position).min(), cs.iter().map(Clip::end).max()) else { return };
@@ -6655,11 +6660,7 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
                 s.playlist.picker = source_kind(s, c.source);
                 set_brush(s, c.clone());
                 if !was_selected {
-                    s.playlist.sel = if tool == PlTool::Select || grouped || matches!(c.source, ClipSource::Pattern(_)) {
-                        group.clone()
-                    } else {
-                        Vec::new()
-                    };
+                    s.playlist.sel = group.clone();
                 }
                 // The clicked clip first.
                 group.retain(|&j| j != i);
@@ -8935,6 +8936,9 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             None
         }
         Cmd::Duplicate => {
+            if s.playlist.sel.is_empty() {
+                return Some(SELECT_CLIP_FIRST.into());
+            }
             duplicate(s);
             None
         }
@@ -8946,6 +8950,9 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             None
         }
         Cmd::ShiftTime(d) => {
+            if s.playlist.sel.is_empty() {
+                return Some(SELECT_CLIP_FIRST.into());
+            }
             let idx = targets(s);
             if indices_position_locked(s, &idx) { return Some(CLIP_LOCK_MESSAGE.into()); }
             snapshot(s);
@@ -8972,6 +8979,8 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
                 if let Some(to) = crate::attached_mixer::adjacent_lane(s, row, d) {
                     crate::attached_mixer::move_lane(s, row, to);
                 }
+            } else if s.playlist.sel.is_empty() {
+                return Some(SELECT_CLIP_FIRST.into());
             } else {
                 let sources: Vec<_> = s.playlist.sel.iter().filter_map(|&i| clips(s).get(i).map(|c| c.source)).collect();
                 snapshot_placement(s, "Playlist edit", sources);
@@ -8980,6 +8989,9 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             None
         }
         Cmd::Mute(on) => {
+            if s.playlist.sel.is_empty() {
+                return Some(SELECT_CLIP_FIRST.into());
+            }
             snapshot(s);
             let idx = targets(s);
             let arr = arr_mut(s);
@@ -11200,5 +11212,54 @@ mod tests {
         crate::history::undo(&mut app.state);
         crate::history::undo(&mut app.state);
         assert!(crate::mixer::track(&app.state, t).unwrap().slot_cpu.iter().all(|c| c.threaded));
+    }
+
+    #[test]
+    fn clicking_an_audio_clip_selects_it_and_empty_selection_commands_refuse() {
+        let mut app = app();
+        app.set_design(os_theme::design::Design::Lemon, false);
+        crate::prefs::set_check(&crate::dock::ONE_WINDOW, true);
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("Loop.wav");
+        os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&wav).unwrap(), 48_000, &[0.25; 96_000]).unwrap();
+        let bar = bar(&app.state);
+        arr_mut(&mut app.state).clips.clear();
+        let audio = drop_audio_clip(&mut app.state, wav.to_str().unwrap(), 0, 0).unwrap();
+        arr_mut(&mut app.state).clips.push(Clip::new(0, bar, 1, ClipSource::Pattern(1)));
+        app.state.playlist.sel.clear();
+        app.state.playlist.tool = PlTool::Paint;
+        let mut c = os_ui::Canvas::new(1600, 1000, 1.0).unwrap();
+        app.paint(&mut c, None);
+        let grid = app.pl_grid().unwrap();
+        let rect = PGeom::new(&app.state, grid).clip_rect(&clips(&app.state)[audio]);
+        app.mouse = (rect.cx(), rect.cy());
+        press_grid(&mut app, grid, false);
+        app.drag = None;
+        app.paint(&mut c, None);
+        if let Ok(out) = std::env::var("AQUILA_P3_SHOT") {
+            let _ = std::fs::create_dir_all(&out);
+            c.pixmap.save_png(std::path::Path::new(&out).join("audio-click.png")).unwrap();
+        }
+        assert_eq!(app.state.playlist.sel, vec![audio], "clicking an audio clip with the brush selects it");
+        // Duplicate copies only the selected audio clip, not the whole song.
+        assert_eq!(run(&mut app, Cmd::Duplicate), None);
+        assert_eq!(clips(&app.state).len(), 3);
+        assert_eq!(clips(&app.state)[2].source, clips(&app.state)[audio].source);
+        // Empty selection: Duplicate, Mute and Shift+arrows do nothing and say so.
+        app.state.playlist.sel.clear();
+        let before_clips = clips(&app.state).to_vec();
+        let before_done = app.state.history.done();
+        for cmd in [Cmd::Duplicate, Cmd::Mute(true), Cmd::Mute(false), Cmd::ShiftTime(-1), Cmd::ShiftTime(1), Cmd::ShiftTracks(-1), Cmd::ShiftTracks(1)] {
+            assert_eq!(run(&mut app, cmd.clone()).as_deref(), Some(SELECT_CLIP_FIRST), "{cmd:?}");
+            assert_eq!(clips(&app.state), before_clips.as_slice(), "{cmd:?}");
+            assert_eq!(app.state.history.done(), before_done, "{cmd:?}");
+        }
+        // Delete removes only the clicked clip.
+        app.state.playlist.last_clip = None;
+        app.mouse = (rect.cx(), rect.cy());
+        press_grid(&mut app, grid, false);
+        app.drag = None;
+        assert_eq!(run(&mut app, Cmd::Delete), None);
+        assert_eq!(clips(&app.state).len(), 2);
     }
 }
