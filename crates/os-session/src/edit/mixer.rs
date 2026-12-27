@@ -629,7 +629,7 @@ pub fn fx_requests_in(ses: &mut crate::session::Session) -> FxDone {
 }
 
 pub fn max_insert_of(mixer: &[MixerTrack]) -> u16 {
-    (mixer.len().saturating_sub(2) as u16).max(1)
+    mixer.len().saturating_sub(2) as u16
 }
 
 /// What the mixer's effect requests leave to the interface (`fx_requests_in`): the windows to open (or with `toggle`,

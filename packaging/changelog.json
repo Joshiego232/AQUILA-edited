@@ -19,6 +19,7 @@
         "A new song keeps performance mode when you save it. It was lost unless you had chosen an arrangement.",
         "ML Arcade plays its synth again when you reopen a song. It stayed silent until you chose the synth again.",
         "ML Sampler's Fine tuning plays what it shows. It came out a semitone flat.",
+        "What an assistant or a script adds to a new, empty song is heard. It went to a mixer track that leads nowhere.",
         "Songs saved without the window, from the control socket or a script, keep every built-in instrument and effect as you left it. A plug-in that does not give its settings no longer costs the others theirs, and the answer names it.",
         "Cloned, moved, cut and merged tracks and clips keep their instrument, groups, fades, loops and automation. Pitched, reversed and chopped clips keep playing what they played. Sustain pedals, tempo changes and markers come out right in MIDI and WAV exports.",
         "Studio starts on the pointer tool, follows the track you click, and gives dropped audio a mixer insert of its own. Export starts on the whole song and shows you the finished file.",

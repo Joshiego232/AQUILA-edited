@@ -156,3 +156,24 @@ fn template_project(st: &crate::settings_file::SettingsStore, names: &[&str]) ->
         ..Project::default()
     }
 }
+
+/// The Studio look's new song has no inserts, only the master and the hidden last track, which is routed nowhere. A
+/// channel a client added went there, and was silent.
+#[cfg(test)]
+#[test]
+fn a_song_without_inserts_sends_new_channels_to_the_master() {
+    let mut p = test_project();
+    p.channels.clear();
+    p.mixer.truncate(2);
+    for _ in 0..2 {
+        let row = add_channel(&mut p);
+        assert_eq!(p.channels[row].mixer_track, 0);
+    }
+    // With inserts, the next one after the highest in use, up to the last.
+    let mut p = test_project();
+    let rows = std::array::from_fn::<_, 13, _>(|_| {
+        let row = add_channel(&mut p);
+        p.channels[row].mixer_track
+    });
+    assert_eq!((rows[0], rows[10], rows[12]), (6, 16, 16));
+}

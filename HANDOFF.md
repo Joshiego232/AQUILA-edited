@@ -1803,3 +1803,10 @@ Da `5bff4410` in poi lavora una sola sessione. Tutto è nel ramo `prova/ricerca-
 - **Aiuto ▸ Report a bug, AQUILA website e Source code** (anche in Impostazioni ▸ About) aprivano le pagine di Lemon Studio: le segnalazioni fatte da quel menu andavano a loro. Ora aprono quelle di AQUILA (`help_links.rs`, prova `reports_and_the_source_are_aquilas`). Tutorial, tasti e risoluzione dei problemi restano sulla wiki di Lemon Studio, come dice la guida.
 - **Modulo delle segnalazioni** (`.github/ISSUE_TEMPLATE/bug_report.yml`): che cosa si stava facendo, la versione, il sistema e la sua versione, tutto obbligatorio. Quello di prima era di ML Studio e voleva il ramo da cui si era compilato.
 - **Le segnalazioni libere restano accese** (`config.yml`): il pulsante con l'insetto nella barra ne apre una già compilata con versione, sistema e audio (`feedback.rs`).
+
+## 51. Suoni muti dai comandi esterni, e Spazio su Windows — 27 dicembre 2026
+
+- **Difetto:** in una canzone nuova dell'aspetto Studio il mixer ha solo il Master e l'ultima traccia nascosta, che non porta da nessuna parte. `max_insert_of` di `os-session` contava lo stesso una traccia, e un canale aggiunto dal piano di controllo finiva su quella nascosta: il brano scorreva muto. Ora va sul Master, come già nella finestra. Prova: `a_song_without_inserts_sends_new_channels_to_the_master`.
+- **Segnalazione:** su Windows 11 Spazio avvia il suono e poi non lo ferma più. Con la 26.2 su un Windows di GitHub, con scheda audio virtuale e tasti veri, **non si riproduce**: ascolto dal Browser, pattern, brano, tasto tenuto, strumento agganciato, col fuoco dentro, staccato. La finestra risponde sempre in 2 ms.
+- **Un difetto uguale c'era fino alla 2026.12.12.1:** un plug-in che rimanda Spazio alla finestra principale faceva ripartire il brano appena fermato. È corretto dalla 2026.12.25.1 (`editor_key_event` in `plugin_window/win32.rs`).
+- **Provare su Windows senza averne uno:** `catene-vocali/per-la-prossima/prova-windows/` (workflow e script) apre il pacchetto pubblicato, preme i tasti, ascolta la scheda audio e fotografa lo schermo. Si manda su un ramo a parte, che poi si cancella.
