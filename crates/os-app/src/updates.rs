@@ -1109,10 +1109,10 @@ mod tests {
         install_files(&stage,&app.join(EXE),&m).unwrap();
         assert_eq!(fs::metadata(app.join(EXE)).unwrap().permissions().mode()&0o777,0o755);
         assert_eq!(fs::read(app.join(EXE)).unwrap(),b"new payload");
-        let mut child=std::process::Command::new("/bin/sleep").arg("0.3").spawn().unwrap();
+        let start=Instant::now();let mut child=std::process::Command::new("/bin/sleep").arg("2").spawn().unwrap();
         let pid=child.id();let thread=std::thread::spawn(move||child.wait().unwrap());
-        let start=Instant::now();wait_parent(pid,&stage).unwrap();thread.join().unwrap();
-        assert!(start.elapsed()>=Duration::from_millis(200));assert!(stage.join("helper-ready").exists());
+        wait_parent(pid,&stage).unwrap();
+        assert!(start.elapsed()>=Duration::from_secs(2));thread.join().unwrap();assert!(stage.join("helper-ready").exists());
         fs::remove_dir_all(root).unwrap();
     }
 

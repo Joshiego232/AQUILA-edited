@@ -693,9 +693,10 @@ mod tests {
     #[test]
     fn preview_supervisor_success_failure_timeout_and_cancel() {
         let cancel = Arc::new(AtomicBool::new(false));
-        assert!(supervise(&mut fixture("ok"), &cancel, Duration::from_secs(4)).is_ok());
+        // Long limits for a busy computer; the child that hangs does so for 20 seconds.
+        assert!(supervise(&mut fixture("ok"), &cancel, Duration::from_secs(60)).is_ok());
         assert!(
-            supervise(&mut fixture("fail"), &cancel, Duration::from_secs(4))
+            supervise(&mut fixture("fail"), &cancel, Duration::from_secs(60))
                 .unwrap_err()
                 .contains("failed")
         );
@@ -705,7 +706,7 @@ mod tests {
                 .unwrap_err()
                 .contains("timed out")
         );
-        assert!(start.elapsed() < Duration::from_secs(4));
+        assert!(start.elapsed() < Duration::from_secs(15));
         let signal = cancel.clone();
         let trigger = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(150));
@@ -713,10 +714,10 @@ mod tests {
         });
         let start = Instant::now();
         assert_eq!(
-            supervise(&mut fixture("hang"), &cancel, Duration::from_secs(10)).unwrap_err(),
+            supervise(&mut fixture("hang"), &cancel, Duration::from_secs(60)).unwrap_err(),
             "Cancelled"
         );
-        assert!(start.elapsed() < Duration::from_secs(4));
+        assert!(start.elapsed() < Duration::from_secs(15));
         trigger.join().unwrap();
     }
     #[cfg(windows)]

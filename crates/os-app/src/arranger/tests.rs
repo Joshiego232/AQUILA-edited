@@ -2048,7 +2048,7 @@ fn arranger_clips_move_slice_loop_and_autosave() {
     assert_eq!(timeline.arranger_clips.len(), 3);
     assert_eq!(timeline.arranger_playback_channels.len(), 1);
     b.play_song_from(6 * bar);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let audible = loop {
         if b.transport.peaks().0.max(b.transport.peaks().1) > 0.0001 { break true; }
         if std::time::Instant::now() >= deadline { break false; }

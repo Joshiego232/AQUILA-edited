@@ -5844,20 +5844,29 @@ pub(crate) mod tests {
         let tick = 231;
         for n in [64usize, 128, 256, 1024] {
             let least = n as u64 + margin(n as u64, 48000);
-            let queued = || {
+            // A computer slow to render gets more queued, as it should. So the queue is held against the block and the
+            // margin alone with no render counted as slow, and against what the feeder asked for after a slow one.
+            for slow in [false, true] {
                 let (e, _) = looping_engine();
                 let (mut r, _, shared) = renderer(e);
                 r.tap = true;
                 let mut block = vec![0.0f32; 2 * n];
-                for _ in 0..(48000 / n) {
+                let mut asked = least;
+                for i in 0..(48000 / n) {
+                    let feeder = r.inline.as_mut().unwrap();
+                    if !slow {
+                        feeder.render_reserve = RenderReserve::default();
+                    } else if i == 10 {
+                        feeder.render_reserve.raise(margin(n as u64, 48000) + 600);
+                    }
+                    asked = asked.max(feeder.target_frames(n as u64));
                     r.render(&mut block);
                 }
                 assert_eq!(shared.underruns.load(Ordering::Relaxed), 0);
-                shared.ahead.take().map(|a| (a.min, a.max)).expect("blocks recorded")
-            };
-            // A computer that stands still for a few milliseconds gets more queued, as it should: one steady run of three.
-            let runs: Vec<_> = (0..3).map(|_| queued()).collect();
-            assert!(runs.iter().all(|r| r.0 >= least) && runs.iter().any(|r| r.1 < least + tick), "blocks of {n}: {runs:?} frames, want {least}..{}", least + tick);
+                let found = shared.ahead.take().map(|a| (a.min, a.max)).expect("blocks recorded");
+                assert_eq!(asked > least, slow, "blocks of {n}: {asked} frames asked for, {least} are the least");
+                assert!(found.0 >= least && found.1 < asked + tick, "blocks of {n}: {found:?} frames, want {least}..{}", asked + tick);
+            }
         }
     }
 

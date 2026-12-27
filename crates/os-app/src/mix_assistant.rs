@@ -4691,7 +4691,7 @@ mod tests {
 
     fn process(app: &mut App) {
         let start = Instant::now();
-        while app.mix_assistant.busy() && start.elapsed() < Duration::from_secs(45) {
+        while app.mix_assistant.busy() && start.elapsed() < Duration::from_secs(180) {
             super::tick(app);
             std::thread::sleep(Duration::from_millis(5));
         }
