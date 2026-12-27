@@ -7139,9 +7139,11 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
                 let root = group_track(s,target).unwrap_or(target);
                 let mut end = root + 1;
                 while end < TRACKS && track_info(s,end).is_some_and(|r|r.grouped) { end += 1; }
+                let drop_after = moving_child && (crate::comping::parent(s,target).is_some() || is_group_track(s,target));
                 s.playlist.overlay = (row != target && folder.is_none()).then(|| {
                     let edge = if moving_child {
-                        if target < row { g.y_of(target) } else { g.y_of(target) + g.rows.height(target) }
+                        if drop_after { g.y_of(end-1) + g.rows.height(end-1) }
+                        else if target < row { g.y_of(target) } else { g.y_of(target) + g.rows.height(target) }
                     } else if target < row { g.y_of(root) } else { g.y_of(end-1) + g.rows.height(end-1) };
                     Overlay::TrackInsertion(edge)
                 });
@@ -7548,8 +7550,18 @@ pub fn drag_end(app: &mut App, d: PlDrag, grid: Rect) {
                         }else{
                             snapshot_as(s,"Move playlist track");
                             let mut order:Vec<_>=(0..TRACKS).filter(|&r|r!=row).collect();
-                            order.insert(target as usize,row);
-                            arr_mut(s).tracks[row as usize].grouped=group_track(s,target).is_some();
+                            let drop_after = crate::comping::parent(s,target).is_some() || is_group_track(s,target);
+                            if drop_after {
+                                let root=group_track(s,target).unwrap_or(target);
+                                let mut end=root+1;
+                                while end<TRACKS && track_info(s,end).is_some_and(|r|r.grouped) { end+=1; }
+                                let at=order.iter().position(|&r|r>=end).unwrap_or(order.len());
+                                order.insert(at,row);
+                                arr_mut(s).tracks[row as usize].grouped=false;
+                            } else {
+                                order.insert(target as usize,row);
+                                arr_mut(s).tracks[row as usize].grouped=group_track(s,target).is_some();
+                            }
                             apply_track_order(s,&order,row,&[row],&[]);
                         }
                     }
@@ -9816,17 +9828,26 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             if crate::attached_mixer::mirror_structure(s) && (s.rec.recording() || app.audio_rec.is_some() || !s.mixer.recording.live.is_empty()) {
                 return Some("Stop recording before inserting linked tracks".into());
             }
+            let grouped = track_info(s, t).is_some_and(|x| x.grouped);
+            let take_parent = grouped.then(|| crate::comping::parent(s, t)).flatten();
+            let at = take_parent.unwrap_or(t);
             if crate::attached_mixer::mirror_structure(s) {
                 crate::attached_mixer::insert_lane(s, t)
             } else if crate::attached_mixer::active(s) && t < TRACKS {
                 snapshot(s);
-                insert_track(s, t);
-                arr_mut(s).tracks[usize::from(t)].mode = os_model::PlaylistTrackMode::Free;
-                s.playlist.track = t;
+                insert_track(s, at);
+                if grouped && take_parent.is_none() && at < TRACKS {
+                    arr_mut(s).tracks[usize::from(at)].grouped = true;
+                }
+                arr_mut(s).tracks[usize::from(at)].mode = os_model::PlaylistTrackMode::Free;
+                s.playlist.track = at;
                 None
             } else {
                 snapshot(s);
-                insert_track(s, t);
+                insert_track(s, at);
+                if grouped && take_parent.is_none() && at < TRACKS {
+                    arr_mut(s).tracks[usize::from(at)].grouped = true;
+                }
                 None
             }
         }

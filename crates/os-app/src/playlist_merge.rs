@@ -828,6 +828,50 @@ use crate::edit::playlist::{arr_mut};
         ]);
     }
 
+    /// Inserting above a grouped row keeps the new row in the same group; inserting above a take lane
+    /// puts the new track above the group's leader.
+    #[test]
+    fn insert_track_does_not_take_a_groups_members() {
+        let mut app = app();
+        arr_mut(&mut app.state.session).clips.clear();
+        {
+            let arr = arr_mut(&mut app.state.session);
+            arr.tracks[0].name = Some("Drums".into());
+            arr.tracks[0].folder = true;
+            arr.tracks[1].name = Some("Kick".into());
+            arr.tracks[1].grouped = true;
+            arr.tracks[2].name = Some("Snare".into());
+            arr.tracks[2].grouped = true;
+            arr.tracks[3].name = Some("Hat".into());
+            arr.tracks[3].grouped = true;
+        }
+        run(&mut app, crate::playlist::Cmd::TrackInsert(2));
+        assert_eq!(track_info(&app.state.session, 3).unwrap().name.as_deref(), Some("Snare"));
+        assert_eq!(track_info(&app.state.session, 4).unwrap().name.as_deref(), Some("Hat"));
+        assert!(track_info(&app.state.session, 2).unwrap().grouped);
+        assert_eq!(crate::playlist::group_track(&app.state, 3), Some(0));
+        assert_eq!(crate::playlist::group_track(&app.state, 4), Some(0));
+
+        crate::history_ui::undo(&mut app.state);
+        {
+            let arr = arr_mut(&mut app.state.session);
+            arr.tracks[0].name = Some("Vox".into());
+            arr.tracks[0].comp = Some(0);
+            arr.tracks[0].folder = false;
+            arr.tracks[1].name = Some("Take 1".into());
+            arr.tracks[1].grouped = true;
+            arr.tracks[2].name = Some("Take 2".into());
+            arr.tracks[2].grouped = true;
+            arr.tracks[3].grouped = false;
+        }
+        run(&mut app, crate::playlist::Cmd::TrackInsert(2));
+        assert_eq!(track_info(&app.state.session, 1).unwrap().name.as_deref(), Some("Vox"));
+        assert_eq!(track_info(&app.state.session, 2).unwrap().name.as_deref(), Some("Take 1"));
+        assert_eq!(track_info(&app.state.session, 3).unwrap().name.as_deref(), Some("Take 2"));
+        assert_eq!(crate::comping::parent(&app.state, 3), Some(1));
+        assert_eq!(crate::comping::parent(&app.state, 2), Some(1));
+    }
+
     /// The ▸ menu's Collapse all / Expand all grouped tracks set every group; undo puts them back.
     #[test]
     fn collapse_and_expand_all() {
