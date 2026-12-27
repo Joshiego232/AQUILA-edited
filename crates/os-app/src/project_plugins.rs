@@ -465,7 +465,9 @@ pub fn attach_effects(e: &mut os_engine::Engine, project: &Project, fx: impl Int
             .and_then(|m| m.slots.get(s)?.as_ref())
             .is_some_and(|slot| {
                 slot.name == ml_video_player::NAME
-                    || wrapped_slot(slot).is_some_and(|plugin| plugin.id == ml_video_player::ID)
+                    // Songs saved without a window held no id at first.
+                    || wrapped_slot(slot).is_some_and(|plugin| plugin.id == ml_video_player::ID
+                        || plugin.id.is_empty() && plugin.name == ml_video_player::NAME)
             })
         {
             video_track = Some(video_track.map_or(t, |prior: usize| prior.min(t)));
@@ -2245,6 +2247,30 @@ mod tests {
 
     /// Mixer tracks added in the app are saved (before the hidden last track) and come back on reopening; deleting a
     /// track keeps the hidden track last (spec: flp/events/mixer.md "Adding tracks").
+    /// ML Spacer, ML Gate and ML Bus Comp follow the one track that sends to theirs as a sidechain, without being told
+    /// which. They still do when a song saved without a window is opened in one, and when the window has saved it.
+    #[test]
+    fn automatic_sidechains_survive_a_save_without_a_window() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let [by_session, by_window] = ["Session.lmn", "Window.lmn"].map(|name| dir.path().join(name));
+        let mut made = served();
+        serve(&mut made);
+        let (from, to) = (made.project.mixer[1].id.0, made.project.mixer[2].id.0);
+        let effects = KEYED.map(|(name, _)| json!({"op": "add_effect", "track": to, "plugin": name}));
+        ask(&mut made, "apply", json!({"commands": effects}));
+        ask(&mut made, "apply", json!({"command": {"op": "set_send", "from": from, "to": to, "level": 0.0}}));
+        serve(&mut made);
+        let track = usize::from(made.project.mixer[2].index);
+        let keys = |p: &Project| [0, 1, 2].map(|slot| slot_ports(p, track, slot).1);
+        assert_eq!(keys(&made.project), [1; 3], "before a save");
+        ask(&mut made, "save", json!({"path": by_session}));
+        let mut window = open_in_a_window(&by_session);
+        assert_eq!(keys(&window.state.project), [1; 3], "opened in the window");
+        window.save_to(by_window.clone());
+        assert_eq!(keys(&open_in_a_window(&by_window).state.project), [1; 3], "saved there and opened again");
+    }
+
     #[test]
     fn added_mixer_tracks_save_and_reopen() {
         let path = std::env::temp_dir().join(format!("openstudio-tracks-{}.flp", std::process::id()));

@@ -294,7 +294,7 @@ fn open_capture(app: &mut App) {
     if let Some(slot) = slots.clone().find(|&slot| {
         m.slots[usize::from(slot)]
             .as_ref()
-            .is_some_and(|p| p.name == "ML Amp")
+            .is_some_and(|p| crate::project_plugins::slot_title(p) == "ML Amp")
     }) {
         app.open_fx(track, slot);
         return;
@@ -549,6 +549,32 @@ pub(crate) fn hit(app: &mut App, hit: Hit) {
 #[cfg(test)]
 mod factory_tests {
     use super::*;
+
+    /// The capture command opens the ML Amp a track has, in a saved song too, instead of adding another.
+    #[test]
+    fn capture_finds_the_amp_on_the_track_once_the_song_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(None);
+        *app.state.project = crate::app::test_project();
+        app.plugins = crate::plugins::Plugins::builtins();
+        app.state.selected_mixer = 1;
+        let amps = |app: &App| {
+            let slots = &mixer::track(&app.state, 1).unwrap().slots;
+            slots.iter().flatten().filter(|p| crate::project_plugins::slot_title(p) == "ML Amp").count()
+        };
+        open_capture(&mut app);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !app.plugins.hosted.keys().any(|&key| crate::plugins::fx_of(key).is_some()) {
+            app.tick();
+            app.plugin_tick();
+            assert!(std::time::Instant::now() < until, "{:?}", app.state.message);
+        }
+        open_capture(&mut app);
+        assert_eq!(amps(&app), 1, "before a save");
+        app.save_to(dir.path().join("Song.lmn"));
+        open_capture(&mut app);
+        assert_eq!(amps(&app), 1, "after a save");
+    }
 
     #[test]
     fn clean_install_loads_all_console_models_and_reopens_each_desk() {

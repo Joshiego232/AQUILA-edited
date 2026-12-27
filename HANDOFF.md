@@ -1765,7 +1765,10 @@ Da `5bff4410` in poi lavora una sola sessione. Tutto è nel ramo `prova/ricerca-
 
 ## 46. Assistente, sidechain automatico e nomi dei canali dopo il salvataggio — 27 dicembre 2026
 
-- **Stessa causa dei §44 e §45**, in altri tre punti.
+- **Stessa causa dei §44 e §45**, in altri cinque punti. Il 27/12 `os-app` e `os-session` sono stati cercati per intero: fuori dalle prove non ne restano.
 - **Assistente nella finestra** (`ai_commands.rs`): in una canzone salvata `lemon_state` chiamava ogni effetto "Fruity Wrapper" e `lemon_effect` con `open` ne aggiungeva un secondo. Ora usano `slot_title`. Prova: `a_saved_songs_effects_keep_their_names`.
 - **Sidechain automatico** di ML Gate, ML Bus Comp e ML Spacer: una canzone salvata senza finestra lo perdeva quando la finestra la apriva. `plugin_ref` di `os-session` non scriveva l'id CLAP, e `finds_its_key` riconosce i tre solo da quello. Ora l'id si scrive come fa la finestra, e nelle canzoni già salvate senza id basta il nome dentro il wrapper. Prova: `a_song_saved_without_a_window_keeps_its_automatic_keys`.
+- **ML Amp** (`analog_console.rs`): in una canzone salvata "NAM / JSON capture…" ne aggiungeva un secondo invece di aprire quello della traccia. Prova: `capture_finds_the_amp_on_the_track_once_the_song_is_saved`.
+- **ML Video Player** (`attach_effects`): in una canzone salvata senza finestra, e senza id, l'audio del video andava sul Master invece che sulla traccia del lettore. Anche qui ora basta il nome. Prova: quella dell'audio del video in `scoring/video.rs`.
+- **Sidechain automatico, da capo a fondo:** `automatic_sidechains_survive_a_save_without_a_window` salva senza finestra, apre nella finestra, salva lì e riapre.
 - **Canali senza un nome loro** (canzoni importate): `owner_name` e il menu "Send VST3 output notes to" danno il nome dello strumento. `os-app` usa `plugin_title` di `os-session`, senza più una copia. Prova: `a_channel_without_a_name_goes_by_its_instruments`.

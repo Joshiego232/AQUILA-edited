@@ -848,6 +848,19 @@ mod tests {
         assert!(peaks[2][0] > 0.01, "{peaks:?}");
         assert!(peaks[0][0] > 0.01, "{peaks:?}");
         assert!((peak(&samples) - peak(&dry)).abs() < 0.001, "soundtrack should reach Master once");
+        // A saved song holds the player in the wrapper, and one saved without a window held no id at first.
+        for id in [ml_video_player::ID, ""] {
+            let mut saved = project.clone();
+            let mut player = crate::project_plugins::plugin_ref(&plugins.effects[index].desc, Vec::new());
+            player.id = id.into();
+            let state = os_flp::wrapper::encode(None, &player);
+            saved.mixer[2].slots[0] = Some(os_model::SlotPlugin { state, ..crate::plugins::new_slot(os_flp::wrapper::WRAPPER) });
+            let mut routed = os_engine::Engine::new(&saved, &mut library, 48_000, os_engine::PlayMode::Song);
+            crate::project_plugins::attach_effects(&mut routed, &saved, plugins.effects());
+            routed.process(&mut samples);
+            routed.take_track_peaks(&mut peaks);
+            assert!(peaks[2][0] > 0.01, "{id:?}: {peaks:?}");
+        }
         let file = os_flp::project::create(&project).unwrap();
         if let Some(dir) = std::env::var_os("ML_TOOLS_RENDER_DIR") {
             std::fs::write(PathBuf::from(dir).join("soundtrack-fixture.lmn"), file.to_bytes().unwrap()).unwrap();
