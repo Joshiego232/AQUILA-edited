@@ -450,7 +450,7 @@ In the Chord Workspace, prepare your progression and open Presets > Save named p
 ### Work with chord and scale tools
 Keywords: chord workspace harmony key scale scale highlighting chord progressions
 Guide: chords
-Choose **Options > Project > Project key and scale** to set the key and scale from the main menu. The project saves this choice and shares it with the Piano Roll, the ML Manual Tuner in Project key mode, and ARA editors that read the host's key information.
+The song's key stands under the time signature in the display at the top. Click it to choose another, or **No key**; one Undo takes it back. The first loop you drop into a new song sets it too. In other designs, choose **Options > Project > Project key and scale** to set the key and scale from the main menu. The project saves this choice and shares it with the Piano Roll, the ML Manual Tuner in Project key mode, and ARA editors that read the host's key information.
 
 Open **Chord Workspace** from the Piano Roll shortcut or press **Alt+P**. Use the dock arrow to move it above or below the grid and drag the divider to resize it. The cyan outlines show the draft alongside your existing notes. Draft placement starts at the Piano Roll marker or the beginning of the ruler selection.
 
@@ -901,7 +901,7 @@ Group related clips when they should move together. Use time markers to label se
 ### Start with no tracks or remove Playlist tracks
 Keywords: empty template delete all tracks remove lanes blank Playlist plus add Mixer recording undo
 
-A new song has no tracks yet: the cards in the middle say how it can begin. **None of these** leaves the Playlist empty and free, and so does anything you drop there. The **+** has the cards again.
+A new song has no tracks yet: the cards in the middle say how it can begin. **None of these** leaves the Playlist empty and free, and so does anything you drop or draw there: a click with the Pencil or the Brush puts the current pattern down and brings its track with it, also under the last track. The **+** has the cards again.
 
 Choose **File > New from Template > Empty (no tracks)** to start with a blank Playlist and just the Master in the Mixer. **Empty** still opens the original template. You can also choose **Empty (no tracks)** as your default template in General settings.
 

@@ -518,6 +518,46 @@ mod tests {
         }
     }
 
+    /// The pencil and the brush did nothing in a new song: it has no tracks, and every place was under the last one.
+    #[test]
+    fn what_is_drawn_under_the_last_track_brings_a_track() {
+        use crate::playlist::PlTool;
+        for how in 0..8 {
+            let (attached, free, tool) = (how % 2 == 1, how / 2 % 2 == 1, if how < 4 { PlTool::Paint } else { PlTool::Draw });
+            let said = format!("{tool:?}, attached {attached}, cards away {free}");
+            let (mut app, mut c) = studio();
+            if attached { crate::attached_mixer::toggle(&mut app); }
+            if free { app.act(Action::NewTrackNone); }
+            app.state.playlist.tool = tool;
+            app.paint(&mut c, None);
+            let grid = app.pl_grid().unwrap();
+            let before = app.state.project.clone();
+            // Beside the cards.
+            click(&mut app, grid.x + 40.0, grid.y + 60.0);
+            app.paint(&mut c, None);
+            let clip = pl::clips(&app.state).first().unwrap_or_else(|| panic!("{said}")).clone();
+            assert_eq!((clip.source, clip.track, pl::track_count(&app.state)), (ClipSource::Pattern(app.state.pattern), 0, 1), "{said}");
+            assert!(!asked(&app), "{said}");
+            // Another lower down is on the next track, one beside the first on its own.
+            let g = pl::PGeom::new(&app.state, grid);
+            let (low, beside) = (g.y_of(pl::TRACKS) + 30.0, (g.x_of(clip.end() as f32 * 3.0), g.y_of(0) + 12.0));
+            click(&mut app, grid.x + 40.0, low);
+            app.paint(&mut c, None);
+            click(&mut app, beside.0, beside.1);
+            app.paint(&mut c, None);
+            assert_eq!(pl::clips(&app.state).iter().map(|c| c.track).collect::<Vec<_>>(), [0, 1, 0], "{said}");
+            assert_eq!(pl::track_count(&app.state), 2, "{said}");
+            for _ in 0..if attached { 5 } else { 3 } { crate::history::undo(&mut app.state).unwrap(); }
+            assert_eq!((pl::clips(&app.state).len(), pl::track_count(&app.state)), (0, 0), "{said}");
+            assert_eq!(app.state.project.mixer.len(), before.mixer.len(), "{said}");
+            // The pointer draws nothing there, and the right button only has its menu.
+            app.state.playlist.tool = PlTool::Select;
+            app.paint(&mut c, None);
+            click(&mut app, grid.x + 40.0, grid.y + 60.0);
+            assert!(pl::clips(&app.state).is_empty(), "{said}");
+        }
+    }
+
     #[test]
     fn the_cards_make_room_for_what_is_dragged_over_them() {
         use crate::views::browser::Item;

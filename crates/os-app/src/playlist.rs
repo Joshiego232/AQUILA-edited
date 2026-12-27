@@ -6410,11 +6410,17 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
     let s = &mut app.state;
     s.playlist.popup = None;
     let g = PGeom::new(s, grid);
-    let track = g.track_at(y);
+    let mut track = g.track_at(y);
     if (g.rows.count < TRACKS || crate::attached_mixer::mirror_structure(s)) && y >= g.y_of(TRACKS) {
         // Under the last track.
-        if right { crate::context::arrangement(app, None); }
-        return;
+        if right { crate::context::arrangement(app, None); return; }
+        // What is drawn there brings the next track with it: a new song has none, and the pencil and the brush did
+        // nothing anywhere in it.
+        if !matches!(s.playlist.tool, PlTool::Draw | PlTool::Paint) || app.ctrl || app.shift || app.ralt || app.rshift { return; }
+        if crate::attached_mixer::mirror_structure(s) {
+            let Some(row) = crate::attached_mixer::row_below(s) else { return };
+            track = row;
+        }
     }
     crate::attached_mixer::select_lane(s,track);
     if crate::attached_mixer::active(s) { s.playlist.track = track; }

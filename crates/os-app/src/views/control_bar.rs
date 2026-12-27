@@ -394,11 +394,21 @@ fn display(ui: &mut Ui, s: &State, f: &FrameInfo, r: Rect) {
     caption(ui, b, "BPM");
     if signature > 0.0 {
         rule(ui, b.right());
+        // The time signature over the key, as they stand together in a score.
         let b = cell(mode + clock + tempo, signature);
+        let row = |k: f32| Rect::new(b.x + 3.0, b.y + 4.0 + 17.0 * k, b.w - 6.0, 17.0);
+        let language = crate::prefs::language::Language::current();
         let (num, den) = s.project.signature().unwrap_or((s.project.bar().0, 4));
-        ui.hit(b, Action::TimeSignature, "Time signature");
-        ui.c.text_center(Font::new(20), digits(b), ink, &format!("{num}/{den}"));
-        caption(ui, b, "TIME");
+        let key = crate::harmony::song_key_text(s);
+        for (k, (action, hint, text, known)) in [
+            (Action::TimeSignature, "Time signature", format!("{num}/{den}"), true),
+            (Action::SongKey, "Key of the song", key.clone().unwrap_or_else(|| language.text("Key").to_owned()), key.is_some()),
+        ].into_iter().enumerate() {
+            let row = row(k as f32);
+            if ui.hit(row, action, language.text(hint)) { ui.c.fill_rrect(row, 4.0, WHITE.with_alpha(26)); }
+            let font = ui.c.fit_font(Font::new(14), &text, row.w - 2.0);
+            ui.c.text_center(font, row, if known { ink } else { dim }, &text);
+        }
     }
     if load > 0.0 {
         let b = cell(r.w - load, load);

@@ -511,7 +511,7 @@ Préparez vos accords dans l’espace de travail des accords, puis ouvrez Prér�
 <!-- article-id: Work with chord and scale tools -->
 Keywords: chord workspace harmony key scale scale highlighting chord progressions
 Guide: chords
-Réglez la tonalité et la gamme dans **Options > Project > Project key and scale**. Ce réglage est enregistré avec le projet et partagé par le Piano Roll, ML Manual Tuner en mode **Project key** et les éditeurs ARA qui lisent les informations de tonalité de l’hôte.
+La tonalité du morceau se trouve sous la signature rythmique, dans l’afficheur en haut. Cliquez dessus pour en choisir une autre, ou **No key** ; une annulation la rétablit. La première boucle déposée dans un nouveau morceau la règle aussi. Dans les autres designs, réglez la tonalité et la gamme dans **Options > Project > Project key and scale**. Ce réglage est enregistré avec le projet et partagé par le Piano Roll, ML Manual Tuner en mode **Project key** et les éditeurs ARA qui lisent les informations de tonalité de l’hôte.
 
 Ouvrir **Chord Workspace** à partir du raccourci Piano Roll ou appuyez sur **Alt+P**. Utilisez la flèche du quai pour la déplacer au-dessus ou au-dessous de la grille et faites glisser le diviseur pour la redimensionner. Les contours cyan montrent le brouillon à côté de vos notes existantes. Le placement du dessin commence au marqueur Piano Roll ou au début de la sélection des règles.
 
@@ -1018,7 +1018,7 @@ Des clips liés au groupe quand ils doivent se déplacer ensemble. Utilisez des 
 <!-- article-id: Start with no tracks or remove Playlist tracks -->
 Keywords: empty template delete all tracks remove lanes blank Playlist plus add Mixer recording undo
 
-Un nouveau morceau n'a pas encore de pistes : les cartes au milieu disent comment il peut commencer. **None of these** laisse la Playlist vide et libre, comme tout ce que vous y déposez. Le **+** montre à nouveau les cartes.
+Un nouveau morceau n'a pas encore de pistes : les cartes au milieu disent comment il peut commencer. **None of these** laisse la Playlist vide et libre, comme tout ce que vous y déposez ou dessinez : un clic avec le crayon ou le pinceau pose le motif actuel et apporte sa piste, aussi sous la dernière piste. Le **+** montre à nouveau les cartes.
 
 Choisir **Fichier > New from Template > Empty (no tracks)** pour commencer avec une Playlist vierge et juste le Master dans le Mixer. **Empty** ouvre toujours le modèle original. Vous pouvez également choisir **Empty (no tracks)** comme modèle par défaut dans les paramètres généraux.
 

@@ -1838,3 +1838,10 @@ La 27.1 è stata annullata alle 19:29, su richiesta, per farci stare queste corr
 - **Ora** (`TrackPeaks::begin`, e lo stesso in `os-session`): i fotogrammi di un flusso solo crescono; se tornano indietro ne è cominciato un altro, e gli avanzi vanno via. `AutomationFeedback::record` aveva lo stesso difetto quando il flusso si riapriva con le stesse impostazioni di riproduzione: i comandi automatizzati restavano fermi a vista.
 - **Nel trailer** le barre si muovono e il numero sopra il fader segna −∞: quelle immagini riempivano `db` e non `maximum`. Corretto in `readme_shots::meters`; chi rifà le immagini di un video deve riempire anche `maximum`.
 - **Prova:** `meters_read_on_after_a_jump_while_playing` (prima 0–2 letture su 60 dopo un salto, ora tutte). Usa il turno `TEST_RECORDING`: i suoi flussi prendevano l'ingresso delle prove di ascolto dal vivo.
+
+## 54. Pennello su una canzone vuota, e la tonalità nel display (per la 28.1) — 27 dicembre 2026
+
+- **Pennello e matita:** in una canzone nuova non facevano niente. `press_grid` usciva per ogni punto sotto l'ultima traccia, e senza tracce lo è tutta la griglia. Si vede dalla 27.1, che parte vuota. Ora quello che si disegna lì porta con sé la traccia dopo (col mixer agganciato anche quella del mixer, in due annulla). Il puntatore e il tasto destro fanno come prima.
+- **Sulla 27.1** la strada è trascinare il pattern da Browser > i tre puntini > Current project > Patterns, oppure le schede Instrument e Drums.
+- **Tonalità:** stava solo in Options > Project > Project key and scale. Nell'aspetto Studio ora è nel display, sotto 4/4 (`Action::SongKey`, `harmony::song_key_text` e `song_key_menu`); "Key" in grigio se la canzone non ne ha una. Scrive `Project::harmony` con un solo annulla (`Snap::Harmony`) e non accende l'ombra della scala nel piano roll, come fanno invece `HCmd::Root` e `HCmd::Scale`.
+- **Prove:** `what_is_drawn_under_the_last_track_brings_a_track`, `the_songs_key_is_in_the_display`.

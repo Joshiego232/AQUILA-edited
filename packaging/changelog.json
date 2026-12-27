@@ -4,8 +4,10 @@
   "sections": [
     {
       "date": "2026-12-28",
-      "title": "AQUILA · level meters that never stop",
+      "title": "AQUILA · the song's key in the display, and meters that never stop",
       "changes": [
+        "The song's key stands in the display, under the time signature. Click it to choose another; loops, the piano roll and the vocal chains follow it.",
+        "The pencil and the brush work in a new song. A click puts the pattern down and brings its track with it, also under the last track; there was no track yet, and they did nothing.",
         "The level meters read on when you jump to another place while a song plays, change the buffer or switch the audio device. They could stand still for many seconds, while a recording still moved them."
       ]
     },

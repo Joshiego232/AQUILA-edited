@@ -481,6 +481,9 @@ pub enum HCmd {
     Menu(u8),
     Root(u8),
     Scale(usize),
+    /// The song's key, chosen where its display is; the piano roll shows it as it did.
+    SongKey(u8, usize),
+    NoSongKey,
     EditSnap,
     MidiSnap,
     TypingSnap,
@@ -772,7 +775,65 @@ pub(crate) fn project_key_menu(s: &State) -> Vec<PItem> {
     ]
 }
 
+const MAJOR: usize = chords::FIRST_SCALE;
+const MINOR: usize = 73;
+
+/// The song's key as its display has room for it: "A min", "F# maj", "D dor". `None`: it has none yet.
+pub(crate) fn song_key_text(s: &State) -> Option<String> {
+    let (root, scale, _) = s.project.harmony?;
+    let mode = match chords::label(scale.into()) {
+        "Dorian" => "dor",
+        "Phrygian" => "phr",
+        "Lydian" => "lyd",
+        "Mixolydian" => "mix",
+        "Locrian" => "loc",
+        "Blues" => "blues",
+        _ => {
+            let notes = chords::classes(scale.into(), root);
+            let has = |step: usize| notes[(usize::from(root) + step) % 12];
+            if has(4) { "maj" } else if has(3) { "min" } else { "" }
+        }
+    };
+    Some(format!("{} {mode}", ROOTS[usize::from(root) % 12]).trim_end().to_owned())
+}
+
+/// The keys to choose from under the display.
+pub(crate) fn song_key_menu(s: &State) -> Vec<PItem> {
+    let now = s.project.harmony.map(|(root, scale, _)| (root % 12, usize::from(scale)));
+    let key = |label: String, root: u8, scale: usize| item(label, HCmd::SongKey(root, scale)).mark(Mark::Radio(now == Some((root, scale))));
+    let of = |scale: usize| (0u8..).zip(ROOTS).map(|(root, name)| key(name.to_owned(), root, scale)).collect();
+    let root = now.map_or(0, |(root, _)| root);
+    let others = (MAJOR..=88).filter(|k| ![MAJOR, MINOR].contains(k))
+        .map(|k| key(format!("{} {}", ROOTS[usize::from(root)], chords::label(k)), root, k)).collect();
+    let mut items = vec![PItem::sub("Major", of(MAJOR)), PItem::sub("Minor", of(MINOR)), PItem::sub("Other scales", others)];
+    if now.is_some() { items.extend([PItem::sep(), item("No key", HCmd::NoSongKey)]); }
+    items
+}
+
+fn set_song_key(app: &mut App, key: Option<(u8, usize)>) {
+    let s = &mut app.state;
+    let before = s.project.harmony;
+    let flags = before.map_or(0, |(_, _, flags)| flags);
+    let after = key.map(|(root, scale)| (root, scale as u8, flags));
+    if after == before { return; }
+    crate::history::record(s, "Key", crate::history::Snap::Harmony(before));
+    s.project.harmony = after;
+    // Without a key the piano roll has no scale to keep to.
+    if after.is_none() {
+        let h = &mut s.piano.harmony;
+        (h.root, h.scale, h.shade, h.scale_only) = (0, MAJOR, false, false);
+    }
+    restore(s);
+    s.piano.dirty = true;
+    app.invalidate();
+}
+
 pub fn run(app: &mut App, cmd: HCmd) {
+    match cmd {
+        HCmd::SongKey(root, scale) => return set_song_key(app, Some((root, scale))),
+        HCmd::NoSongKey => return set_song_key(app, None),
+        _ => {}
+    }
     if cmd == HCmd::TypeChords {
         if app.state.piano.harmony.playing() {
             run(app, HCmd::Stop);
@@ -1903,5 +1964,53 @@ mod tests {
             voice_lead(&[36, 48, 52, 55], &[36, 48, 52, 55], true),
             vec![36, 48, 52, 55]
         );
+    }
+
+    /// The song's key is read in the Studio skin's display and chosen there; one Undo takes it back.
+    #[test]
+    fn the_songs_key_is_in_the_display() {
+        use crate::app::Action;
+        let mut app = App::new(None);
+        app.set_design(os_theme::design::Design::Lemon, false);
+        app.start_no_tracks();
+        let mut canvas = os_ui::Canvas::new(1440, 900, 1.0).unwrap();
+        app.paint(&mut canvas, None);
+        let at = |app: &App, action: Action| app.hits.iter().rev().find(|hit| hit.action == action).expect("in the display").rect;
+        let (key, signature) = (at(&app, Action::SongKey), at(&app, Action::TimeSignature));
+        assert!(signature.bottom() <= key.y && signature.x == key.x, "one over the other");
+        assert_eq!(song_key_text(&app.state), None);
+        app.mouse_move(key.cx(), key.cy());
+        app.mouse_down();
+        app.mouse_up();
+        let items = app.state.playlist.popup.take().expect("the keys").items;
+        assert_eq!(items.iter().map(|i| i.label.as_ref()).collect::<Vec<_>>(), ["Major", "Minor", "Other scales"]);
+        let a_minor = items[1].children[9].clone();
+        assert_eq!((a_minor.label.as_ref(), items[2].children.len()), ("A", 20));
+        crate::playlist::run(&mut app, a_minor.cmd);
+        assert_eq!((song_key_text(&app.state).as_deref(), app.state.project.harmony), (Some("A min"), Some((9, 73, 0))));
+        // Everything that asks for the song's key has it: the tuner's chains, a loop that is dropped, the piano roll.
+        assert_eq!(crate::plugin_picker::chains::song_key(&app.state).0, 9);
+        assert_eq!(crate::loop_key::Key::of_song(&app.state).map(|key| key.short()).as_deref(), Some("Am"));
+        assert_eq!((app.state.piano.harmony.root, app.state.piano.harmony.scale), (9, 73));
+        let items = song_key_menu(&app.state);
+        assert!(matches!(items[1].children[9].mark, Mark::Radio(true)) && items.last().unwrap().label == "No key");
+        for (scale, said) in [(67, "F# maj"), (72, "F# min"), (84, "F# dor"), (80, "F# blues"), (76, "F# maj")] {
+            run(&mut app, HCmd::SongKey(6, scale));
+            assert_eq!(song_key_text(&app.state).as_deref(), Some(said));
+        }
+        run(&mut app, HCmd::NoSongKey);
+        assert_eq!((song_key_text(&app.state), app.state.project.harmony), (None, None));
+        for said in [Some("F# maj"), Some("F# blues"), Some("F# dor"), Some("F# min"), Some("F# maj"), Some("A min"), None] {
+            crate::history::undo(&mut app.state).unwrap();
+            assert_eq!(song_key_text(&app.state).as_deref(), said);
+        }
+        crate::history::redo(&mut app.state).unwrap();
+        assert_eq!(song_key_text(&app.state).as_deref(), Some("A min"));
+        if let Ok(out) = std::env::var("AQUILA_P2_SHOT") {
+            app.state.message = None;
+            let mut canvas = os_ui::Canvas::new(2880, 1702, 2.0).unwrap();
+            app.paint(&mut canvas, None);
+            canvas.pixmap.save_png(std::path::Path::new(&out).join("key.png")).unwrap();
+        }
     }
 }

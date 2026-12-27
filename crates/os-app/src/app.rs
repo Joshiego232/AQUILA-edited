@@ -348,6 +348,8 @@ pub enum Action {
     Cycle,
     /// The project's time signature box.
     TimeSignature,
+    /// The song's key in the Studio skin's display: the keys to choose from.
+    SongKey,
     /// The user guide opens, or closes.
     Guide,
     /// The Studio skin's zoom sliders in the arrangement's bar: along the song, or (`true`) the tracks' height.
@@ -16096,6 +16098,11 @@ impl App {
             Action::ToStart => return self.set_song_pos(0, true),
             Action::Cycle => crate::dock::toggle_cycle(s),
             Action::TimeSignature => return self.ask_time_signature(),
+            Action::SongKey => {
+                let at = self.hits.iter().rev().find(|hit| hit.action == Action::SongKey).map_or(self.mouse, |hit| (hit.rect.x, hit.rect.bottom() + 6.0));
+                let items = crate::harmony::song_key_menu(&self.state);
+                self.state.playlist.popup = Some(crate::playlist::Popup { x: at.0, y: at.1, items, sub: None, scroll: [0; 2], cascade: Vec::new() });
+            }
             Action::Guide => {
                 if crate::help::detached_open(s) { return crate::help::close_detached(self); }
                 if crate::help::is_open(s) { s.settings.open = false; } else { return crate::help::open(self); }
