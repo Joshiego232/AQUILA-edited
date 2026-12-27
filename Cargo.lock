@@ -3392,11 +3392,17 @@ name = "ml-reference"
 version = "0.0.1"
 dependencies = [
  "ebur128",
+ "lemon-small-fx",
  "ml-mix-core",
  "ml-space-core",
  "nih_plug",
+ "os-dsp",
+ "os-engine",
  "os-plugkit",
+ "os-theme",
+ "os-ui",
  "realfft",
+ "rfd",
  "serde_json",
 ]
 

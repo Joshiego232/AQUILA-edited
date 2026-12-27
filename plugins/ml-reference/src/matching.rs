@@ -1272,33 +1272,7 @@ mod tests {
         assert!(l.iter().all(|x| x.is_finite()));
     }
 
-    use std::alloc::{GlobalAlloc, Layout, System};
-    struct CountingAlloc;
-    thread_local! {
-        static COUNT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-    }
-    #[global_allocator]
-    static ALLOC: CountingAlloc = CountingAlloc;
-    unsafe impl GlobalAlloc for CountingAlloc {
-        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            COUNT.with(|c| if let Some(n) = c.get() { c.set(Some(n + 1)); });
-            unsafe { System.alloc(layout) }
-        }
-        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-            COUNT.with(|c| if let Some(n) = c.get() { c.set(Some(n + 1)); });
-            unsafe { System.dealloc(ptr, layout) }
-        }
-        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-            COUNT.with(|c| if let Some(n) = c.get() { c.set(Some(n + 1)); });
-            unsafe { System.realloc(ptr, layout, size) }
-        }
-    }
-    fn no_alloc(f: impl FnOnce()) {
-        COUNT.with(|c| c.set(Some(0)));
-        f();
-        let n = COUNT.with(|c| c.replace(None).unwrap());
-        assert_eq!(n, 0, "audio processing allocated or freed");
-    }
+    use crate::test_support::no_alloc;
 
     fn settings(amount_percent: i32) -> MatchSettings {
         MatchSettings {
