@@ -116,6 +116,8 @@ pub(crate) struct SharedRef {
     capture_written: AtomicU64,
     pub(crate) info: Mutex<MatchInfo>,
     saved_state: Mutex<Option<MatchState>>,
+    monitor_before_gain: AtomicU32,
+    monitor_after_gain: AtomicU32,
     pending_proc: AtomicPtr<ProcessorBox>,
     retired_proc: AtomicPtr<ProcessorBox>,
 }
@@ -146,6 +148,8 @@ impl SharedRef {
             capture_written: AtomicU64::new(0),
             info: Mutex::new(MatchInfo::default()),
             saved_state: Mutex::new(None),
+            monitor_before_gain: AtomicU32::new(1.0f32.to_bits()),
+            monitor_after_gain: AtomicU32::new(1.0f32.to_bits()),
             pending_proc: AtomicPtr::new(std::ptr::null_mut()),
             retired_proc: AtomicPtr::new(std::ptr::null_mut()),
         }
@@ -505,6 +509,28 @@ impl Default for Reference {
                             mix.loudness_lufs
                         }
                     });
+                    let (before_gain, after_gain) = match (&mix_meas, &ref_meas) {
+                        (Some(mix), Some(reference))
+                            if mix.loudness_lufs.is_finite() && reference.loudness_lufs.is_finite() =>
+                        {
+                            let before_db =
+                                (reference.loudness_lufs - mix.loudness_lufs).clamp(-18.0, 18.0);
+                            let after_lufs = after_loudness.unwrap_or(mix.loudness_lufs);
+                            let after_db =
+                                (reference.loudness_lufs - after_lufs).clamp(-18.0, 18.0);
+                            (
+                                10f64.powf(before_db / 20.0) as f32,
+                                10f64.powf(after_db / 20.0) as f32,
+                            )
+                        }
+                        _ => (1.0, 1.0),
+                    };
+                    worker_shared
+                        .monitor_before_gain
+                        .store(before_gain.to_bits(), Ordering::Release);
+                    worker_shared
+                        .monitor_after_gain
+                        .store(after_gain.to_bits(), Ordering::Release);
                     {
                         let mut info = worker_shared.info.lock().unwrap();
                         info.reference = ref_meas.clone();
@@ -637,6 +663,8 @@ impl Reference {
             .and_then(|boxed| boxed.processor.as_ref())
             .map_or(0, MatchProcessor::latency_samples);
         let live = !self.offline && !exporting();
+        let page = shared.page.load(Ordering::Relaxed);
+        let listening = shared.listen.load(Ordering::Relaxed);
         let bypass_live = live && shared.bypass.load(Ordering::Relaxed);
         if !bypass_live {
             if let Some(processor) = self
@@ -649,6 +677,19 @@ impl Reference {
         }
         if !live {
             return;
+        }
+        if page == 1 && !listening {
+            let gain = f32::from_bits(if bypass_live {
+                shared.monitor_before_gain.load(Ordering::Relaxed)
+            } else {
+                shared.monitor_after_gain.load(Ordering::Relaxed)
+            });
+            if gain.is_finite() && (gain - 1.0).abs() > 1e-6 {
+                for i in 0..l.len().min(r.len()) {
+                    l[i] *= gain;
+                    r[i] *= gain;
+                }
+            }
         }
         if self.blend < 1e-6 && shared.retired_track.load(Ordering::Acquire).is_null() {
             let ptr = shared.pending_track.swap(std::ptr::null_mut(), Ordering::AcqRel);
@@ -687,7 +728,7 @@ impl Reference {
             .shared
             .invalid_range
             .store(valid.is_some() && range.is_none(), Ordering::Relaxed);
-        let match_on = self.params.fx.v(3) != 0;
+        let match_on = self.params.fx.v(3) != 0 && page != 1;
         let listen = self.params.shared.listen.load(Ordering::Acquire);
         let trim = 10f32.powf(self.params.fx.v(2) as f32 / 200.);
         let limit = self
