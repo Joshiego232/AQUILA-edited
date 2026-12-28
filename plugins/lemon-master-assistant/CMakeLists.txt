@@ -56,7 +56,8 @@ endif()
 
 include(CheckIPOSupported)
 check_ipo_supported(RESULT ipo_supported OUTPUT ipo_error)
-if(ipo_supported)
+# Not on Linux: linked with make's job server, GCC 13 (Ubuntu 24.04) stops there with an internal error ("lto1: in return_token").
+if(ipo_supported AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
 endif()
 
