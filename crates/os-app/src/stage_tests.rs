@@ -424,6 +424,13 @@ fn nothing_is_downloaded_before_somebody_asks_for_the_words() {
     let hit = app.hits.iter().find(|hit| hit.action == Action::Stage(Act::Write(0))).expect("the way to have them written");
     assert!(hit.hint.contains("760 MB"), "{}", hit.hint);
     assert!(there(&app, Act::Paste).is_some() && there(&app, Act::WordsFile).is_some());
+    // Every language can be chosen, by its own name.
+    act(&mut app, Act::Words);
+    let popup = app.state.playlist.popup.as_mut().unwrap();
+    assert_eq!(popup.items[0].children.len(), heard_words::LANGUAGES.len());
+    popup.sub = Some(0);
+    app.paint(&mut canvas, None);
+    shot(&canvas, "languages");
 }
 
 #[test]

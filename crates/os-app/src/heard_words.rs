@@ -37,11 +37,12 @@ static FILES: [ModelFile; 3] = [
     },
 ];
 
-/// The languages that can be chosen, each by its own name; the first is found out.
-pub(crate) const LANGUAGES: [(Option<&str>, &str); 18] = [
+/// The languages that can be chosen, each by its own name; the first is found out. Those whose letters change with their
+/// neighbours, as in Arabic and Hindi, are left out: the program cannot draw them yet.
+pub(crate) const LANGUAGES: [(Option<&str>, &str); 16] = [
     (None, "Automatic"), (Some("en"), "English"), (Some("it"), "Italiano"), (Some("es"), "Español"), (Some("fr"), "Français"),
     (Some("de"), "Deutsch"), (Some("pt"), "Português"), (Some("sq"), "Shqip"), (Some("nl"), "Nederlands"), (Some("pl"), "Polski"),
-    (Some("tr"), "Türkçe"), (Some("ru"), "Русский"), (Some("uk"), "Українська"), (Some("ar"), "العربية"), (Some("hi"), "हिन्दी"),
+    (Some("tr"), "Türkçe"), (Some("ru"), "Русский"), (Some("uk"), "Українська"),
     (Some("ko"), "한국어"), (Some("ja"), "日本語"), (Some("zh"), "中文"),
 ];
 

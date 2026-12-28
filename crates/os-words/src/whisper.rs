@@ -448,6 +448,8 @@ impl Ear for Whisper {
             let sound = part(song.sound, from, to);
             let places = ((to - from) / PLACE).ceil().min(PLACES as f64) as usize;
             let known = match first.take() { Some(known) => known, None => self.hear(sound)? };
+            // The longer half of the work on this stretch is done.
+            heard(&words, ((from + 0.6 * (to - from)) / long).min(1.0) as f32);
             let written = Pen { net: self, heard: known }.write(language, places, stop)?;
             let stretch = Stretch { written, spaces: !NO_SPACES.contains(&language), places };
             let (mut new, until) = stretch.words(&self.pieces);
