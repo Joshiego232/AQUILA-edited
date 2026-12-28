@@ -760,6 +760,8 @@ Choose **Karaoke** on the empty start page or in the **+** sheet, or search func
 
 Press **Space** to start and to stop. Your voice goes straight from the microphone to your headphones, past the mixer, with the room's noise taken out, in tune with the song. The number beside the microphone is the whole way it takes, measured. Wired headphones stay around 10 ms; Bluetooth headphones add more than 100, and no program can take that back. With those there is no number, **Hear yourself** starts at **Off**, and AQUILA takes the computer's own microphone, because the headphones' one would make the music sound like a telephone. Click the microphone to choose another.
 
+Your voice can have an output of its own, for a mixing desk with a fader for the voice and one for the music. Click the microphone and open **Voice output**: choose another device, or a pair of the same one such as **3 / 4**. The music keeps the output in Settings > Audio. **With the song** puts the two together again.
+
 At the bottom, **Autotune** draws your voice to the song's notes: **Natural** helps, **Hard** is the effect. **Key** moves the song up or down to where you sing best. **Echo** adds a room or a hall. **Original singer** brings back a little of the voice that was there. **Hear yourself** says where you listen: with **Speakers** the microphone hears them too, so AQUILA measures how much and keeps your voice below the point where it would whistle; **Off** sends nothing back.
 
 The light bars are the notes of the original singer. The line is your voice; a bar fills where you meet it, in whatever octave suits you. At the end you get points out of a hundred.

@@ -59,6 +59,8 @@ struct Shown { sung: AtomicU32, tuned: AtomicU32, level: AtomicU32, delay: Atomi
 
 pub struct LiveVoice {
     on: AtomicBool,
+    /// It has an output of its own (`add_aside`) and is not in the song's.
+    aside: AtomicBool,
     asio: AtomicBool,
     first: AtomicU32,
     rate: AtomicU32,
@@ -80,7 +82,7 @@ pub fn voice() -> &'static LiveVoice {
 impl LiveVoice {
     fn new() -> LiveVoice {
         LiveVoice {
-            on: AtomicBool::new(false), asio: AtomicBool::new(false), first: AtomicU32::new(0), rate: AtomicU32::new(0), ring: Ring::new(1 << 16),
+            on: AtomicBool::new(false), aside: AtomicBool::new(false), asio: AtomicBool::new(false), first: AtomicU32::new(0), rate: AtomicU32::new(0), ring: Ring::new(1 << 16),
             clock: Mutex::new(None), come: Default::default(), sound: Mutex::new(Sound::default()), shown: Shown::default(), chain: Mutex::new(None),
         }
     }
@@ -104,8 +106,12 @@ impl LiveVoice {
         self.on.store(true, Release);
     }
 
+    /// Whether an output of its own plays it from here on; `start` then has that one's rate.
+    pub fn aside(&self, on: bool) { self.aside.store(on, Release); }
+
     pub fn stop(&self) {
         self.on.store(false, Release);
+        self.aside(false);
         *self.chain.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
@@ -133,6 +139,15 @@ impl LiveVoice {
     /// Adds the voice to a block of the output, interleaved stereo, whose first frame is heard at `plays_at`. The
     /// device's callback calls it.
     pub fn add(&self, stereo: &mut [f32], plays_at: Option<Instant>) {
+        if !self.aside.load(Acquire) { self.sing(stereo, plays_at); }
+    }
+
+    /// The same for the output that is the voice's own (`aside`).
+    pub fn add_aside(&self, stereo: &mut [f32], plays_at: Option<Instant>) {
+        if self.aside.load(Acquire) { self.sing(stereo, plays_at); }
+    }
+
+    fn sing(&self, stereo: &mut [f32], plays_at: Option<Instant>) {
         if !self.on() { return; }
         let Ok(mut chain) = self.chain.try_lock() else { return };
         let Some(chain) = chain.as_mut() else { return };
@@ -603,6 +618,29 @@ mod tests {
             let told = voice.told().delay * RATE as f32;
             assert!(told > (2 * block) as f32 && told < (3 * block + 400) as f32, "{block}: {told} frames in all");
         }
+    }
+
+    /// It is in one of the two, never in both: twice it would be a comb.
+    #[test]
+    fn a_voice_with_an_output_of_its_own_is_not_in_the_songs() {
+        let voice = LiveVoice::new();
+        let input = Input { device: String::new(), asio: false, first: 0, stereo: false };
+        voice.start(&input, 48_000, Sound { tune: 0.0, echo: 0.0, ..Sound::default() });
+        let mut loudest = |aside: bool| {
+            voice.aside(aside);
+            let mut peaks = [0.0f32; 2];
+            for block in 0..200 {
+                voice.push(false, 48_000, 128, None, |_, k| ((block * 128 + k) as f32 * 0.03).sin() * 0.5);
+                let (mut song, mut own) = ([0.0f32; 256], [0.0f32; 256]);
+                voice.add(&mut song, None);
+                voice.add_aside(&mut own, None);
+                for (peak, out) in peaks.iter_mut().zip([song, own]) { *peak = out.iter().fold(*peak, |peak, x| peak.max(x.abs())); }
+            }
+            peaks
+        };
+        let (with, apart) = (loudest(false), loudest(true));
+        assert!(with[0] > 0.01 && with[1] == 0.0, "{with:?}");
+        assert!(apart[0] == 0.0 && apart[1] > 0.01, "{apart:?}");
     }
 
     #[test]

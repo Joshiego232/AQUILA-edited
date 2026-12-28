@@ -1924,3 +1924,10 @@ si apre con i valori di fabbrica ("identity unverified; default preset"). Vale p
 Segnalazione ajdohaxhia/AQUILA#2 (Linux, 27.1): trascinata in alto, la finestra di un plug-in agganciata all'area di lavoro finiva sotto la barra, titolo compreso, e non si
 poteva più prendere. Il limite c'era solo su Windows (`win_clamp::keep_plugin_px`). Ora vale anche su Linux e Mac: `State::kept` in `plugin_window/mod.rs`, usato nel trascinamento
 e in `clip_to`, che riporta dentro anche una finestra riaperta fuori. View > Into workspace muove le finestre dei plug-in sui tre sistemi. Quelle staccate vanno dove si vuole.
+
+## 65. Karaoke: la voce su un'uscita sua (ramo `lavoro/30-1`)
+
+`crates/os-app/src/voice_out.rs`: un secondo flusso cpal su un dispositivo e una coppia qualsiasi, che chiama `LiveVoice::add_aside`. Con `LiveVoice::aside(true)` l'uscita della canzone non riceve
+più la voce (`add`): sta in una o nell'altra, mai in tutte e due. `stage::let_out` è l'unico punto che accende la voce: legge la scelta (`karaoke_voice_output`), apre l'uscita e dà alla catena la
+frequenza di quella. Se il dispositivo sparisce (`Playing::failed`) la voce torna con la canzone. Sulla coppia dello stesso dispositivo della canzone la frequenza resta quella della canzone.
+`every_output_here_opens` (`#[ignore]`) apre in silenzio le uscite vere. "Hardware out" del Mixer resta solo per ASIO (`DeviceInfo::pairs`).

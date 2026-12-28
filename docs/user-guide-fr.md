@@ -860,6 +860,8 @@ Choisissez **Karaoke** sur la page d’accueil vide ou dans la feuille **+**, ou
 
 Appuyez sur **Espace** pour commencer et pour arrêter. Votre voix va directement du micro au casque, sans passer par le mixeur, débarrassée du bruit de la pièce et juste dans la tonalité. Le nombre à côté du micro est le trajet entier, mesuré. Un casque à fil reste autour de 10 ms ; un casque Bluetooth en ajoute plus de 100, et aucun programme ne peut les reprendre. Avec lui il n’y a pas de nombre, **Hear yourself** commence sur **Off**, et AQUILA prend le micro de l’ordinateur, car celui du casque donnerait à la musique le son d’un téléphone. Cliquez sur le micro pour en choisir un autre.
 
+Votre voix peut avoir sa propre sortie, pour une table de mixage avec un fader pour la voix et un pour la musique. Cliquez sur le microphone et ouvrez **Voice output** : choisissez un autre appareil, ou une paire du même, par exemple **3 / 4**. La musique garde la sortie de Settings > Audio. **With the song** les réunit.
+
 En bas, **Autotune** attire votre voix vers les notes du morceau : **Natural** aide, **Hard** est l’effet. **Key** déplace la chanson là où vous chantez le mieux. **Echo** ajoute une pièce ou une salle. **Original singer** ramène un peu de la voix d’origine. **Hear yourself** dit où vous écoutez : avec **Speakers**, le micro entend aussi les enceintes ; AQUILA mesure combien et garde votre voix sous le point où elle sifflerait. **Off** ne renvoie rien.
 
 Les barres claires sont les notes du chanteur d’origine. La ligne est votre voix ; une barre se remplit là où vous la touchez, dans l’octave qui vous convient. À la fin, vous avez des points sur cent.

@@ -22,6 +22,7 @@ use crate::playlist::{self as pl, Cmd, PItem, Popup};
 use crate::prefs::language::Language;
 use crate::transport::State as Moves;
 use crate::views::{FrameInfo, glyphs};
+use crate::voice_out;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Act {
@@ -48,6 +49,8 @@ pub enum Act {
     /// Which microphone: the list, and one of it.
     Microphone,
     Input(u8),
+    /// Where the voice comes out: with the song (0), or on one of `voice_out::places`.
+    Out(u8),
     /// The words: their menu, from the clipboard, from a file, into a file, gone.
     Words,
     Paste,
@@ -79,6 +82,8 @@ pub(crate) struct Stage {
     microphone: Option<crate::capture::Input>,
     /// The microphone's own stream, until a track records from it.
     stream: Option<crate::capture::InputStream>,
+    /// The output that is the voice's own.
+    out: Option<voice_out::Playing>,
     /// The microphone or the headphones are reached over the air: how late they are nobody tells.
     air: bool,
     tune: u8,
@@ -134,6 +139,8 @@ const BLOCK: u32 = 128;
 
 /// The microphone that was picked on the stage, by name.
 const PICKED: &str = "karaoke_microphone";
+/// The output of its own that the voice was given there, by name; none: it is with the song.
+const OUT: &str = "karaoke_voice_output";
 
 /// `OPEN`'s name everywhere: the card of a new song, the function search.
 pub(crate) const NAME: &str = "Karaoke with Autotune";
@@ -173,6 +180,14 @@ pub(crate) fn act(app: &mut App, act: Act) {
                 crate::prefs::set_text(PICKED, &name);
                 listen_to(app, input);
             }
+        }
+        Act::Out(k) => {
+            let name = usize::from(k).checked_sub(1).and_then(|k| voice_out::places().into_iter().nth(k)).map(|(name, _)| name);
+            crate::prefs::set_text(OUT, name.as_deref().unwrap_or_default());
+            // Whoever gives his voice an output wants to hear it there.
+            if let Some(stage) = stage(app) && name.is_some() && stage.ears == 2 { stage.ears = 0; }
+            if let Some(input) = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone()) { let_out(app, &input); }
+            sound(app);
         }
         Act::Words => words_menu(app),
         Act::Paste => {
@@ -425,11 +440,7 @@ fn listen_to(app: &mut App, input: crate::capture::Input) {
     crate::capture::set_last_input(&input);
     app.on_stage = true;
     if crate::audio_cfg::short(Some(BLOCK)) { app.transport.reopen(); }
-    let air = over_air();
-    if let Some(stage) = stage(app) {
-        (stage.microphone, stage.stream) = (Some(input.clone()), None);
-        stage.air = air.contains(&input.device) || air.contains(&stage.output.0);
-    }
+    if let Some(stage) = stage(app) { (stage.microphone, stage.stream) = (Some(input.clone()), None); }
     if let Some(insert) = app.state.stage.as_ref().and_then(|stage| stage.insert) {
         arm(app, insert, &input);
     } else if !input.asio && !crate::transport::is_headless() {
@@ -440,10 +451,29 @@ fn listen_to(app: &mut App, input: crate::capture::Input) {
         }
     }
     let _ = app.sync_input_monitor();
-    let now = sound_of(&app.state);
-    live_voice::voice().start(&input, output(app).1, now);
-    if let Some(stage) = stage(app) { stage.sounds = Some(now); }
+    let_out(app, &input);
     dress(app);
+}
+
+/// Lets the voice out, on the output it was given or with the song.
+fn let_out(app: &mut App, input: &crate::capture::Input) {
+    let (song, rate) = output(app);
+    let picked = crate::prefs::text(OUT).filter(|name| !name.is_empty());
+    let place = picked.and_then(|picked| voice_out::places().into_iter().find(|(name, _)| *name == picked)).map(|(_, place)| place);
+    // The old one goes first: some devices open only once.
+    if let Some(stage) = stage(app) { stage.out = None; }
+    let out = match place.map(|place| voice_out::open(&place, &song)) {
+        Some(Err(reason)) => { say(app, reason); None }
+        out => out.and_then(Result::ok),
+    };
+    let now = sound_of(&app.state);
+    live_voice::voice().aside(out.is_some());
+    live_voice::voice().start(input, out.as_ref().map_or(rate, |out| out.rate), now);
+    let air = over_air();
+    if let Some(stage) = stage(app) {
+        stage.air = air.contains(&input.device) || air.contains(out.as_ref().map_or(&song, |out| &out.place.device));
+        (stage.sounds, stage.out) = (Some(now), out);
+    }
 }
 
 /// The track takes over the microphone.
@@ -565,10 +595,18 @@ fn listen(app: &mut App) {
 fn microphones(app: &mut App) {
     let at = app.hits.iter().rev().find(|hit| hit.action == Action::Stage(Act::Microphone)).map_or((0.0, 0.0), |hit| (hit.rect.x, hit.rect.bottom() + 6.0));
     let now = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone());
-    let items: Vec<PItem> = (0u8..).zip(inputs()).map(|(k, (name, input))| {
+    let mut items: Vec<PItem> = (0u8..).zip(inputs()).map(|(k, (name, input))| {
         PItem::new(name, Cmd::Press(Box::new(Action::Stage(Act::Input(k))))).mark(crate::playlist::Mark::Radio(now.as_ref() == Some(&input)))
     }).collect();
     if items.is_empty() { return say(app, "Connect a microphone to sing"); }
+    let places = voice_out::places();
+    if places.len() > 1 {
+        let own = app.state.stage.as_ref().and_then(|stage| stage.out.as_ref()).map(|out| out.place.clone());
+        let place = |name: String, k: u8, on: bool| PItem::new(name, Cmd::Press(Box::new(Action::Stage(Act::Out(k))))).mark(crate::playlist::Mark::Radio(on));
+        let mut outs = vec![place("With the song".into(), 0, own.is_none())];
+        outs.extend((1u8..).zip(places).map(|(k, (name, at))| place(name, k, own.as_ref() == Some(&at))));
+        items.extend([PItem::sep(), PItem::sub("Voice output", outs)]);
+    }
     app.state.playlist.popup = Some(Popup { x: at.0, y: at.1, items, sub: None, scroll: [0; 2], cascade: Vec::new() });
 }
 
@@ -793,8 +831,11 @@ pub(crate) fn tick(app: &mut App) {
             }
             stage.output = now.clone();
         }
-        if let Some(input) = input { live_voice::voice().start(&input, now.1, sound_of(&app.state)); }
+        if let Some(input) = input { let_out(app, &input); }
     }
+    // The voice's own output was pulled out: it goes with the song again.
+    if app.state.stage.as_ref().and_then(|stage| stage.out.as_ref()).is_some_and(voice_out::Playing::failed)
+        && let Some(input) = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone()) { let_out(app, &input); }
     let playing = app.transport.state() == Moves::Playing;
     let (at, told) = (app.transport.tick(), live_voice::voice().told());
     let end = f64::from(pl::clips(&app.state).iter().filter(|clip| !clip.muted).map(|clip| clip.end()).max().unwrap_or(0) + app.state.project.beat_ticks());
@@ -943,6 +984,7 @@ fn head(ui: &mut Ui, s: &State, stage: &Stage, w: f32) {
     let late = stage.now.delay * 1000.0;
     let slow = stage.air || late > 35.0 && stage.ears != 2;
     let mut text = input.device.clone();
+    if let Some(out) = &stage.out { text = format!("{text}  →  {}", out.name); }
     if late > 0.0 && stage.ears != 2 && !stage.air { text = format!("{text}  ·  {late:.0} ms"); }
     let font = Font::new(14);
     let text = ui.c.shorten(font, &text, 300.0).into_owned();

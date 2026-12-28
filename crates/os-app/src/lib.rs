@@ -37,6 +37,7 @@ mod context;
 mod new_tracks;
 mod simple;
 mod stage;
+mod voice_out;
 mod notation;
 mod helper_install;
 mod voice_runtime;

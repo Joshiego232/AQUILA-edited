@@ -3,6 +3,13 @@
   "intro": "What changed in AQUILA, and the recorded history of the Michael Lane edition it builds on, from 28 October 2026. Related iterations are grouped into user-facing changes. Dates describe development; public build numbers identify published milestones. Upstream development predates this edition.",
   "sections": [
     {
+      "date": "2026-12-30",
+      "title": "AQUILA · a stage of your own",
+      "changes": [
+        "Karaoke gives your voice an output of its own: click the microphone, open Voice output and choose another device, or a pair of the same one such as 3 / 4. On a mixing desk the voice has one fader and the music another. If that device is pulled out, the voice goes with the music again."
+      ]
+    },
+    {
       "date": "2026-12-29",
       "title": "AQUILA · karaoke that writes its own words",
       "changes": [
