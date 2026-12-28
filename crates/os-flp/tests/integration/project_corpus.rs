@@ -505,6 +505,7 @@ fn project_info_edits_survive() {
             genre: Some("Edited genre".into()),
             comments: Some("Line one\nLine two".into()),
             url: Some("https://example.org/edited".into()),
+            release_metadata: None,
         };
         apply(&project, &mut file).unwrap_or_else(|e| panic!("{path}: {e}"));
         let file = FlpFile::parse(&file.to_bytes().unwrap()).unwrap();

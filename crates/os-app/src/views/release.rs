@@ -204,22 +204,42 @@ pub fn paint(ui: &mut Ui, s: &State, _f: &FrameInfo) {
         }
         RelTab::Metadata => {
             if button(ui, Rect::new(x, y, 160.0, 25.0), "Read from project", Action::Release(RelAct::ReadProject), false, "Copy title, artist and genre from the project info") {}
-            if button(ui, Rect::new(x + 166.0, y, 130.0, 25.0), "Edit in Project info", Action::Release(RelAct::OpenProjectInfo), false, "Open the project's info window to edit title, author and genre") {}
-            y += 32.0;
-            let fields = [("Artist", "artist"), ("Title", "title"), ("Featuring", "featuring"), ("Release title", "release_title"), ("Version", "version"), ("Songwriters", "songwriters"), ("Producers", "producers"), ("Mix engineer", "mixing_engineer"), ("Mastering engineer", "mastering_engineer"), ("Label", "label"), ("ISRC", "isrc"), ("UPC/EAN", "upc_ean"), ("Release date", "release_date"), ("Genre", "genre"), ("Language", "language"), ("BPM", "bpm"), ("Key", "musical_key")];
-            for (label, key) in fields {
+            button(ui, Rect::new(x + 166.0, y, 170.0, 25.0), &format!("Explicit content: {}", if r.metadata.explicit { "Yes" } else { "No" }), Action::Release(RelAct::ToggleExplicit), r.metadata.explicit, "Toggle the explicit content flag");
+            y += 30.0;
+            let fields = os_release::metadata::FIELDS;
+            let per_col = (fields.len() + 1) / 2;
+            let col_w = (content_w - 10.0) / 2.0;
+            let row_h = 22.0;
+            let top = y;
+            for (i, (key, label)) in fields.iter().enumerate() {
+                let col = i / per_col;
+                let row = i % per_col;
+                let fx = x + col as f32 * (col_w + 10.0);
+                let fy = top + row as f32 * row_h;
+                let editing = r.editing.as_ref().is_some_and(|e| e.key == *key);
                 let v = r.metadata.get(key);
-                line(ui, x, &mut y, content_w, t, t.text, &format!("{label}: {}", if v.is_empty() { "—" } else { v }));
-                if y > panel.bottom() - 170.0 { break; }
+                let text = if editing {
+                    let e = r.editing.as_ref().unwrap();
+                    format!("{}: {}|", label, e.field.text)
+                } else {
+                    format!("{}: {}", label, if v.is_empty() { "—" } else { v })
+                };
+                let hit = ui.hit(Rect::new(fx, fy, col_w, row_h), Action::Release(RelAct::EditField((*key).to_string())), format!("Edit {label}"));
+                if editing {
+                    ui.c.fill_rect(Rect::new(fx, fy, col_w, row_h), t.accent.with_alpha(50));
+                } else if hit {
+                    ui.c.fill_rect(Rect::new(fx, fy, col_w, row_h), t.button_hi.with_alpha(90));
+                }
+                ui.c.text_clip(fnt(11.0), fx + 3.0, fy + 4.0, col_w - 6.0, if editing { t.glyph } else { t.text }, &text);
             }
-            y += 4.0;
+            y = top + per_col as f32 * row_h + 6.0;
             let problems = r.metadata.validate();
             line(ui, x, &mut y, content_w, t, if problems.is_empty() { t.text_dim } else { t.accent }, &if problems.is_empty() { "Format validation: OK. Identifiers are never generated automatically.".into() } else { format!("Validation: {}", problems.join("; ")) });
             button(ui, Rect::new(x, y, 90.0, 25.0), "Export JSON", Action::Release(RelAct::ExportMetadata(0)), false, "Write metadata.json");
             button(ui, Rect::new(x + 96.0, y, 90.0, 25.0), "Export CSV", Action::Release(RelAct::ExportMetadata(1)), false, "Write metadata.csv");
             button(ui, Rect::new(x + 192.0, y, 90.0, 25.0), "Export TXT", Action::Release(RelAct::ExportMetadata(2)), false, "Write metadata.txt");
             y += 32.0;
-            line(ui, x, &mut y, content_w, t, t.text_dim, "Edits to metadata fields are done in Project info (F11) for title, author and genre; additional release fields are read from the project and validated here.");
+            line(ui, x, &mut y, content_w, t, t.text_dim, "Click a field to edit it: Enter accepts, Escape cancels. Every field is saved with the song and is one undo step. Identifiers are never generated.");
         }
         RelTab::Lyrics => {
             line(ui, x, &mut y, content_w, t, t.text_dim, &format!("{} lines{}  Timing offset {:.2} s  (line/word sync from the karaoke lyrics)", r.lyrics.lines.len(), if r.lyrics.lines.iter().any(|l| l.start.is_some()) { " with timing" } else { ", plain" }, r.lyrics.offset_secs));

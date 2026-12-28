@@ -810,6 +810,9 @@ pub struct ProjectInfo {
     /// Lines separated by `\n`.
     pub comments: Option<String>,
     pub url: Option<String>,
+    /// Release workspace metadata as JSON, saved with the song (Lemon native chunk MLRM).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_metadata: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

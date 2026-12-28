@@ -30,6 +30,8 @@ pub enum RelAct {
     Mono,
     Small,
     ToggleDeliverable(usize),
+    EditField(String),
+    ToggleExplicit,
     RenderSelected,
     CancelRender,
     SetRole(u16, usize),
@@ -102,10 +104,17 @@ pub struct PackageDone {
     pub qc: Vec<String>,
 }
 
+/// The Release metadata field being typed in the panel.
+pub struct MetaEdit {
+    pub key: String,
+    pub field: crate::dialog::Field,
+}
+
 pub struct ReleaseUi {
     pub open: bool,
     pub tab: usize,
     pub metadata: os_release::Metadata,
+    pub editing: Option<MetaEdit>,
     pub analysis: Option<os_release::Analysis>,
     pub analysis_source: String,
     pub analysis_pick: Option<String>,
@@ -137,6 +146,7 @@ impl Default for ReleaseUi {
             open: false,
             tab: 0,
             metadata: os_release::Metadata::default(),
+            editing: None,
             analysis: None,
             analysis_source: String::new(),
             analysis_pick: None,
@@ -173,25 +183,62 @@ pub fn open(app: &mut App) {
     app.invalidate();
 }
 
+/// Release metadata read from the project when none was stored yet: title, artist, genre and tempo. The release date
+/// starts empty; the user types it.
+fn project_metadata(s: &State) -> os_release::Metadata {
+    let mut m = os_release::Metadata::default();
+    if let Some(t) = &s.project.info.title {
+        m.title = t.clone();
+    }
+    if let Some(a) = &s.project.info.author {
+        m.artist = a.clone();
+    }
+    if let Some(g) = &s.project.info.genre {
+        m.genre = g.clone();
+    }
+    m.bpm = format!("{:.1}", s.tempo);
+    m
+}
+
 fn read_project(app: &mut App) {
-    let title = app.state.project.info.title.clone();
-    let author = app.state.project.info.author.clone();
-    let genre = app.state.project.info.genre.clone();
-    let tempo = app.state.tempo;
-    let r = &mut app.state.release;
-    if let Some(t) = title {
-        r.metadata.title = t;
-    }
-    if let Some(a) = author {
-        r.metadata.artist = a;
-    }
-    if let Some(g) = genre {
-        r.metadata.genre = g;
-    }
-    if r.metadata.bpm.is_empty() {
-        r.metadata.bpm = format!("{tempo:.1}");
-    }
-    // The release date starts empty: the user types it.
+    let stored = app.state.project.info.release_metadata.as_deref().and_then(os_release::Metadata::from_store);
+    let m = stored.unwrap_or_else(|| project_metadata(&app.state));
+    app.state.release.metadata = m;
+}
+
+fn begin_edit(app: &mut App, key: &str) {
+    let cur = app.state.release.metadata.get(key);
+    app.state.release.editing = Some(MetaEdit { key: key.to_string(), field: crate::dialog::Field::selected(cur) });
+    app.invalidate();
+}
+
+/// Writes `m` into the project as one history step (`Region::Settings` snapshots `ProjectInfo`, so undo restores it).
+fn write_metadata(app: &mut App, m: os_release::Metadata) {
+    app.state.release.editing = None;
+    let json = m.to_store();
+    crate::control::edit(&mut app.state, "Release metadata", crate::control::command::Region::Settings, |s| {
+        if s.project.info.release_metadata.as_deref() != Some(json.as_str()) {
+            s.project.info.release_metadata = Some(json.clone());
+        }
+    });
+    app.state.release.metadata = m;
+    sync_preview(&app.state);
+    app.state.message = Some("Release metadata saved with the song (undo steps back)".into());
+    app.invalidate();
+}
+
+fn commit_edit(app: &mut App) {
+    let Some(e) = app.state.release.editing.take() else { return };
+    let value = if e.field.text.contains('\n') { e.field.text.clone() } else { e.field.text.trim().to_string() };
+    let mut m = app.state.release.metadata.clone();
+    m.set(&e.key, &value);
+    write_metadata(app, m);
+}
+
+fn toggle_explicit(app: &mut App) {
+    let mut m = app.state.release.metadata.clone();
+    m.explicit = !m.explicit;
+    write_metadata(app, m);
 }
 
 fn tps(s: &State) -> f64 {
@@ -871,6 +918,8 @@ pub fn act(app: &mut App, a: RelAct) {
             }
             app.invalidate();
         }
+        RelAct::EditField(key) => begin_edit(app, &key),
+        RelAct::ToggleExplicit => toggle_explicit(app),
         RelAct::RenderSelected => render_selected(app),
         RelAct::CancelRender => cancel_render(app),
         RelAct::SetRole(track, idx) => {
@@ -984,6 +1033,14 @@ pub fn tick(app: &mut App) {
             }
         }
     }
+    // Keep the panel in step with undo/redo of the project's release metadata.
+    if app.state.release.editing.is_none() {
+        let base = app.state.project.info.release_metadata.as_deref().and_then(os_release::Metadata::from_store).unwrap_or_else(|| project_metadata(&app.state));
+        if base != app.state.release.metadata {
+            app.state.release.metadata = base;
+            app.invalidate();
+        }
+    }
     // Mirror the running export's progress for the Release panel.
     let progress = app.export.as_ref().map(|(_, p)| *p).unwrap_or(0.0);
     if app.state.release.rendering && (app.state.release.progress - progress).abs() > 0.001 {
@@ -993,6 +1050,36 @@ pub fn tick(app: &mut App) {
 }
 
 impl App {
+    /// Keys while a Release metadata field is being edited: Enter accepts into the project, Escape cancels, every
+    /// other key goes to the text field.
+    pub(crate) fn release_key(&mut self, key: &winit::keyboard::Key, ctrl: bool, alt: bool) -> bool {
+        use winit::keyboard::{Key, NamedKey};
+        if self.state.release.editing.is_none() {
+            return false;
+        }
+        if !self.state.release.open {
+            self.state.release.editing = None;
+            return false;
+        }
+        match key {
+            Key::Named(NamedKey::Escape) => {
+                self.state.release.editing = None;
+                self.invalidate();
+                return true;
+            }
+            Key::Named(NamedKey::Enter) => {
+                commit_edit(self);
+                return true;
+            }
+            _ => {}
+        }
+        if let Some(e) = self.state.release.editing.as_mut() {
+            e.field.key_mod(key, ctrl, alt, self.shift);
+        }
+        self.invalidate();
+        true
+    }
+
     /// A Release render's export has finished (`App::export_tick`): record its files, or analyse the rendered
     /// master, then start the next task. The song itself is never changed.
     pub(crate) fn release_render_done(&mut self, task: Task, r: Result<(f64, Vec<PathBuf>), String>) {
@@ -1203,6 +1290,65 @@ mod tests {
         act(&mut app, RelAct::Mono);
         act(&mut app, RelAct::Small);
         assert!(preview_switch().is_neutral(), "all previews off leaves playback untouched");
+    }
+
+    fn typed(app: &mut App, text: &str) {
+        use winit::keyboard::{Key, NamedKey};
+        for c in text.chars() {
+            let key = if c == ' ' { Key::Named(NamedKey::Space) } else { Key::Character(c.to_string().into()) };
+            app.key(&key, false, false);
+        }
+    }
+
+    #[test]
+    fn every_metadata_field_is_editable_saved_with_the_song_and_undoable() {
+        use winit::keyboard::{Key, NamedKey};
+        let mut app = test_app();
+        app.state.project.info.title = Some("Song".into());
+        app.state.project.info.author = Some("Artist".into());
+        open(&mut app);
+        let before = app.state.project.info.clone();
+        // Edit every field through the panel's key path.
+        for (i, (key, _)) in os_release::metadata::FIELDS.iter().enumerate() {
+            act(&mut app, RelAct::EditField((*key).to_string()));
+            assert!(app.state.release.editing.is_some());
+            typed(&mut app, &format!("val{i}"));
+            app.key(&Key::Named(NamedKey::Enter), false, false);
+            assert!(app.state.release.editing.is_none());
+            assert!(!app.state.release.metadata.get(key).is_empty(), "{key} edited");
+            assert!(app.state.project.info.release_metadata.is_some(), "{key} saved in the project");
+        }
+        act(&mut app, RelAct::ToggleExplicit);
+        assert!(app.state.release.metadata.explicit);
+        let stored = app.state.project.info.release_metadata.clone().expect("metadata stored");
+        let parsed = os_release::Metadata::from_store(&stored).unwrap();
+        assert_eq!(parsed, app.state.release.metadata, "the project holds every stored field");
+        assert_ne!(app.state.project.info, before);
+        // Escape cancels without touching the project.
+        let held = app.state.project.info.release_metadata.clone();
+        act(&mut app, RelAct::EditField("label".into()));
+        typed(&mut app, "zzz");
+        app.key(&Key::Named(NamedKey::Escape), false, false);
+        assert_eq!(app.state.project.info.release_metadata, held);
+        // Save and reopen through the FLP file: the metadata is saved with the song.
+        let file = os_flp::project::create(&app.state.project).unwrap();
+        let reopened = os_flp::project::load(&os_flp::FlpFile::parse(&file.to_bytes().unwrap()).unwrap()).unwrap();
+        assert_eq!(reopened.info.release_metadata.as_deref(), Some(stored.as_str()));
+        assert_eq!(os_release::Metadata::from_store(reopened.info.release_metadata.as_deref().unwrap()).unwrap(), parsed);
+        // Undo steps the metadata back in the project and in the panel.
+        let mut undo_count = 0;
+        while crate::history::undo(&mut app.state).as_deref() == Some("Release metadata") {
+            undo_count += 1;
+            if undo_count > 100 { break; }
+        }
+        assert!(undo_count >= 2, "metadata edits are undo steps");
+        assert_eq!(app.state.project.info.release_metadata, None, "all edits undone back to before");
+        tick(&mut app);
+        assert_eq!(app.state.release.metadata.get("label"), "", "the panel shows the undone metadata");
+        assert_eq!(app.state.project.info.clone(), before, "the project info is back as it was");
+        let _ = crate::history::redo(&mut app.state);
+        tick(&mut app);
+        assert_eq!(app.state.release.metadata.get("artist"), "val0", "redo returns the metadata");
     }
 
     #[test]

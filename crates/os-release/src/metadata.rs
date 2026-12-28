@@ -5,7 +5,8 @@
 //! Release metadata: editable project/track fields, format validation and JSON / CSV / text export. Identifiers are
 //! never invented: empty fields stay empty and validation only checks the shape of values the user typed.
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Metadata {
     pub artist: String,
     pub featuring: String,
@@ -144,6 +145,16 @@ impl Metadata {
         out
     }
 
+    /// JSON kept in the project file with the song.
+    pub fn to_store(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| "{}".into())
+    }
+
+    /// Reads metadata stored by [`Metadata::to_store`]; `None` for missing or broken data.
+    pub fn from_store(text: &str) -> Option<Metadata> {
+        serde_json::from_str::<Metadata>(text).ok()
+    }
+
     pub fn to_json(&self) -> String {
         let mut out = String::from("{\n");
         let mut first = true;
@@ -272,6 +283,18 @@ mod tests {
         assert!(m.validate().iter().any(|s| s.contains("date")));
         assert!(!valid_isrc(""));
         assert!(!valid_upc_ean("123"));
+    }
+
+    #[test]
+    fn stored_metadata_round_trips_every_field() {
+        let mut m = Metadata::default();
+        for (i, (key, _)) in FIELDS.iter().enumerate() {
+            m.set(key, &format!("value {i} for {key}"));
+        }
+        m.explicit = true;
+        let back = Metadata::from_store(&m.to_store()).unwrap();
+        assert_eq!(back, m);
+        assert!(Metadata::from_store("not json").is_none());
     }
 
     #[test]

@@ -14115,7 +14115,7 @@ impl App {
             }
             return;
         }
-        if self.name_key(key, ctrl, alt) || self.theme_editor_key(key, ctrl, alt) || self.info_key(key, ctrl, alt) || self.folder_cell_key(key, ctrl, alt) {
+        if self.release_key(key, ctrl, alt) || self.name_key(key, ctrl, alt) || self.theme_editor_key(key, ctrl, alt) || self.info_key(key, ctrl, alt) || self.folder_cell_key(key, ctrl, alt) {
             return;
         }
         if self.plugin_find_key(key, ctrl, alt) || (self.state.perf.finding && self.perf_key(key, ctrl, alt)) {
@@ -14669,7 +14669,7 @@ impl App {
         let settings = &s.settings;
         self.modal_open() || (self.arranger_focused() && matches!(s.dialogs.last().map(|m| &m.body),
             Some(crate::dialog::Body::Arranger(f)) if f.styles_open() || f.rhythm_search_open() || f.rename.is_some()))
-            || s.playlist.edit.is_some() || s.pat_ui.name_box.is_some()
+            || s.playlist.edit.is_some() || s.pat_ui.name_box.is_some() || s.release.editing.is_some()
             || crate::harmony::typed::active(s) || self.browser_has_focus() || s.perf.finding || s.plugdb.finding
             || (s.plugin_picker.open && !s.plugin_picker.minimized)
             || self.info_editing() || self.folder_cell_editing() || self.name_editing() || self.theme_editor_focused()

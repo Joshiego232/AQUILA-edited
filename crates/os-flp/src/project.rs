@@ -837,6 +837,7 @@ fn load_current(file: &FlpFile) -> Result<Project, ProjectError> {
             genre: text(l.genre),
             comments: text(l.comments).map(comments_from_file),
             url: text(l.url),
+            release_metadata: None,
         },
         current_pattern: l.current_pattern.map(|i| int(&events[i]) as u16),
         current_arrangement: l.current_arrangement.map(|i| int(&events[i]) as u16),
@@ -967,6 +968,7 @@ fn load_current(file: &FlpFile) -> Result<Project, ProjectError> {
     read_frozen_tracks(file, &mut p);
     read_extra_fx(file, &mut p);
     read_plugin_modulation(file,&mut p);
+    read_release_metadata(file,&mut p);
     read_plugin_midi_ports(file, &mut p);
     read_midi_out_cc_maps(file, &mut p);
     read_audio_warps(file,&mut p);
@@ -3861,6 +3863,7 @@ pub fn apply(project: &Project, file: &mut FlpFile) -> Result<(), ProjectError> 
     write_mixer_icons(project,file);
     write_mixer_docks(project, file);
     write_plugin_modulation(project,file);
+    write_release_metadata(project, file);
     write_playback_delays(project,file);
     write_strip_bypass(project,file);
     write_mixer_locks(project, file);
@@ -4456,6 +4459,7 @@ pub fn create(project: &Project) -> Result<FlpFile, ProjectError> {
     write_mixer_icons(project,&mut file);
     write_mixer_docks(project, &mut file);
     write_plugin_modulation(project,&mut file);
+    write_release_metadata(project, &mut file);
     write_playback_delays(project,&mut file);
     write_strip_bypass(project,&mut file);
     write_mixer_locks(project, &mut file);
@@ -7603,6 +7607,7 @@ mod tests {
             genre: Some("Ambient".into()),
             comments: Some("First line\nSecond line\n\nLast".into()),
             url: Some("https://example.org/song".into()),
+            release_metadata: Some("{\"artist\":\"Me\"}".into()),
         };
         apply(&m, &mut file).unwrap();
         let file = FlpFile::parse(&file.to_bytes().unwrap()).unwrap();
@@ -8271,6 +8276,26 @@ fn read_plugin_modulation(file:&FlpFile,p:&mut Project){
     for plugin in &mut plugins{plugin.sanitize();}
     p.plugin_modulation=plugins;
 }
+// Release workspace metadata (JSON), kept with the song. No chunk is added when there is none.
+fn write_release_metadata(p: &Project, file: &mut FlpFile) {
+    let tag = Tag(*b"MLRM");
+    file.chunks.retain(|c| c.tag != tag);
+    let Some(json) = p.info.release_metadata.as_deref().filter(|s| !s.is_empty()) else { return };
+    let mut data = vec![1];
+    data.extend_from_slice(json.as_bytes());
+    file.chunks.push(Chunk { tag, body: ChunkBody::Raw(data) });
+}
+
+fn read_release_metadata(file: &FlpFile, p: &mut Project) {
+    let Some(Chunk { body: ChunkBody::Raw(data), .. }) = file.chunks.iter().rev().find(|c| c.tag == Tag(*b"MLRM")) else { return };
+    if data.first() != Some(&1) || data.len() > 512 * 1024 { return; }
+    if let Ok(text) = std::str::from_utf8(&data[1..]) {
+        if !text.is_empty() {
+            p.info.release_metadata = Some(text.to_owned());
+        }
+    }
+}
+
 fn write_channel_icons(p:&Project,file:&mut FlpFile){
     let tag=Tag(*b"MRCI");file.chunks.retain(|c|c.tag!=tag);
     let mut data=vec![1];
