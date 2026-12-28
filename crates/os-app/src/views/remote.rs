@@ -101,6 +101,22 @@ pub fn paint(ui: &mut Ui, s: &State, _f: &FrameInfo) {
     }
     y += 108.0;
 
+    // Devices waiting for the owner's confirmation.
+    if !r.pending.is_empty() {
+        ui.c.text(fnt(13.0).bold(), x, y, t.accent, &format!("Waiting for confirmation ({})", r.pending.len()));
+        y += 22.0;
+        for (i, p) in r.pending.iter().enumerate().take(3) {
+            let row = Rect::new(x, y, inner_w, 42.0);
+            ui.c.fill_rect(row, t.window_body.shade(-0.18));
+            ui.c.stroke_rrect(row, 0.0, 1.0, t.window_border);
+            ui.c.text_clip(fnt(13.0).bold(), row.x + 10.0, row.y + 5.0, 220.0, t.text, &p.name);
+            ui.c.text_clip(fnt(11.0), row.x + 10.0, row.y + 23.0, 280.0, t.text_dim, "entered the pairing code; no session yet");
+            button(ui, Rect::new(row.right() - 196.0, row.y + 9.0, 96.0, 24.0), "Confirm", Action::RemoteX(WebAct::ConfirmPending(i)), false, "Confirm this device: transport and lyrics only until you allow more");
+            button(ui, Rect::new(row.right() - 94.0, row.y + 9.0, 84.0, 24.0), "Deny", Action::RemoteX(WebAct::DenyPending(i)), false, "Refuse this device");
+            y += 48.0;
+        }
+    }
+
     // Connected devices and permissions.
     ui.c.text(fnt(13.0).bold(), x, y, t.text, &format!("Connected devices ({})", r.devices.len()));
     y += 22.0;

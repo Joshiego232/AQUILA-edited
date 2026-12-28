@@ -195,7 +195,18 @@ async function pair(){
   const code = els.code.value.trim(), device = els.device.value.trim() || 'Phone';
   els.pairerr.textContent = '';
   try{
-    const j = await api('/api/pair', {method:'POST', body: JSON.stringify({code, device})});
+    let j = await api('/api/pair', {method:'POST', body: JSON.stringify({code, device})});
+    if(j.status === 'pending' && j.request){
+      const id = j.request;
+      els.pairerr.textContent = 'Waiting for confirmation on the computer…';
+      say('Waiting for the desktop to confirm this device…');
+      for(let i = 0; i < 300 && !j.token; i++){
+        await new Promise(r => setTimeout(r, 1000));
+        j = await api('/api/pair/status?id=' + encodeURIComponent(id));
+      }
+      if(!j.token) throw new Error('pairing was not confirmed on the computer');
+    }
+    if(!j.token) throw new Error('pairing was not confirmed on the computer');
     token = j.token; sessionStorage.setItem('aquila_token', token);
     lastPair = code; show(true); say('Connected'); connect();
   }catch(e){ els.pairerr.textContent = e.message; }

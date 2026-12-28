@@ -28,6 +28,8 @@ pub enum WebAct {
     RevokeAll,
     Disconnect(usize),
     Permission(usize, usize),
+    ConfirmPending(usize),
+    DenyPending(usize),
 }
 
 pub struct WebUi {
@@ -38,6 +40,8 @@ pub struct WebUi {
     pub port: u16,
     pub error: Option<String>,
     pub devices: Vec<os_remote::Device>,
+    /// Devices that entered the code and wait for the owner to confirm them.
+    pub pending: Vec<os_remote::PendingDevice>,
     pub lyrics_size: u8,
     pub lyric_line: i64,
     last_publish: Option<Instant>,
@@ -55,6 +59,7 @@ impl Default for WebUi {
             port: DEFAULT_PORT,
             error: None,
             devices: Vec::new(),
+            pending: Vec::new(),
             lyrics_size: 0,
             lyric_line: -1,
             last_publish: None,
@@ -108,6 +113,7 @@ pub fn open(app: &mut App) {
 fn stop(app: &mut App) {
     app.state.remote.server = None;
     app.state.remote.devices.clear();
+    app.state.remote.pending.clear();
 }
 
 fn start_server(app: &mut App) -> bool {
@@ -125,6 +131,7 @@ fn start_server(app: &mut App) -> bool {
             r.error = None;
             r.server = Some(server);
             r.devices.clear();
+            r.pending.clear();
             r.last_publish = None;
             app.state.message = Some(format!("Remote listening on http://{host}:{port} (local network only)"));
             true
@@ -212,6 +219,28 @@ pub fn act(app: &mut App, a: WebAct) {
                         x.permissions.retain(|p| p != name);
                     }
                 }
+            }
+            app.invalidate();
+        }
+        WebAct::ConfirmPending(i) => {
+            if let (Some(s), Some(p)) = (&app.state.remote.server, app.state.remote.pending.get(i).cloned()) {
+                match s.confirm_device(&p.id) {
+                    Ok(_) => {
+                        app.state.remote.pending.remove(i);
+                        app.state.remote.last_devices = None;
+                        app.state.message = Some(format!("Device {} confirmed: transport and lyrics. Allow more permissions below.", p.name));
+                    }
+                    Err(e) => app.state.remote.error = Some(format!("Could not confirm device: {e}")),
+                }
+            }
+            app.invalidate();
+        }
+        WebAct::DenyPending(i) => {
+            if let (Some(s), Some(p)) = (&app.state.remote.server, app.state.remote.pending.get(i).cloned()) {
+                s.deny_device(&p.id);
+                app.state.remote.pending.remove(i);
+                app.state.remote.last_devices = None;
+                app.state.message = Some(format!("Device {} was not allowed.", p.name));
             }
             app.invalidate();
         }
@@ -483,6 +512,11 @@ pub fn tick(app: &mut App) {
             app.state.remote.devices = devices;
             app.invalidate();
         }
+        let pending = app.state.remote.server.as_ref().map(|s| s.pending_devices()).unwrap_or_default();
+        if pending.len() != app.state.remote.pending.len() || pending.iter().zip(&app.state.remote.pending).any(|(a, b)| a.id != b.id) {
+            app.state.remote.pending = pending;
+            app.invalidate();
+        }
     }
 }
 
@@ -548,4 +582,48 @@ mod tests {
         handle(&mut app, os_remote::Command { id: "4".into(), cmd: "shell".into(), track: None, value: Some(1.0), text: None });
         assert_eq!(app.state.tempo, tempo);
     }
+    #[test]
+    fn pending_device_waits_for_owner_and_starts_with_transport_and_lyrics() {
+        use std::io::{Read, Write};
+        let mut app = App::new(None);
+        app.plugins.effects = crate::plugins::builtin_effects();
+        let _ = crate::settings_file::set_flag(ON_KEY, false);
+        open(&mut app);
+        app.state.remote.interfaces = vec!["127.0.0.1".into()];
+        app.state.remote.selected = 0;
+        app.state.remote.port = 0;
+        act(&mut app, WebAct::Toggle);
+        let port = app.state.remote.server.as_ref().unwrap().port();
+        let code = app.state.remote.server.as_ref().unwrap().pairing_code();
+        let body = format!("{{\"code\":\"{code}\",\"device\":\"Phone\"}}");
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(s, "POST /api/pair HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        let mut raw = String::new();
+        s.read_to_string(&mut raw).unwrap();
+        assert!(raw.starts_with("HTTP/1.1 202"), "{raw}");
+        let payload = raw.split_once("\r\n\r\n").unwrap().1;
+        let v: serde_json::Value = serde_json::from_str(payload).unwrap();
+        let id = v["request"].as_str().unwrap().to_owned();
+        assert!(app.state.remote.devices.is_empty(), "no session before confirmation");
+        tick(&mut app);
+        assert_eq!(app.state.remote.pending.len(), 1, "the panel lists the waiting device");
+        assert_eq!(app.state.remote.pending[0].id, id);
+        act(&mut app, WebAct::ConfirmPending(0));
+        assert!(app.state.remote.pending.is_empty());
+        tick(&mut app);
+        assert_eq!(app.state.remote.devices.len(), 1, "confirmed device is connected");
+        let mut perms = app.state.remote.devices[0].permissions.clone();
+        perms.sort();
+        assert_eq!(perms, vec!["lyrics".to_string(), "transport".to_string()], "new device gets transport and lyrics only");
+        // The owner allows recording and the mixer in the panel.
+        act(&mut app, WebAct::Permission(0, 1));
+        act(&mut app, WebAct::Permission(0, 2));
+        let perms = &app.state.remote.devices[0].permissions;
+        assert!(perms.iter().any(|p| p == "record") && perms.iter().any(|p| p == "mixer"));
+        act(&mut app, WebAct::Toggle);
+        assert!(app.state.remote.server.is_none());
+        assert!(app.state.remote.pending.is_empty());
+        assert!(!enabled());
+    }
+
 }

@@ -8,7 +8,7 @@ Order of work: **Memory**, **Remote**, **Release**, **Vocal Studio**, **Live**. 
 ## Milestones
 
 - Memory: done, `./prova.sh all` green (2884 passed, 0 failed); see commit below.
-- Remote: implemented, tests green (`./prova.sh crate os-remote`, `remote_web::tests`). Commit pending final `./prova.sh all`.
+- Remote: implemented and security-mended, tests green (`./prova.sh crate os-remote`, `remote_web::tests`).
 - Release: implemented, tests green (`./prova.sh crate os-release`, `release::tests`). Commit pending final `./prova.sh all`.
 - Vocal Studio: implemented in `crates/os-vocal`, `vocal_studio.rs`, `views/vocal_studio.rs`, docs; final full check pending.
 - Live: implemented in `crates/os-live`, `live.rs`, `views/live.rs`, docs; final full check pending.
@@ -227,3 +227,30 @@ MILESTONE live: done, commit a4211b7e
 - Added test `memory::tests::memory_opens_the_input_with_no_track_armed_and_closes_it` covering open with no armed
   track, no second open on the next tick, busy/track case, device gone, on/off toggle, device change and exit.
 - `stage.rs` was not changed.
+
+## AQUILA Remote — security mending
+
+- Pairing (`crates/os-remote/src/lib.rs`): `/api/pair` now rotates the code on every use and on every fifth wrong code
+  (counted globally, with waits 30/60/120/240/300 s, HTTP 429 during a wait). A correct code creates a pending request
+  (HTTP 202) and no session; the device polls `GET /api/pair/status?id=` and gets a token once after
+  `RemoteServer::confirm_device`. `deny_device` refuses it (HTTP 403). `pending_devices()` feeds the panel. New
+  sessions get `DEFAULT_PERMISSIONS = ["transport","lyrics"]`; `/api/command` checks `required_permission` against the
+  session's permissions, and the panel can add Record/Mixer/Vocals with `set_permission`.
+- Random values: `random_hex` uses `getrandom::fill` (crate already in `Cargo.lock`); the time fallback is removed.
+  `random_hex`/`fresh_code` return `Result`; `start()` fails when the OS random source is unavailable.
+- `/api/state` returns only the published state JSON; `pair_code` is not included.
+- Connections: `accept_loop` spawns one worker thread per accepted socket behind a 32-connection `AtomicUsize` limit
+  (`SlotGuard`). `handle` enforces a 5 s total deadline (408), 64 KiB whole-request limit (413), 16 KiB body limit
+  (413, refused from headers) and 100 ms read slices.
+- Host/Origin: `authorize_host` parses host and port exactly; with a wildcard bind it accepts only `localhost`, loopback
+  and the computer's own interface IPs (`local_addresses` via `getifaddrs` per `[target.'cfg(unix)'.dependencies]
+  libc`, plus routing probes; loopback fallback on other systems), and requires the exact server port. Suffix matches
+  are rejected.
+- Desktop/app: `WebUi.pending`, `WebAct::ConfirmPending/DenyPending`, a **Waiting for confirmation** section with
+  Confirm/Deny in `views/remote.rs`, and the embedded page polls the status endpoint while waiting.
+- Tests: `os-remote` has 8 tests, including `pairing_needs_desktop_confirmation_defaults_to_transport_and_lyrics_and_hides_pair_code`,
+  `pairing_wrong_codes_rotate_after_five_and_wait_longer_globally`, `random_tokens_come_from_the_os_source_only`,
+  `wildcard_bind_accepts_only_localhost_and_local_interface_addresses`,
+  `connections_have_workers_size_limit_and_total_time_limit`, plus updated allowlist/rate/asset tests. `os-app` adds
+  `remote_web::tests::pending_device_waits_for_owner_and_starts_with_transport_and_lyrics`.
+- Docs: `docs/features/remote.md` updated for confirmation, limits, random source, host checks and permissions.

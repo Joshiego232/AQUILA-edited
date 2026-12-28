@@ -18,9 +18,17 @@ Open the address shown in the panel in Safari (iPhone/iPad) or Chrome (Android o
 name for the device, and press **Connect**. The code works once and expires after five minutes. For another device press
 **New code**; the old code stops working.
 
-Every paired device gets its own session (eight hours). The panel lists connected devices with permissions for
-Transport, Record, Mixer, Vocals and Lyrics. Use **Disconnect** for one device or **Revoke all** to disconnect every
-device and make a new code. **New code** keeps connected devices and changes the code for the next one.
+After the code is accepted, the device waits: the desktop panel shows it under **Waiting for confirmation** with
+**Confirm** and **Deny** buttons. A device gets no session until the owner presses **Confirm**.
+
+Five wrong codes make a new code at once, for all clients together, and start a wait that grows with each rotation
+(30, 60, 120, 240, then 300 seconds). During the wait even the correct code is refused.
+
+Every confirmed device gets its own session (eight hours) and starts with Transport and Lyrics only. The panel lists
+connected devices with permissions for Transport, Record, Mixer, Vocals and Lyrics; the owner can allow Record, Mixer
+and Vocals in the panel, and commands outside the granted permissions are refused. Use **Disconnect** for one device
+or **Revoke all** to disconnect every device and make a new code. **New code** keeps connected devices and changes the
+code for the next one.
 
 ## The screens
 
@@ -43,9 +51,17 @@ completely from inside AQUILA (no external fonts, scripts, images or internet ac
 ## Security and network scope
 
 - The server binds only to the local interface you choose. It is never exposed to the public internet.
-- Pairing needs the short-lived, single-use code. Sessions are random tokens; unpaired requests are refused.
-- Host and Origin headers are checked against the address; bursts are rate limited; commands must be on a strict
-  allowlist and invalid, unknown or replayed command ids are rejected. Destructive commands are never repeated.
+- Pairing needs the short-lived, single-use code, a global five-wrong-code limit with code rotation and growing waits,
+  and desktop confirmation for every new device. Sessions are random tokens from the OS random source (getrandom);
+  without that source the server does not start. Unpaired requests are refused.
+- Host and Origin headers are checked against `localhost` and the addresses of this computer's own interfaces only
+  (exact host and port, no suffix match), which blocks DNS rebinding. Bursts are rate limited; commands must be on a
+  strict allowlist, need the device permission granted in the panel, and invalid, unknown or replayed command ids are
+  rejected. Destructive commands are never repeated.
+- Each connection has its own worker with limits on the number of connections (32), request size (64 KiB, body 16 KiB)
+  and total request time (5 seconds), so one slow client cannot block the others.
+- `/api/state` does not contain the pairing code. New devices get Transport and Lyrics; Record, Mixer and Vocals need
+  the owner's permission in the panel.
 - No filesystem access, shell commands, plugin loading or operating-system control is exposed.
 - **Transport is HTTP on the local network (trusted-LAN only).** Browsers do not accept a self-signed certificate for
   this pairing page without warnings, so use Remote only on a trusted home/studio network you control, and turn it off
