@@ -28,3 +28,5 @@ publish.local.json
 !crates/os-app/assets/startup.wav
 !plugins/ml-drums/resources/default_samples/*.wav
 !crates/os-app/assets/templates/Lemon Starter.flp
+# What packaging/engines.sh builds
+/engines/

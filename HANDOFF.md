@@ -1906,3 +1906,11 @@ La 27.1 è stata annullata alle 19:29, su richiesta, per farci stare queste corr
 - **Manopole minuscole** nel Full Mixer: il blocco LOW CUT…TAME si disegnava anche con righe di 19 punti (manopole da 5). Ora solo se ogni riga ne ha almeno 38 (`KNOB_ROW`); altrimenti la striscia mostra più effetti.
 - **La rotella non gira più niente per sbaglio** (`prefs::WHEEL_TURNS`, spenta; `App::scrolled_over`): su manopole, fader, valori del rack e delle impostazioni fa scorrere; con Ctrl/Cmd li gira. Sugli slot degli effetti non li sposta più (con Alt sì). Nelle prove la preferenza è accesa, come prima.
 - **Doppioni tolti:** il selettore del pattern (sta nel display; sopra le tracce solo quando il pennello ha un'altra sorgente, `control_bar::names_the_pattern`); «+» e riga "New track", «+» e riga "Instrument" sono un pulsante solo con le parole (`pane::add`).
+
+## 63. Master Assistant e Score Editor nei pacchetti (per la 28.1) — 28 dicembre 2026
+
+- **Segnalazione** (sessione del trailer): nelle versioni pubblicate il pulsante di Master Assistant rispondeva "could not load" e lo Score Editor non c'era. `aquila-release.yml` non dava a Cargo i loro motori, e `build.rs` metteva due archivi vuoti senza dire niente. L'owner ha scelto di includerli.
+- **`packaging/engines.sh <sistema> <processore> <cartella>`** li costruisce tutti e due: Master Assistant (C++, JUCE 8.0.9, scaricato da CMake) e Verovio 6.3.0 alla revisione fissata in `packaging/score/bundle.py`. Lo stesso comando vale qui e su GitHub, dove restano in cache finché i loro sorgenti non cambiano.
+- **`LEMON_RELEASE=1`** nei pacchetti: se manca un motore la costruzione si ferma.
+- `VST3_AUTO_MANIFEST FALSE`: il manifesto si fa avviando il plug-in, e la macchina Intel di GitHub non può avviare quello per Apple silicon.
+- **Licenze:** JUCE 8 è AGPL-3.0. Sta nel motore di Master Assistant, un plug-in a parte; avviso e collegamento ai sorgenti sono in `THIRD-PARTY-NOTICES.txt` e `CREDITS.md`, che vanno in ogni pacchetto.

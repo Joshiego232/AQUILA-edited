@@ -13,6 +13,7 @@
         "Your plug-ins are found by themselves: the first time AQUILA opens, and at each start the ones you installed since. The search gives way to your music: it takes half of the processor at most, behind everything else.",
         "Scrolling turns no knobs. Over a knob or a fader the wheel scrolls the Mixer, the rack or the page; with Ctrl, or Command on a Mac, it turns it. Settings > Controls has the old way.",
         "The Mixer's tiny knobs are gone. A strip shows its Low cut, Gate, Drive, EQ, Comp and Tame when there is room to turn them, else more of its effects.",
+        "Master Assistant and the Score Editor are in the download. Their engines had been left out: Master Assistant said it could not load, and the Score Editor did not show.",
         "Nothing stands twice on the screen: one box for the pattern, one button for a new track, one for a new instrument.",
         "AQUILA stands on its own feet on a computer that also has ML Studio or Lemon Studio. It has its own identity for the system, its own settings folder and its own look, and leaves theirs alone; it could open looking like ML Studio before. Your AQUILA settings come along, and songs and presets made before open as always, those of ML Studio and Lemon Studio too. A Mac asks once more for the microphone.",
         "The song's key stands in the display, under the time signature. Click it to choose another; loops, the piano roll and the vocal chains follow it.",

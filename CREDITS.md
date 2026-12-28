@@ -11,6 +11,8 @@ AQUILA is built on other people's work. This page lists what it uses, including 
 | [Lemon Studio](https://github.com/ItsAlphaNeon/Lemon-Studio) | ItsAlphaNeon and contributors | The program it started from | GPL-3.0-or-later |
 | ML Studio | Michael Lane and contributors | The version AQUILA continues, up to ML Studio 1.2 | GPL-3.0-or-later |
 | [Gridline Plasma](https://github.com/lolitemaultes/Gridline) | lolitemaultes | The synthesizer behind ML Plasma | GPL-3.0-only |
+| [oXygen](https://github.com/Wamphyre/oXygen) 1.2.1 | Wamphyre | The engine of Master Assistant, built with [JUCE](https://github.com/juce-framework/JUCE/tree/8.0.9) 8.0.9 (AGPL-3.0) | BSD-3-Clause |
+| [Verovio](https://github.com/rism-digital/verovio/tree/425dd7b6ba26edcecbe345c10b15586d095743d9) 6.3.0 | RISM Digital Center | Engraves the pages of the Score Editor, as a program of its own; with the Bravura, Leipzig and Liberation fonts (SIL Open Font License 1.1) | LGPL-3.0 |
 | [SoundCraft](https://github.com/storytold/soundcraft) | ArtCraft Team and the SoundCraft contributors | AAF import, room tone, the audio clip check, speaker layouts and panning, and the AAF session used in tests | MIT or Apache-2.0; the AAF reader is MIT |
 
 ## Sounds, phrases and fonts

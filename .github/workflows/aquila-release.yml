@@ -140,7 +140,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libasound2-dev libjack-jackd2-dev libwayland-dev libclang-dev pkg-config \
             libgl1-mesa-dev libglu1-mesa-dev libegl1-mesa-dev libx11-dev libx11-xcb-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
-            libxinerama-dev libxss-dev libxkbcommon-dev libpulse-dev
+            libxinerama-dev libxss-dev libxkbcommon-dev libpulse-dev libfreetype-dev libfontconfig1-dev libxcomposite-dev
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -162,6 +162,23 @@ jobs:
         with:
           name: plugins-${{ matrix.platform }}
           path: packs
+
+      # Master Assistant and the Score Editor work with engines that Cargo does not build. They change seldom and are kept
+      # from one run to the next. With LEMON_RELEASE the build of AQUILA stops when one is missing: until 2026.12.27.1 the
+      # packages went out without them, and without a word.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            engines/master.zip
+            engines/score.zip
+          key: engines-${{ matrix.platform }}-${{ hashFiles('packaging/engines.sh', 'packaging/bundle-master-engine.py', 'packaging/score/**', 'plugins/lemon-master-assistant/**') }}
+      - name: Build the engines of Master Assistant and the Score Editor
+        run: |
+          set -euo pipefail
+          arch="${PLATFORM#*-}"
+          ENGINES_WORK="$RUNNER_TEMP/engines" bash packaging/engines.sh "${PLATFORM%%-*}" "${arch/arm64/aarch64}" engines
+          here="$PWD"; [ "$RUNNER_OS" != Windows ] || here="$(cygpath -m "$PWD")"
+          { echo "LEMON_RELEASE=1"; echo "LEMON_MASTER_BUNDLE=$here/engines/master.zip"; echo "LEMON_SCORE_BUNDLE=$here/engines/score.zip"; } >> "$GITHUB_ENV"
 
       - name: Build the 32-bit VST 2 bridge
         if: runner.os == 'Windows'

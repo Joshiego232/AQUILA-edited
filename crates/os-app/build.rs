@@ -82,6 +82,8 @@ fn main() {
     std::fs::write(PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("master-engine.zip"), bytes).unwrap();
     let score_out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("score-engine.zip");
     println!("cargo:rerun-if-env-changed=LEMON_SCORE_BUNDLE");
+    assert!(std::env::var_os("LEMON_RELEASE").is_none() || std::env::var_os("LEMON_SCORE_BUNDLE").is_some(),
+        "Release requires the Score Editor's LEMON_SCORE_BUNDLE");
     if let Some(path) = std::env::var_os("LEMON_SCORE_BUNDLE") {
         println!("cargo:rerun-if-changed={}", PathBuf::from(&path).display());
         std::fs::copy(path, score_out).expect("Could not embed Verovio score bundle");

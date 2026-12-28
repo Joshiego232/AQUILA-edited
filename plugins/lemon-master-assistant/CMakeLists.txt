@@ -82,6 +82,8 @@ juce_add_plugin(oXygen
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD FALSE
+    # Making the manifest runs the plug-in, which a Mac of the other kind cannot; AQUILA does not read it.
+    VST3_AUTO_MANIFEST FALSE
     PLUGIN_MANUFACTURER_CODE "Lemn"
     PLUGIN_CODE "LmMa"
     FORMATS VST3
