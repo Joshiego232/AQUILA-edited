@@ -251,6 +251,9 @@ fn sync_folder(root: &std::path::Path, list: &[Entry], effect: bool) -> std::io:
             else { for entry in list.iter().filter(|e|same_plugin_name(name, &e.name)) {known.insert(entry.uid.clone());} }
         }
     }
+    // What was known or linked under an identifier that an own plug-in had before is not new.
+    let now: Vec<_> = known.iter().map(|uid| crate::plugins::canonical_uid(uid).into_owned()).collect();
+    known.extend(now);
     let defaults: BTreeMap<String,Vec<String>> = serde_json::from_str(if effect {
         include_str!("../assets/native-effects-groups.json")
     } else {include_str!("../assets/native-generators-groups.json")}).unwrap_or_default();
@@ -268,7 +271,7 @@ fn sync_folder(root: &std::path::Path, list: &[Entry], effect: bool) -> std::io:
         let visualizer = entry.name == crate::visualizer::LABEL
             && entry.uid.strip_prefix("clap:") == Some(crate::visualizer::ID);
         if (stock || visualizer)
-            && group != "Unsorted" && !upgraded.lines().any(|uid| uid == entry.uid)
+            && group != "Unsorted" && !upgraded.lines().any(|uid| crate::plugins::same_uid(uid, &entry.uid))
         {
             if let Err(error) = move_generated_stock_link(root, group, entry, &folders) {
                 eprintln!("Could not move stock plugin folder entry for {}: {error}", entry.name);
@@ -410,7 +413,10 @@ fn section(s: &State, effect: bool, target: Target, _nested: bool) -> Vec<PItem>
             let mut folders = Folder::default();
             let auto_group = effect && crate::workspace_visibility::shown("visible_external-fx-categories");
             for (group, names) in groups {
-                let es: Vec<_> = list.iter().filter(|e| names.iter().any(|n| n.strip_prefix('@').map_or_else(||same_plugin_name(n, &e.name),|uid|uid==e.uid))).collect();
+                // A link made under an identifier that an own plug-in had before still is that plug-in's.
+                let linked: Vec<_> = names.iter().map(|n| (n, n.strip_prefix('@').map(|uid| (uid, crate::plugins::canonical_uid(uid))))).collect();
+                let es: Vec<_> = list.iter().filter(|e| linked.iter().any(|(n, link)| link.as_ref()
+                    .map_or_else(|| same_plugin_name(n, &e.name), |(uid, now)| *uid == e.uid || *now == e.uid))).collect();
                 let unavailable: Vec<_> = names.iter().filter(|n| {
                     show_missing && !n.starts_with('@')
                         && !(effect && matches!(normalized(n).as_str(), "mltuner" | "time12" | "mltime"))
@@ -814,6 +820,27 @@ mod tests {
                 assert!(old.join(link_filename(entry)).is_file());
             }
         }
+    }
+
+    /// Folders from before AQUILA had identifiers of its own: a plug-in stays where its link was put, and only there.
+    #[test]
+    fn folders_know_own_plugins_by_their_earlier_ids() {
+        let root = std::env::temp_dir().join(format!("aquila-earlier-ids-{}", std::process::id()));
+        let mine = root.join("Mine");
+        std::fs::create_dir_all(&mine).unwrap();
+        let mut app = App::new(None);
+        app.plugins = crate::plugins::Plugins::builtins();
+        app.state.plugdb.rebuild(&app.state.session.plugins);
+        let list = &app.state.plugdb.lists.fx;
+        let (amp, removed) = (list.iter().find(|e| e.name == "ML Amp").unwrap(), list.iter().find(|e| e.name == "ML Space").unwrap());
+        let before = |e: &Entry| crate::plugins::uids_before(&e.uid).remove(0);
+        let link = PluginLink { uid: before(amp), name: amp.name.clone() };
+        std::fs::write(mine.join("amp.plugin.json"), serde_json::to_vec(&link).unwrap()).unwrap();
+        std::fs::write(root.join(".known-plugins.json"), serde_json::to_vec(&[before(removed)]).unwrap()).unwrap();
+        for _ in 0..2 { sync_folder(&root, list, true).unwrap(); }
+        let made = |e: &Entry| folder_groups(&root).unwrap().values().flatten().any(|name| *name == format!("@{}", e.uid));
+        assert!(!made(amp) && !made(removed));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -1949,6 +1949,13 @@ pub fn canonical_uid(uid: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// The `clap:` uids that an own plugin had before the one it has now: where something is kept under a uid's own name.
+pub fn uids_before(uid: &str) -> Vec<String> {
+    let Some(now) = uid.strip_prefix("clap:").and_then(|id| id.strip_prefix(OWN)) else { return Vec::new() };
+    let names = RENAMED.iter().filter(|(_, name)| *name == now).map(|&(old, _)| old).chain([now]);
+    names.flat_map(|name| OWN_BEFORE.iter().map(move |before| format!("clap:{before}{name}"))).collect()
+}
+
 /// Whether two plugin identities refer to the same plugin, one of them maybe by an id it had before (`canonical_uid`).
 pub fn same_uid(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b) || canonical_uid(a).eq_ignore_ascii_case(&canonical_uid(b))
@@ -2014,12 +2021,14 @@ pub fn press_state_from_fl(fl: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+/// The names in own plugins' ids that changed, each with the one it is now.
+const RENAMED: [(&str, &str); 5] = [
+    ("open-sampler", "lemon-sampler"), ("open-parametric-eq-2", "lemon-parametric-eq"), ("open-3x-osc", "lemon-trio"),
+    ("lemon-chop", "ml-chop"), ("lemon-wave", "ml-wave"),
+];
+
 /// The name in an own plugin's id now, for one that changed (`canonical_uid`).
 fn name_now(name: &str) -> &str {
-    const RENAMED: [(&str, &str); 5] = [
-        ("open-sampler", "lemon-sampler"), ("open-parametric-eq-2", "lemon-parametric-eq"), ("open-3x-osc", "lemon-trio"),
-        ("lemon-chop", "ml-chop"), ("lemon-wave", "ml-wave"),
-    ];
     RENAMED.iter().find(|(old, _)| old.eq_ignore_ascii_case(name)).map_or(name, |&(_, now)| now)
 }
 

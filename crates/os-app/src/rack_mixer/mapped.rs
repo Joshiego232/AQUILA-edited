@@ -47,8 +47,11 @@ fn pref(uid: &str) -> String {
     format!("mapped_strip_v1_{:x}", Sha256::digest(uid.as_bytes()))
 }
 fn saved(uid: &str) -> Option<StripMapping> {
-    let m: StripMapping = serde_json::from_str(&crate::prefs::text(&pref(uid))?).ok()?;
-    (m.uid == uid).then_some(m)
+    let kept = |uid: &str| {
+        let m: StripMapping = serde_json::from_str(&crate::prefs::text(&pref(uid))?).ok()?;
+        (m.uid == uid).then_some(m)
+    };
+    kept(uid).or_else(|| crate::plugins::uids_before(uid).iter().find_map(|uid| kept(uid)))
 }
 fn initial(uid: String) -> StripMapping {
     saved(&uid).unwrap_or(StripMapping {
@@ -156,7 +159,7 @@ pub(super) fn change(s: &mut State, n: u16, new: Option<StripMapping>) {
 fn bank<'a>(s: &'a State, n: u16, map: &StripMapping) -> Option<(usize, &'a params::List)> {
     let key = fx_key(n, slot(s, n)?);
     let list = s.params.lists.get(&key)?;
-    (list.uid == map.uid).then_some((key, list))
+    crate::plugins::same_uid(&list.uid, &map.uid).then_some((key, list))
 }
 fn resolve(s: &State, n: u16, i: usize) -> Option<(usize, usize)> {
     let map = get(s, n)?;

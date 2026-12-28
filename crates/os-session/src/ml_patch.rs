@@ -487,7 +487,7 @@ impl Graph {
                     }
                 }
                 if plugin.is_none() {
-                    if let Some(a) = available.iter().find(|a| a.desc.uid() == n.uid) {
+                    if let Some(a) = available.iter().find(|a| crate::plugins::same_uid(&a.desc.uid(), &n.uid)) {
                         let p = crate::plugins::create_nested(a)?;
                         {
                             let mut h = p.lock().map_err(|_| "Plugin unavailable")?;
@@ -1288,6 +1288,18 @@ mod tests {
         d.nodes[0].state = vec![1, 2];
         assert!(g.replace(d).is_err());
         assert_eq!(g.bytes().unwrap(), before);
+    }
+    /// A patch saved before AQUILA had identifiers of its own plays the own plug-ins it holds (HANDOFF §60).
+    #[test]
+    fn a_patch_finds_own_plugins_under_their_earlier_ids() {
+        let (g, _) = setup();
+        let mut doc = Graph::from_bytes(&g.bytes().unwrap()).unwrap();
+        set_catalog(&crate::plugins::builtin_effects());
+        doc.nodes[0].uid = "clap:org.lemonstudio.lemon-delay".into();
+        doc.nodes[0].state.clear(); // The stand-in's settings, which mean nothing to a real delay.
+        let mut opened = Graph::empty();
+        opened.replace(doc).unwrap();
+        assert_eq!(opened.error(2), None);
     }
     #[test]
     fn ml_patch_missing_plugin_keeps_state_and_silences_only_its_branch() {

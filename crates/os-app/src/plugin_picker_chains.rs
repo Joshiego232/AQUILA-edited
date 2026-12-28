@@ -817,8 +817,9 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect) {
             for (i, stage) in chain.stages.iter().take(count).enumerate() {
                 let px = card.x + 12. + i as f32 * tile;
                 let preview = Rect::new(px, card.y + 34., tile - gap, 58.);
-                let entry = s.plugdb.lists.fx.iter().find(|e| match &stage.uid {
-                    Some(uid) => &e.uid == uid, None => e.name == stage.name,
+                let uid = stage.uid.as_deref().map(crate::plugins::canonical_uid);
+                let entry = s.plugdb.lists.fx.iter().find(|e| match &uid {
+                    Some(uid) => e.uid == *uid || Some(&e.uid) == stage.uid.as_ref(), None => e.name == stage.name,
                 });
                 ui.c.push_clip(preview);
                 if let Some(image) = entry.and_then(|e| v.images.get(&e.uid)) {

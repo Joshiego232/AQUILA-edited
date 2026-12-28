@@ -165,7 +165,7 @@ fn store_hosted_inner(proj: &mut Project, plugins: &Plugins, recover: bool, incl
             let identity = plugin_ref(&d, Vec::new());
             let previous = previous.filter(|r| {
                 let same_plugin = if d.format == Format::Clap && !r.id.is_empty() {
-                    r.id == identity.id
+                    r.id == identity.id || is_own(&d, r)
                 } else if d.format == Format::Clap {
                     substitute_notice(&d, r).is_none()
                 } else if d.format == Format::Vst3 {
@@ -580,8 +580,15 @@ pub fn switched_format(d: &Descriptor, r: &PluginRef) -> Option<String> {
     (!same).then(|| format!("{} ({} as {})", r.name, format_name(saved), format_name(d.format)))
 }
 
+/// AQUILA's own plug-in `d`, under the identifier it had when the song was saved: the same plug-in, whose saved settings are
+/// its own to read (HANDOFF §60).
+fn is_own(d: &Descriptor, r: &PluginRef) -> bool {
+    d.format == Format::Clap && Format::parse(&r.format) == Some(Format::Clap) && !r.id.is_empty() && is_builtin(d)
+        && crate::plugins::same_uid(&d.id, r.class_id())
+}
+
 fn matches_class(d: &Descriptor, r: &PluginRef) -> bool {
-    !r.id.is_empty() && (d.id.eq_ignore_ascii_case(r.class_id())
+    !r.id.is_empty() && (d.id.eq_ignore_ascii_case(r.class_id()) || is_own(d, r)
         || (d.format == Format::Vst3 && r.format == "vst3"
             && wrapper::legacy_vst3_id(r.class_id()).is_some_and(|id| d.id.eq_ignore_ascii_case(&id))))
 }
@@ -994,6 +1001,25 @@ mod tests {
     use super::*;
     use crate::app::App;
     use crate::plugins::{fx_key, LEMON_EQ, LEMON_SAMPLER};
+
+    /// A song saved before AQUILA had identifiers of its own holds its plug-ins under an earlier one: each is that very plug-in,
+    /// and takes its saved settings (HANDOFF §60).
+    #[test]
+    fn own_plugins_keep_the_settings_saved_under_their_earlier_ids() {
+        let list: Vec<_> = crate::plugins::builtin().into_iter().chain(crate::plugins::builtin_effects()).collect();
+        let mut tried = 0;
+        for a in &list {
+            for before in crate::plugins::uids_before(&a.desc.uid()) {
+                assert_eq!(crate::plugins::canonical_uid(&before), a.desc.uid());
+                let r = PluginRef { id: before["clap:".len()..].into(), ..plugin_ref(&a.desc, vec![1]) };
+                let found = find_installed(&list, &r, &Default::default()).map(|i| &list[i].desc.id);
+                assert_eq!(found, Some(&a.desc.id), "{before}");
+                assert_eq!(substitute_notice(&a.desc, &r), None, "{before}");
+                tried += 1;
+            }
+        }
+        assert!(tried > 200, "{tried}");
+    }
 
     /// ML Gate, ML Bus Comp and ML Spacer find their key by themselves in a song saved without a window too, also in one
     /// from before such songs held the effects' ids. Another maker's effect of the same name does not.

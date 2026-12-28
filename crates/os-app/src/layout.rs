@@ -470,7 +470,7 @@ pub fn restore_project_plugins(app:&mut crate::app::App){
         let Some(v)=app.startup_editor_layout.take().or_else(||project_layout(&app.state))else{return};let Some(editors)=v["editors"].as_array()else{return};
         for e in editors.iter().take(512){
             let (Some(key),Some(x),Some(y),Some(uid))=(e["key"].as_u64().and_then(|n|usize::try_from(n).ok()),e["position"][0].as_i64().and_then(|n|i32::try_from(n).ok()),e["position"][1].as_i64().and_then(|n|i32::try_from(n).ok()),e["uid"].as_str())else{continue};
-            if app.plugins.descriptor(key).is_none_or(|d|d.uid()!=uid){continue;}
+            if app.plugins.descriptor(key).is_none_or(|d|!crate::plugins::same_uid(&d.uid(),uid)){continue;}
             if let Some(editor)=app.editors.editors.get_mut(&key){editor.placed=Some((x,y));editor.detached=e["detached"].as_bool().unwrap_or(false);}
             if e["open"].as_bool()!=Some(true)||app.plugins.owner==0{continue;}
             let info=if key>=crate::plugins::FX_KEY{crate::mixer::fx_info(&app.state.project,&app.state.mixer,key)}else{crate::app::channel_info(&app.state.project,key)};
