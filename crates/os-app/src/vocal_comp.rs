@@ -80,7 +80,7 @@ fn read(lane: &Lane) -> Result<Vec<f32>, String> {
     }
     let sample = os_engine::sample::load_shared(std::path::Path::new(&path)).map_err(|e| e.to_string())?;
     let frame = |ms: f64| (ms * f64::from(sample.rate) / 1000.).round() as usize;
-    let start = frame(lane.from_ms.min(lane.to_ms));
+    let start = frame(lane.from_ms.min(lane.to_ms)).min(sample.frames());
     let end = frame(lane.from_ms.max(lane.to_ms)).min(sample.frames());
     if end <= start || sample.rate == 0 {
         return Err("Take window outside recording".into());
@@ -160,6 +160,7 @@ pub fn tick(app: &mut App) {
         }
         Err(e) => app.state.vocal_studio.message = e,
     }
+    app.invalidate();
 }
 
 fn start(s: &mut State) -> Result<(), String> {
@@ -171,7 +172,11 @@ fn start(s: &mut State) -> Result<(), String> {
     s.vocal_studio.comp = CompUi { group: Some(group.clone()), pending: Some(pending.clone()), ..Default::default() };
     std::thread::Builder::new()
         .spawn(move || {
-            let _ = pending.set(score(&group, start, length, &weights));
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                score(&group, start, length, &weights)
+            }))
+            .unwrap_or_else(|_| Err("Take scoring failed".into()));
+            let _ = pending.set(outcome);
         })
         .map_err(|e| e.to_string())?;
     s.vocal_studio.message = "Scoring takes…".into();
@@ -188,10 +193,12 @@ pub fn act(app: &mut App, a: VAct) {
                 s.vocal_studio.message = e;
             }
         }
+        app.invalidate();
         return;
     }
     let ui = &mut s.vocal_studio.comp;
     let Some(p) = ui.phrases.get(ui.phrase) else { return };
+    if p.ranking.is_empty() { return; }
     match a {
         VAct::NextPhrase => {
             ui.phrase = (ui.phrase + 1) % ui.phrases.len();
@@ -203,14 +210,21 @@ pub fn act(app: &mut App, a: VAct) {
         }
         VAct::RejectSuggest => ui.choice = (ui.choice + 1) % p.ranking.len(),
         VAct::AcceptSuggest => {
-            let lane = ui.group.as_ref().unwrap().lanes[p.ranking[ui.choice].0].clone();
+            let Some(saved_group) = ui.group.as_ref() else { return };
+            let Some(lane) = saved_group.lanes.get(p.ranking[ui.choice].0).cloned() else { return };
             let range = p.range;
             if group(s).ok().as_ref() != s.vocal_studio.comp.group.as_ref() {
                 s.vocal_studio.comp = CompUi::default();
                 s.vocal_studio.message = "Selection or takes changed. Analyse again.".into();
+                app.invalidate();
                 return;
             }
-            let index = pl::clips(s).iter().position(|c| *c == lane.clip).unwrap();
+            let Some(index) = pl::clips(s).iter().position(|c| *c == lane.clip) else {
+                s.vocal_studio.comp = CompUi::default();
+                s.vocal_studio.message = "Selection or takes changed. Analyse again.".into();
+                app.invalidate();
+                return;
+            };
             s.vocal_studio.message = comping::choose_range(s, index, range);
             if let Some(i) = pl::clips(s).iter().position(|c| *c == lane.clip) {
                 s.playlist.sel = vec![i];
@@ -218,6 +232,7 @@ pub fn act(app: &mut App, a: VAct) {
         }
         _ => {}
     }
+    app.invalidate();
 }
 
 #[cfg(test)]
@@ -268,5 +283,16 @@ mod tests {
         crate::history::undo(&mut app.state).unwrap();
         assert_eq!(pl::clips(&app.state), original);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn comp_tick_clears_pending_and_reports_error() {
+        let mut app = App::new(None);
+        let done = Arc::new(OnceLock::new());
+        let _ = done.set(Err("Scoring boom".into()));
+        app.state.vocal_studio.comp.pending = Some(done);
+        tick(&mut app);
+        assert!(app.state.vocal_studio.comp.pending.is_none());
+        assert_eq!(app.state.vocal_studio.message, "Scoring boom");
     }
 }

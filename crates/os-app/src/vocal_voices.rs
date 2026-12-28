@@ -24,6 +24,9 @@ pub fn harmony(mono: &[f32], sr: u32, i: usize) -> Result<Vec<Vec<f32>>, String>
 
 /// Append through the picker so a missing effect or a full strip leaves existing slots intact.
 pub fn preset(app: &mut App, i: usize) -> Result<(), String> {
+    if app.audio_rec.is_some() {
+        return Err("Stop recording before inserting effects".into());
+    }
     let p = os_vocal::RECORDING_PRESETS.get(i).ok_or("Unknown recording preset")?;
     let track = app.state.selected_mixer;
     if track == 0 || track > crate::mixer::inserts(&app.state) {

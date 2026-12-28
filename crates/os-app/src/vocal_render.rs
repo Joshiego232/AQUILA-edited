@@ -107,7 +107,13 @@ fn process(a:VAct,path:&str,window:(f64,f64))->Result<Edit,String>{
             for voice in voices {
                 let mut stereo=vec![0.;wav.frames.len()*2];
                 for (f,v) in stereo[2*lo..2*hi].chunks_exact_mut(2).zip(voice){f.fill(v)}
-                paths.push(save(folder,sr,&stereo)?);
+                match save(folder,sr,&stereo) {
+                    Ok(saved) => paths.push(saved),
+                    Err(e) => {
+                        for p in &paths { let _ = std::fs::remove_file(p); }
+                        return Err(e);
+                    }
+                }
             }
             Ok(Edit::Voices(paths))
         }
@@ -121,7 +127,7 @@ pub(super) fn gains(a:VAct,x:&[f32],sr:u32,offset:usize)->Vec<ClipGainRegion>{
     }else{
         let regions=if a==VAct::DetectBreaths {os_vocal::detect_breaths(x,sr,0.6,40.)}else{os_vocal::detect_sibilance(x,sr,0.5)};
         let env=os_vocal::breath_gain_envelope(x.len(),sr,&regions,6.,12.,40.);
-        let hop=(sr/200) as usize;
+        let hop=((sr/200) as usize).max(1);
         (hop,env.chunks(hop).map(|c|20.*(c.iter().sum::<f32>()/c.len() as f32).log10()).collect())
     };
     let ms=|i:usize|(offset+i.min(x.len())) as f64*1000./sr as f64;

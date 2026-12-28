@@ -292,7 +292,10 @@ pub fn detect_sibilance(x: &[f32], sr: u32, sensitivity: f32) -> Vec<Region> {
             if r.duration_secs(sr) >= 0.02 { out.push(r); }
         }
     }
-    if let Some(st) = run { out.push(Region { start: st * hop, end: x.len() }); }
+    if let Some(st) = run {
+        let r = Region { start: st * hop, end: x.len() };
+        if r.duration_secs(sr) >= 0.02 { out.push(r); }
+    }
     out
 }
 
@@ -310,7 +313,6 @@ pub fn diagnostics(x: &[f32], sr: u32) -> Vec<Diagnostic> {
     let quiet = env.iter().copied().fold(f32::INFINITY, f32::min);
     if quiet.is_finite() && quiet > -42.0 && !env.is_empty() { out.push(Diagnostic { label: "Excessive noise", detail: format!("noise floor near {quiet:.1} dBFS"), heuristic: true }); }
     if peak < -18.0 { out.push(Diagnostic { label: "Insufficient recording level", detail: format!("loudest 20 ms window only {peak:.1} dBFS"), heuristic: true }); }
-    if let Some(r) = detect_breaths(x, sr, 0.5, 60.0).first() { let _ = r; }
     let plosive = x.windows(8).filter(|w| w[0].abs() > 0.5 && w[7].abs() < 0.15 && w[1..7].iter().all(|v| *v < w[0])).count();
     if plosive > 0 { out.push(Diagnostic { label: "Possible plosives", detail: format!("{plosive} large low-frequency pressure spikes"), heuristic: true }); }
     let sib = detect_sibilance(x, sr, 0.5);
@@ -423,6 +425,12 @@ mod tests {
         let x: Vec<f32> = (0..sr as usize).map(|i| if (i / 2000) % 2 == 0 { (i as f32 * 0.9).sin() * 0.4 + (i as f32 * 0.37).sin() * 0.4 } else { ((i as f32) * 2.1).sin() * 0.03 }).collect();
         let s = detect_sibilance(&x, sr, 0.5);
         assert!(!s.is_empty());
+        // A tiny trailing HF burst under 20 ms at EOF must not be flagged as sibilance.
+        let mut short_eof = vec![0.0f32; 4800];
+        for (i, sample) in short_eof[4500..].iter_mut().enumerate() {
+            *sample = if i % 2 == 0 { 0.5 } else { -0.5 };
+        }
+        assert!(detect_sibilance(&short_eof, sr, 0.5).is_empty());
         let d = diagnostics(&[0.0f32; 4800], sr);
         assert!(d.iter().all(|x| x.heuristic));
         let clipped = tone(220.0, sr, 0.1, 1.0);
