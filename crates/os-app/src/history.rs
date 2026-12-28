@@ -1191,6 +1191,11 @@ pub fn end_sequence(s: &mut State, previous: History, name: &'static str) {
     if let Some(step) = s.history.steps.last_mut() { step.written = written; }
 }
 
+/// Ends the open sequence and returns the steps it held, as history steps (`crate::memory`).
+pub(crate) fn take_sequence_snaps(s: &mut State, previous: History) -> Vec<Snap> {
+    s.history.take_sequence(previous).into_iter().map(from_session).collect()
+}
+
 pub fn wrap_attached_instrument(s: &mut State, playlist: crate::playlist::Snapshot, n: u16, selected: u16) {
     let snapshots = s.history.steps.drain(..).map(|step| from_session(step.snap)).collect();
     record(s, "Insert instrument track", Snap::AttachedInstrument {

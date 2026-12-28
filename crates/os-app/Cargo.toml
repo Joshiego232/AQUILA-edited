@@ -23,6 +23,7 @@ lemon-hall = { path = "../../plugins/lemon-hall", features = ["linked"] }
 lemon-tape = { path = "../../plugins/lemon-tape", features = ["linked"] }
 libloading = "0.8"
 os-session.workspace = true
+os-memory = { path = "../os-memory" }
 os-model.workspace = true
 os-dsp.workspace = true
 os-flp.workspace = true

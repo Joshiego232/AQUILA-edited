@@ -103,6 +103,7 @@ mod stack_recordings;
 mod replace_recording;
 mod track_rec;
 mod audio_log;
+mod memory;
 pub use os_session::score_log;
 pub use os_session::clip_colors;
 mod clock;

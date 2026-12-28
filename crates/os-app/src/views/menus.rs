@@ -96,6 +96,8 @@ pub enum MenuCmd {
     ClearLog,
     /// TOOLS > Retro audio capture: Enabled, and Open capture in audio editor.
     AudioLog,
+    /// TOOLS > Memory: the retrospective capture panel (`crate::memory`).
+    Memory,
     DumpAudioLog,
     /// The last tweaked parameters' entries.
     Params(crate::params::MenuEntry),
@@ -437,6 +439,7 @@ const TOOLS_A: &[Item] = &[
     it("Browser find...", "Ctrl+F").cmd(MenuCmd::Jump(crate::browser::Jump::Find)),
     it(ONE_CLICK_LABEL, "").sub().cmd(MenuCmd::Sub(Sub::OneClick)),
     it("Chord progression tool...", "").on().cmd(MenuCmd::Chords),
+    it("Memory...", "Shift+R").on().cmd(MenuCmd::Memory),
     it("Control builder", ""),
     head("Clipboard"),
     it(SAVE_AUDIO_CLIP_LABEL, "").on().cmd(MenuCmd::SaveAudioClip),
@@ -1035,7 +1038,7 @@ pub(crate) fn default_organized_items(s:&State,menu:usize,catalog:bool)->Vec<cra
   PATTERNS=>vec![("Find empty pattern",vec![0,1,2]),("Edit pattern",vec![4,5,6,7,8,9,10,12,13,14]),("Arrange",vec![16,17,19]),("Render",vec![20,21,22])],
   VIEW=>vec![("",(1..=11).chain(std::iter::once(all.len()-1)).collect()),("Window layout",(14..=20).collect()),("Browser shortcuts",(22..all.len()-1).collect())],
   OPTIONS_MENU=>vec![("Settings",vec![1,2,3,OPT_AI_ASSISTANT,4,5,6]),("CPU meter",vec![OPT_CPU_COMPACT,OPT_CPU_CLASSIC,OPT_CPU_COMBINED]),("Project",vec![8,9,OPT_PROJECT_KEY]),("MIDI",vec![OPT_MIDI_ROUTING,13,14,15]),("Recording / transport",(17..OPT_CPU_COMPACT-1).collect())],
-  TOOLS_MENU=>vec![("Recording",vec![1,8,9]),("Parameters",vec![15,16]),("Audio clips",vec![26,27,35]),("Project cleanup",vec![23,24,30,31,32]),("",vec![18,19]),("Plugin windows",vec![33,34])],
+  TOOLS_MENU=>vec![("Recording",vec![1,2,4,9,10]),("Memory",vec![3]),("Clipboard",vec![6,7]),("Audio capture",vec![12,13,14]),("Parameters",vec![16,17]),("Project cleanup",(19..=36).collect())],
   _=>vec![("",(0..all.len()).collect())],
  };
  let mut out=Vec::new();let mut included=std::collections::HashSet::new();

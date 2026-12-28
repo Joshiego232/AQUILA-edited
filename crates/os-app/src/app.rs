@@ -364,6 +364,8 @@ pub enum Action {
     NewTracks,
     NewTrack(crate::new_tracks::Kind),
     NewTrackNone,
+    /// AQUILA Memory panel actions (`crate::memory`).
+    Memory(crate::memory::MemAct),
     /// Karaoke (`crate::stage`).
     Stage(crate::stage::Act),
     /// Another track with the selected one's instrument and settings.
@@ -1444,6 +1446,8 @@ pub enum Drag {
     PickWheel(Rect),
     PickValue(Rect),
     SwatchColor { rect: Rect, brightness: bool },
+    /// AQUILA Memory: dragging a selection handle over the waveform (`which` 0 start, 1 end).
+    MemoryHandle { which: u8, x0: f32, w: f32 },
 }
 
 pub struct State {
@@ -1492,6 +1496,8 @@ pub struct State {
     pub cpu: crate::cpu::Cpu,
     /// The Plugin performance monitor's readings and options (read with the CPU panel while it is shown).
     pub perf: crate::perf::Perf,
+    /// AQUILA Memory: retrospective audio and MIDI capture (`crate::memory`).
+    pub memory: crate::memory::MemoryUi,
     /// The Tempo tapper: where it is, the count of taps, the pad's flash.
     pub tapper: crate::tapper::TapperUi,
     /// The container's window: where it is, which container it shows, the levels its chain plays.
@@ -2449,6 +2455,7 @@ impl App {
                 midi_activity: Default::default(),
                 cpu: crate::cpu::Cpu::saved(),
                 perf: crate::perf::Perf::default(),
+                memory: crate::memory::MemoryUi::default(),
                 tapper: Default::default(),
                 container: Default::default(),
                 palette: Default::default(),
@@ -6553,6 +6560,7 @@ impl App {
         }
         self.record_tick();
         self.audio_log.tick();
+        crate::memory::tick(&mut self.state, self.transport.playing() && !self.transport.paused(), self.transport.tick().max(0.0) as u32);
         self.update_tick();
         // CPU panel (spec: ui/main-window.md §13) and the Plugin performance monitor: a reading at the panel's refresh
         // rate.
@@ -9984,6 +9992,11 @@ impl App {
                 Drag::SongPosHold { .. } => {}
                 Drag::PlaylistBrightness { x, w } => self.preview_playlist_brightness(x, w),
                 Drag::PrefSlider { label, x: x0, w } => self.pref_slider_drag(label, x0, w),
+                Drag::MemoryHandle { which, x0, w } => {
+                    let f = if w > 0.0 { (x - x0) / w } else { 0.0 };
+                    crate::memory::set_handle(&mut self.state.memory, which, f);
+                    self.invalidate();
+                }
                 Drag::Ppi { x0, n0 } => self.ppi_set(crate::ppi::dragged(n0, x - x0, self.px_scale)),
                 Drag::ThemeAmount {index,x,w} => self.theme_amount(index,x,w),
                 Drag::ThemeKnob { i, y0, p0 } => self.theme_knob_drag(i, y0, p0, y),
@@ -10566,6 +10579,14 @@ impl App {
         // Any press takes the Song info box away at once; one outside it goes on to what it is over.
         if action != Some(Action::SongInfo) {
             self.close_song_info();
+        }
+        if let Some(Action::Memory(crate::memory::MemAct::Handle(which))) = action.as_ref() {
+            let wave = self.state.memory.wave.get();
+            if wave.w > 0.0 {
+                self.drag = Some(Drag::MemoryHandle { which: *which, x0: wave.x, w: wave.w });
+                self.pressed = action.clone();
+                return;
+            }
         }
         self.pressed = action.clone();
         self.armed = None;
@@ -14367,6 +14388,8 @@ impl App {
             Key::Character(c) if ctrl && !alt && c.eq_ignore_ascii_case("e") => self.toggle_step_edit(),
             // Record (spec: ui/recording.md §2): R, when the typing keyboard has not taken it as a note.
             Key::Character(c) if !ctrl && !alt && !self.shift && c.eq_ignore_ascii_case("r") => self.act(Action::Record),
+            // AQUILA Memory (Shift+R): the retrospective capture panel.
+            Key::Character(c) if !ctrl && !alt && self.shift && c.eq_ignore_ascii_case("r") => crate::memory::open(self),
             // Piano-roll tools and selection editing (spec: ui/piano-roll.md §9). Letters switch tools; with Shift too,
             // which the typing keyboard leaves alone (Shift+C and Shift+D were taken above; spec: ui/piano-keys.md §4
             // rule 16).
@@ -15595,6 +15618,7 @@ impl App {
                 }
             }
             Action::Perf(p) => self.perf_act(p),
+            Action::Memory(a) => crate::memory::act(self, a),
             Action::Tapper(a) => self.tapper_act(a),
             Action::Touch(a) => self.touch_act(a),
             Action::Strum(a) => self.strum_act(a),
@@ -16945,6 +16969,7 @@ impl App {
             MenuCmd::Typing => self.toggle_typing(),
             MenuCmd::Metronome => self.toggle_metronome(),
             MenuCmd::AudioLog => self.toggle_audio_log(),
+            MenuCmd::Memory => crate::memory::open(self),
             MenuCmd::DumpAudioLog => {
                 let m = self.dump_audio_log();
                 self.state.message = Some(m);

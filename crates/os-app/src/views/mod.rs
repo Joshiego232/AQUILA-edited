@@ -28,6 +28,7 @@ pub mod project_forms;
 pub mod rack;
 pub mod remote_box;
 pub mod export_form;
+pub mod memory;
 pub mod save_form;
 pub mod arpeggiate;
 pub mod strum;
@@ -420,6 +421,7 @@ pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) -> usize {
         ui.scaled(scale, |ui, k| toolbar::paint_palette(ui, s, f, w / k));
     }
     crate::new_tracks::paint(ui, s);
+    memory::paint(ui, s, f);
     if let Some(m) = s.menu_open {
         ui.scaled(popup_scale(ui.c.scale), |ui, k| menus::paint_dropdown(ui, s, m, k));
     }

@@ -4367,6 +4367,7 @@ dependencies = [
  "os-host",
  "os-hostlink",
  "os-immersive",
+ "os-memory",
  "os-model",
  "os-native",
  "os-paths",
@@ -4509,6 +4510,10 @@ dependencies = [
  "quick-xml",
  "serde",
 ]
+
+[[package]]
+name = "os-memory"
+version = "0.0.1"
 
 [[package]]
 name = "os-model"
@@ -4679,6 +4684,7 @@ dependencies = [
  "os-flp",
  "os-host",
  "os-hostlink",
+ "os-memory",
  "os-model",
  "os-native",
  "os-paths",
