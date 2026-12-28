@@ -32,6 +32,11 @@ pub mod memory;
 pub mod release;
 pub mod vocal_studio;
 pub mod live;
+mod live_mics;
+mod live_feedback;
+mod live_pads;
+mod live_remote;
+
 pub mod remote;
 pub mod save_form;
 pub mod arpeggiate;

@@ -22,6 +22,9 @@ pub mod qr;
 
 /// Commands a paired device may send. Anything else is rejected before reaching the application.
 pub const COMMANDS: &[&str] = &[
+    "live.setlist_next", "live.setlist_prev", "live.play", "live.stop", "live.mic_level",
+    "live.mic_mute", "live.mute_all", "live.effect_bypass", "live.pad", "live.release",
+    "live.record_start", "live.record_stop", "live.lyrics",
     "play", "pause", "stop", "record", "to_start", "prev_marker", "next_marker", "loop", "count_in", "metronome",
     "set_bpm", "record.arm", "record.monitor", "record.precount", "record.punch_in", "record.punch_out", "record.keep",
     "record.undo_take", "record.again", "mixer.volume", "mixer.pan", "mixer.mute", "mixer.solo", "mixer.arm",
@@ -34,6 +37,8 @@ pub const DESTRUCTIVE: &[&str] = &["record.undo_take", "record.again", "record.k
 
 /// Permissions a new device gets without the owner doing anything: transport control and lyrics only.
 pub const DEFAULT_PERMISSIONS: &[&str] = &["transport", "lyrics"];
+/// Session-scoped, desktop-only grants. A normal transport grant never operates the stage.
+pub const LIVE_PERMISSIONS: &[&str] = &["live.lyrics", "live.setlist", "live.playback", "live.levels", "live.mute", "live.effects", "live.pads", "live.recording"];
 pub const ALL_PERMISSIONS: &[&str] = &["transport", "record", "mixer", "vocals", "lyrics"];
 
 pub const SESSION_TTL: Duration = Duration::from_secs(8 * 3600);
@@ -102,7 +107,8 @@ struct Inner {
     pair_wait_until: Instant,
     pending: Vec<Pending>,
     sessions: Vec<Session>,
-    commands: VecDeque<Command>,
+    live: bool,
+    commands: VecDeque<(String, Command)>,
     state: String,
     stop: AtomicBool,
     port: u16,
@@ -203,6 +209,7 @@ pub fn start(host: &str, port: u16) -> Result<RemoteServer, String> {
         pair_wait_until: now,
         pending: Vec::new(),
         sessions: Vec::new(),
+        live: false,
         commands: VecDeque::new(),
         state: "{}".into(),
         stop: AtomicBool::new(false),
@@ -358,6 +365,19 @@ pub fn required_permission(cmd: &str) -> Option<&'static str> {
     if !COMMANDS.contains(&cmd) {
         return None;
     }
+    if cmd.starts_with("live.") {
+        return match cmd {
+            "live.lyrics" => Some("live.lyrics"),
+            "live.setlist_next" | "live.setlist_prev" => Some("live.setlist"),
+            "live.play" | "live.stop" => Some("live.playback"),
+            "live.mic_level" => Some("live.levels"),
+            "live.mic_mute" | "live.mute_all" => Some("live.mute"),
+            "live.effect_bypass" => Some("live.effects"),
+            "live.pad" | "live.release" => Some("live.pads"),
+            "live.record_start" | "live.record_stop" => Some("live.recording"),
+            _ => None,
+        };
+    }
     Some(if cmd.starts_with("record") {
         "record"
     } else if cmd.starts_with("mixer.") {
@@ -465,7 +485,15 @@ fn execute(req: &Request, inner: &mut Inner) -> Vec<u8> {
                 return json_response("429 Too Many Requests", serde_json::json!({"error": "slow down"}));
             }
             s.device.last_seen = now;
-            let state: serde_json::Value = serde_json::from_str(&inner.state).unwrap_or_else(|_| serde_json::json!({}));
+            let permissions = s.device.permissions.clone();
+            let mut state: serde_json::Value = serde_json::from_str(&inner.state).unwrap_or_else(|_| serde_json::json!({}));
+            if inner.live && state.is_object() {
+                state["live_permissions"] = serde_json::json!(permissions);
+                if !permissions.iter().any(|p| p == "live.lyrics") {
+                    state["lyrics"] = serde_json::json!([]);
+                    state["lyric_line"] = serde_json::Value::Null;
+                }
+            }
             json_response("200 OK", state)
         }
         ("POST", "/api/command") => {
@@ -480,6 +508,9 @@ fn execute(req: &Request, inner: &mut Inner) -> Vec<u8> {
             let Some(permission) = required_permission(&cmd) else {
                 return json_response("403 Forbidden", serde_json::json!({"error": "command not allowed"}));
             };
+            if inner.live != cmd.starts_with("live.") {
+                return json_response("403 Forbidden", serde_json::json!({"error":"inactive control surface"}));
+            }
             if id.is_empty() {
                 return json_response("400 Bad Request", serde_json::json!({"error": "missing command id"}));
             }
@@ -500,7 +531,8 @@ fn execute(req: &Request, inner: &mut Inner) -> Vec<u8> {
             }
             s.recent.insert(id.clone(), now);
             s.device.last_seen = now;
-            inner.commands.push_back(Command { id, cmd: cmd.clone(), track, value, text });
+            let owner = s.device.token.clone();
+            inner.commands.push_back((owner, Command { id, cmd: cmd.clone(), track, value, text }));
             json_response("200 OK", serde_json::json!({"ok": true, "cmd": cmd}))
         }
         ("POST", "/api/disconnect") => {
@@ -718,13 +750,34 @@ impl RemoteServer {
     /// Takes the commands received since the last call; the application handles them on its own thread.
     pub fn poll(&self) -> Vec<Command> {
         if let Ok(mut i) = self.inner.lock() {
-            i.commands.drain(..).collect()
+            // Recheck on consumption: a disconnect, expiry or revocation invalidates queued actions.
+            let now = Instant::now();
+            let queue = std::mem::take(&mut i.commands);
+            queue.into_iter().filter_map(|(owner, cmd)| {
+                let permission = required_permission(&cmd.cmd)?;
+                let valid = i.sessions.iter().any(|s| s.device.token == owner
+                    && s.device.expires > now && s.device.permissions.iter().any(|p| p == permission));
+                valid.then_some(cmd)
+            }).collect()
         } else {
             Vec::new()
         }
     }
 
-    /// Grants or removes one permission of a connected device (host-side authorization).
+    /// Revoke all Live grants when the desktop switches control surfaces.
+    pub fn live_mode(&self, active: bool) {
+        if let Ok(mut inner) = self.inner.lock() {
+            if inner.live == active { return; }
+            inner.live = active;
+            inner.state = "{}".into();
+            inner.commands.clear();
+            for session in &mut inner.sessions {
+                session.device.permissions.retain(|p| !p.starts_with("live."));
+            }
+        }
+    }
+
+    /// Set a session grant from the desktop.
     pub fn set_permission(&self, token: &str, permission: &str, allowed: bool) {
         if let Ok(mut i) = self.inner.lock() {
             if let Some(s) = i.sessions.iter_mut().find(|s| s.device.token == token) {
@@ -1024,6 +1077,46 @@ mod tests {
         assert!(reserve_slot(&active));
         assert!(!reserve_slot(&active), "one more than the limit is refused");
         assert_eq!(active.load(Ordering::SeqCst), MAX_CONNECTIONS);
+    }
+
+    #[test]
+    fn live_requires_separate_session_grants_and_rechecks_before_drain() {
+        let server = start("127.0.0.1", 0).unwrap();
+        let phone = paired(&server, "Phone");
+        let tablet = paired(&server, "Tablet");
+        let post = |device: &str, id: &str, cmd: &str| {
+            let auth = format!("Bearer {device}");
+            let json = serde_json::json!({"id":id,"cmd":cmd,"track":1});
+            request(server.port(), "POST", "/api/command", &[("Authorization", &auth)], &json.to_string()).0
+        };
+        server.live_mode(true);
+        server.set_state(serde_json::json!({"lyrics":[{"text":"Rehearsal lyric"}]}).to_string());
+        let lyric_allowed = |token:&str| {
+            let auth = format!("Bearer {token}");
+            let (code, body) = request(server.port(), "GET", "/api/state", &[("Authorization", &auth)], "");
+            assert_eq!(code,200);
+            body.contains("Rehearsal lyric")
+        };
+        assert!(!lyric_allowed(&phone));
+        server.set_permission(&phone, "live.lyrics", true);
+        assert!(lyric_allowed(&phone));
+        assert!(!lyric_allowed(&tablet));
+        assert_eq!(post(&phone,"a","play"),403);
+        assert_eq!(post(&phone,"b","live.play"),403);
+        server.set_permission(&phone, "live.playback", true);
+        assert_eq!(post(&tablet,"c","live.play"),403);
+        assert_eq!(post(&phone,"d","live.record_start"),403);
+        assert_eq!(post(&phone,"e","live.play"),200);
+        assert_eq!(server.poll()[0].cmd,"live.play");
+        assert_eq!(post(&phone,"f","live.play"),200);
+        server.set_permission(&phone, "live.playback", false);
+        assert!(server.poll().is_empty());
+        server.set_permission(&phone, "live.recording", true);
+        assert_eq!(post(&phone,"g","live.record_start"),200);
+        server.live_mode(false);
+        assert!(server.poll().is_empty());
+        server.live_mode(true);
+        assert_eq!(post(&phone,"h","live.record_start"),403);
     }
 
     #[test]

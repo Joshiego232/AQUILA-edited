@@ -34,6 +34,7 @@ pub const INDEX: &str = r##"<!doctype html>
       <button data-tab="recording">Record</button>
       <button data-tab="mixer">Mixer</button>
       <button data-tab="vocals">Vocals</button>
+      <button data-tab="live" hidden>Live</button>
       <button data-tab="lyrics">Lyrics</button>
     </nav>
     <section id="tab-transport" class="tab">
@@ -74,6 +75,28 @@ pub const INDEX: &str = r##"<!doctype html>
     </section>
     <section id="tab-vocals" class="tab" hidden>
       <div id="vocals" class="vocals"></div>
+    </section>
+    <section id="tab-live" class="tab" hidden>
+      <p id="live-empty">Ask the operator to allow Live controls for this device.</p>
+      <div class="grid2" data-grant="live.setlist">
+        <button data-cmd="live.setlist_prev">Previous song</button>
+        <button data-cmd="live.setlist_next">Next song</button>
+      </div>
+      <div class="grid2" data-grant="live.playback">
+        <button data-cmd="live.play">Start backing</button>
+        <button data-cmd="live.stop">Stop backing</button>
+      </div>
+      <div data-grant="live.lyrics">
+        <p id="live-line"></p>
+        <div class="grid2"><button id="live-prev">Previous line</button><button id="live-next">Next line</button></div>
+      </div>
+      <div id="live-mics"></div>
+      <button data-grant="live.mute" data-cmd="live.mute_all" class="rec">Mute mics</button>
+      <div class="grid2" data-grant="live.recording">
+        <button data-cmd="live.record_start" class="rec">Start recording</button>
+        <button data-cmd="live.record_stop">Stop recording</button>
+      </div>
+      <div class="grid4" data-grant="live.pads" id="live-pads"></div>
     </section>
     <section id="tab-lyrics" class="tab" hidden>
       <div class="row">
@@ -118,6 +141,8 @@ button:disabled{opacity:.45}
 .tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:8px;margin-bottom:8px}
 .tabs button{flex:1 0 auto;padding:10px 12px;min-height:42px;font-size:13px}
 .tabs button.on{background:#3b82f6;border-color:#3b82f6}
+[hidden]{display:none!important}
+.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;touch-action:none}
 .tab{display:flex;flex-direction:column;gap:10px}
 .grid2,.grid3{display:grid;gap:8px}
 .grid2{grid-template-columns:1fr 1fr}
@@ -150,7 +175,7 @@ button:disabled{opacity:.45}
 .lyrics.big{font-size:28px}
 .lyrics.huge{font-size:38px}
 body.prompt #remote{display:block}
-body.prompt .top,body.prompt .tabs,body.prompt #tab-transport,body.prompt #tab-recording,body.prompt #tab-mixer,body.prompt #tab-vocals,body.prompt footer{display:none!important}
+body.prompt .top,body.prompt .tabs,body.prompt #tab-live,body.prompt #tab-transport,body.prompt #tab-recording,body.prompt #tab-mixer,body.prompt #tab-vocals,body.prompt footer{display:none!important}
 body.prompt #tab-lyrics{display:flex!important}
 body.prompt #tab-lyrics .lyrics{max-height:none;height:calc(100vh - 140px);font-size:34px;border:0;background:transparent}
 footer{position:fixed;left:0;right:0;bottom:0;padding:8px 14px calc(8px + env(safe-area-inset-bottom));font-size:12px;color:#9aa6bd;background:#101319ee;backdrop-filter:blur(8px);text-align:center}
@@ -185,9 +210,9 @@ async function api(path, opts={}){
 function send(cmd, extra={}){
   if(!token) return;
   const id = (Date.now().toString(36)) + '-' + (++lastId).toString(36) + '-' + Math.random().toString(36).slice(2,8);
-  if(pending.has(cmd + ':' + (extra.track ?? ''))) return;
+  if(pending.has(cmd + ':' + (extra.track ?? '')) && cmd !== 'live.release') return;
   pending.add(cmd + ':' + (extra.track ?? ''));
-  api('/api/command', {method:'POST', body: JSON.stringify(Object.assign({id, cmd}, extra))})
+  return api('/api/command', {method:'POST', body: JSON.stringify(Object.assign({id, cmd}, extra))})
     .catch(e => { if(/401/.test(e.message)) disconnect(); say('Command failed: ' + e.message); })
     .finally(() => pending.delete(cmd + ':' + (extra.track ?? '')));
 }
@@ -214,8 +239,51 @@ async function pair(){
 function disconnect(){ token=''; sessionStorage.removeItem('aquila_token'); show(false); say('Pairing required'); if(pollTimer) clearTimeout(pollTimer); }
 
 function fmt(v){ return (v||0).toFixed(1); }
+function liveButton(parent,label,cmd,track,value){
+  const button = document.createElement('button');
+  button.textContent = label;
+  button.onclick = () => send(cmd,{track,value});
+  parent.appendChild(button);
+  return button;
+}
+const micRows = document.getElementById('live-mics');
+for(let track=1;track<=4;track++){
+  const row = document.createElement('div'); row.className='row';
+  for(const [label,cmd,value,grant] of [
+      ['−','mic_level',-1,'levels'],['+','mic_level',1,'levels'],
+      ['Mute','mic_mute',0,'mute'],['FX','effect_bypass',0,'effects']]){
+    liveButton(row,'Mic '+track+' '+label,'live.'+cmd,track,value).dataset.grant='live.'+grant;
+  }
+  micRows.appendChild(row);
+}
+const padGrid=document.getElementById('live-pads');
+for(let track=1;track<=16;track++){
+  const button=liveButton(padGrid,'Pad '+track,'live.pad',track,1);
+  button.onpointerdown = e => {
+    button.setPointerCapture(e.pointerId);
+    button.downRequest=send('live.pad',{track});
+  };
+  button.onlostpointercapture = async () => { await button.downRequest; send('live.release',{track}); };
+  button.onclick = e => { if (e.detail === 0) send('live.pad',{track}); };
+}
+document.getElementById('live-prev').onclick=()=>send('live.lyrics',{value:-1});
+document.getElementById('live-next').onclick=()=>send('live.lyrics',{value:1});
+function updateLive(s){
+  const active = Array.isArray(s.live_permissions);
+  const tab = document.querySelector('[data-tab="live"]');
+  if (active) document.body.classList.remove('prompt');
+  if (tab.hidden === active) {
+    document.querySelectorAll('[data-tab]').forEach(b=>b.hidden=(b===tab)!==active);
+    document.querySelector(active?'[data-tab="live"]':'[data-tab="transport"]').click();
+  }
+  if(!active) return;
+  document.querySelectorAll('[data-grant]').forEach(el=>el.hidden=!s.live_permissions.includes(el.dataset.grant));
+  document.getElementById('live-empty').hidden = s.live_permissions.length > 0;
+  document.getElementById('live-line').textContent = s.lyrics?.[s.lyric_line]?.text || '';
+}
 function update(s){
   state = s || {};
+  updateLive(state);
   els.project.textContent = state.project || 'Untitled';
   els.bpm.textContent = fmt(state.bpm) + ' BPM';
   els.time.textContent = fmt(state.time) + ' s';

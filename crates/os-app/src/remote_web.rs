@@ -39,6 +39,7 @@ pub struct WebUi {
     pub selected: usize,
     pub port: u16,
     pub error: Option<String>,
+    pub live_index: usize,
     pub devices: Vec<os_remote::Device>,
     /// Devices that entered the code and wait for the owner to confirm them.
     pub pending: Vec<os_remote::PendingDevice>,
@@ -58,6 +59,7 @@ impl Default for WebUi {
             selected: 0,
             port: DEFAULT_PORT,
             error: None,
+            live_index: 0,
             devices: Vec::new(),
             pending: Vec::new(),
             lyrics_size: 0,
@@ -304,6 +306,14 @@ fn snapshot(app: &App) -> String {
         }
         cur
     }).unwrap_or(-1);
+    let (lyrics, lyric_line) = if s.live.open {
+        let lines = s.live.setlist.songs.get(s.live.current)
+            .map(|song| song.lyrics.iter().map(|line| json!({"text":line})).collect::<Vec<_>>())
+            .unwrap_or_default();
+        (lines, s.live.lyric_line as i64)
+    } else {
+        (lyrics, lyric_line)
+    };
     let armed_track = s.playlist.track;
     let playing = app.transport.playing();
     json!({
@@ -488,12 +498,15 @@ fn handle(app: &mut App, cmd: os_remote::Command) {
 
 /// Called from `App::tick` on the application thread: drains remote commands and publishes state at a throttled rate.
 pub fn tick(app: &mut App) {
-    if app.state.remote.server.is_none() {
-        return;
-    }
-    let commands = app.state.remote.server.as_ref().map(|s| s.poll()).unwrap_or_default();
+    let Some(server) = app.state.remote.server.as_ref() else { return };
+    server.live_mode(app.state.live.open);
+    let commands = server.poll();
     for cmd in commands {
-        handle(app, cmd);
+        if app.state.live.open {
+            crate::live_remote::dispatch(app, &cmd);
+        } else if !cmd.cmd.starts_with("live.") {
+            handle(app, cmd);
+        }
     }
     let now = Instant::now();
     let due = app.state.remote.last_publish.map_or(true, |t| now.duration_since(t) >= Duration::from_millis(100));
@@ -508,7 +521,7 @@ pub fn tick(app: &mut App) {
     if devices_due {
         app.state.remote.last_devices = Some(now);
         let devices = app.state.remote.server.as_ref().map(|s| s.devices()).unwrap_or_default();
-        if devices.len() != app.state.remote.devices.len() || devices.iter().zip(&app.state.remote.devices).any(|(a, b)| a.token != b.token) {
+        if devices.len() != app.state.remote.devices.len() || devices.iter().zip(&app.state.remote.devices).any(|(a, b)| a.token != b.token || a.permissions != b.permissions) {
             app.state.remote.devices = devices;
             app.invalidate();
         }

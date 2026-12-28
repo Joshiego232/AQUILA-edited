@@ -198,6 +198,7 @@ pub enum Then {
     /// FILE ▸ Export all playlist track groups...: the rendering folder (`crate::group_export`).
     GroupExport,
     /// Release: the audio file picked for analysis (`crate::release`).
+    LiveFile(Option<usize>),
     ReleaseAnalysisFile,
     /// Release: the folder the release package goes into (`crate::release`).
     ReleasePackageDir,

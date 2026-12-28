@@ -249,6 +249,12 @@ mod vocal_comp;
 mod vocal_voices;
 mod vocal_render;
 mod live;
+mod live_safety;
+mod live_mics;
+mod live_feedback;
+mod live_pads;
+mod live_remote;
+
 mod peak_link;
 mod render;
 mod pattern_render;

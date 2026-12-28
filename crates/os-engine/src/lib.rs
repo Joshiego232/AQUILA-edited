@@ -29,6 +29,7 @@ pub mod metronome;
 pub mod parallel;
 pub mod practice;
 pub mod release_preview;
+pub mod live_safety;
 pub mod sample;
 pub mod sample_tempo;
 pub mod rex;
@@ -38,6 +39,7 @@ pub mod vu;
 pub mod wav;
 
 pub use clock::Clock;
+pub mod live_pads;
 pub use engine::{input_channels, live_edits, scheduled_notes, DeviceInput, Engine, EngineReport, LiveEdit, PlayMode, RecordPoint, RecordTap};
 pub use instrument::{ChannelLevels, ChannelVoicing, HostedEffect, Instrument, NoteLevels, SharedEffect, SharedInstrument, TransportInfo, TuningBend};
 pub use sample::{Sample, SampleLibrary};

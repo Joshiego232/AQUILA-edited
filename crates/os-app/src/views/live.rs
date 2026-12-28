@@ -10,9 +10,9 @@ use os_ui::{Color, Rect};
 
 use super::FrameInfo;
 use crate::app::{Action, State, Ui};
-use crate::live::{LAct, LiveUi};
+use crate::live::{LAct};
 
-fn button(ui: &mut Ui, r: Rect, label: &str, action: Action, on: bool, hint: &str) {
+pub(super) fn button(ui: &mut Ui, r: Rect, label: &str, action: Action, on: bool, hint: &str) {
     let t = ui.t;
     let hot = ui.hit(r, action, hint.to_string());
     ui.c.fill_rrect(r, 6.0, if on { t.accent } else if hot { t.button_hi } else { t.button });
@@ -41,74 +41,54 @@ pub fn paint(ui: &mut Ui, s: &State, _f: &FrameInfo) {
     ui.hit(panel, Action::Swallow, "");
     let x = panel.x + 18.0; let iw = panel.w - 36.0; let mut y = panel.y + 14.0;
     ui.c.text(super::fnt(20.0).bold(), x, y, t.text, "Live");
-    button(ui, Rect::new(panel.right() - 130.0, y - 4.0, 112.0, 28.0), if l.fullscreen { "Windowed" } else { "Full screen" }, Action::Live(LAct::Fullscreen), l.fullscreen, "Toggle full-screen performance interface");
+    button(ui, Rect::new(panel.right() - 162.0, y - 4.0, 112.0, 28.0), if l.fullscreen { "Windowed" } else { "Full screen" }, Action::Live(LAct::Fullscreen), l.fullscreen, "Toggle full-screen performance interface");
     button(ui, Rect::new(panel.right() - 34.0, y - 2.0, 22.0, 24.0), "×", Action::Live(LAct::Close), false, "Close");
     y += 34.0;
 
-    // Setlist / current song strip.
-    let song = l.setlist.songs.get(l.current);
-    line(ui, x, &mut y, iw, t, t.text, &format!("Now: {}   |   Next: {}   |   Position {} / {}   |   Setlist: {} ({} songs, total {})", song.map(|s| s.title.as_str()).unwrap_or("—"), l.setlist.next_title(l.current).unwrap_or("—"), os_live::show_time(l.song_pos), song.map(|s| os_live::show_time(s.duration_secs)).unwrap_or_else(|| "0:00".into()), l.setlist.name, l.setlist.songs.len(), os_live::show_time(l.setlist.total_secs())));
-    line(ui, x, &mut y, iw, t, t.text_dim, &format!("BPM {:.0}   Key {}{}   Remaining show {}", song.map(|s| s.bpm).unwrap_or(0.0), song.map(|s| s.key.as_str()).unwrap_or("—"), song.map(|s| if s.transpose != 0 { format!(" (transpose {:+})", s.transpose) } else { String::new() }).unwrap_or_default(), os_live::show_time(l.setlist.remaining_secs(l.current, l.song_pos))));
-    if let Some(s) = song { if !s.missing_assets.is_empty() { line(ui, x, &mut y, iw, t, t.accent, &format!("Missing assets (current performance continues): {}", s.missing_assets.join(", "))); } }
-    y += 6.0;
-    let bw = 118.0; let bh = 40.0;
-    let mut bx = x;
-    for (label, act, on) in [("◀ Prev", LAct::Prev, false), ("Next ▶", LAct::Next, false)] {
-        button(ui, Rect::new(bx, y, bw, bh), label, Action::Live(act), on, "Transport");
-        bx += bw + 6.0;
+    let safety=crate::live_safety::switch();
+    let controls=[
+        ("Mute microphones",LAct::MuteMics,safety.mics_muted()),
+        ("Mute backing",LAct::MuteBacking,safety.backing_muted()),
+        ("Mute master",LAct::MuteMaster,safety.master_muted()),
+        ("Restore",LAct::Restore,false),
+    ];
+    let cw=(iw-24.)/4.;
+    for (i,(name,a,on)) in controls.into_iter().enumerate(){
+        button(ui,Rect::new(x+i as f32*(cw+8.),y,cw,44.),name,Action::Live(a),on,name);
     }
-    y += bh + 10.0;
-
-    // Emergency and live transport controls are not connected to the audio engine in this build; they are
-    // taken out of the panel until they are wired (TASKS.md step 5).
-    y += 4.0;
-
-    // Two columns: left performance content, right status + mixer/soundboard.
-    let col = (iw - 16.0) / 2.0;
-    let mut ly = y;
-    let mut ry = y;
-    line(ui, x, &mut ly, col, t, t.text_dim, &format!("Low-latency: {} Hz / {} frames ({:.1} ms buffer) · reported {:.1} ms · estimated {:.2} ms · load {:.0}% · underruns {} overruns {}", l.latency.sample_rate, l.latency.buffer_frames, l.latency.buffer_ms(), l.latency.reported_ms(), l.latency.estimated_ms(), l.latency.cpu_load * 100.0, l.latency.underruns, l.latency.overruns));
-    if let Some(w) = l.latency.overload_warning() { line(ui, x, &mut ly, col, t, t.accent, w); }
-    if !l.latency.bypassed().is_empty() { line(ui, x, &mut ly, col, t, t.text_dim, &format!("Bypassed high-latency: {}", l.latency.bypassed().join(", "))); }
-    ly += 8.0;
-    line(ui, x, &mut ly, col, t, t.text, &format!("Feedback guard: {} · active notches {} (max {}, max {:.0} dB) · warnings {}", if l.feedback.enabled { "on" } else { "bypass" }, l.feedback.active.len(), l.feedback.max_filters, l.feedback.max_attenuation_db, l.feedback.warnings));
-    ly += 8.0;
-    line(ui, x, &mut ly, col, t, t.text_dim, l.feedback.note());
-    line(ui, x, &mut ly, col, t, t.text_dim, "Narrowband resonance monitoring, adaptive/manual notches, bypass and reset. No calibration noise is generated, no guaranteed prevention is claimed.");
-    ly += 4.0;
-    let lines: Vec<String> = song.map(|s| s.lyrics.clone()).unwrap_or_default();
-    let (prev, cur, next) = l.lyrics.window(&lines, l.lyric_line);
-    ui.c.text(super::fnt(12.0).bold(), x, ly, t.text_dim, &format!("Live lyrics · font {:.0} · high contrast {} · auto scroll {} · mirror {} · audience {}", l.lyrics.font_size, l.lyrics.high_contrast, l.lyrics.auto_scroll, l.lyrics.mirrored, l.lyrics.audience_view));
-    ly += 20.0;
-    let lr = Rect::new(x, ly, col, 86.0);
-    ui.c.fill_rrect(lr, 6.0, t.window_body.shade(-0.28));
-    ui.c.text_center(super::fnt(11.0), Rect::new(lr.x, lr.y + 6.0, lr.w, 14.0), t.text_dim, prev.unwrap_or(""));
-    ui.c.text_center(super::fnt(20.0).bold(), Rect::new(lr.x, lr.y + 26.0, lr.w, 30.0), Color::rgb((l.lyrics.singer_color[0] as u32) << 16 | (l.lyrics.singer_color[1] as u32) << 8 | l.lyrics.singer_color[2] as u32), cur.unwrap_or("(lyrics come from the song/project lyrics)"));
-    ui.c.text_center(super::fnt(11.0), Rect::new(lr.x, lr.bottom() - 20.0, lr.w, 14.0), t.text_dim, next.unwrap_or(""));
-    ly += 92.0;
-    button(ui, Rect::new(x, ly, 80.0, 28.0), "▲ Line", Action::Live(LAct::LyricPrev), false, "Previous lyric line");
-    button(ui, Rect::new(x + 86.0, ly, 80.0, 28.0), "Line ▼", Action::Live(LAct::LyricNext), false, "Next lyric line");
-    button(ui, Rect::new(x + 172.0, ly, 120.0, 28.0), "Save setlist", Action::Live(LAct::SaveSetlist), false, "Save the setlist to the project's Setlists folder");
-    button(ui, Rect::new(x + 298.0, ly, 120.0, 28.0), "Load setlist", Action::Live(LAct::LoadSetlist), false, "Load the setlist from the project's Setlists folder");
-
-    // Right column: microphones + recording + soundboard + remote.
-    line(ui, x + col + 16.0, &mut ry, col, t, t.text, &format!("Microphones ({}) · master {:.1} dB{}", l.mixer.channels.len(), l.mixer.master_db, if l.mixer.master_muted { " · MUTED" } else { "" }));
-    for (i, c) in l.mixer.channels.iter().take(4).enumerate() {
-        let any_solo = l.mixer.any_solo();
-        let audible = !(c.muted || l.mixer.master_muted || (any_solo && !c.solo));
-        line(ui, x + col + 16.0, &mut ry, col, t, t.text_dim, &format!("{} · {} · trim {:+.1} dB{} · level {:.1} / peak {:.1} dB · pan {:+.2} · HP {:.0} Hz · gate {:.0} dB · comp {:.0}/{:.1}:1 · de-ess {:.0} · pitch {}{} · rev {:.0}% del {:.0}% · out {} · monitor {} · {} · {} · {}", c.name, c.input, c.trim_db, if c.has_physical_preamp { "" } else { " (digital trim; preamp not remotely controlled)" }, c.level_db, c.peak_hold_db, c.pan, c.hp_hz, c.gate_db, c.comp_threshold_db, c.comp_ratio, c.deess_db, if c.pitch_correct { "on" } else { "off" }, if c.pitch_correct { format!(" ({} {})", c.key, c.scale) } else { String::new() }, c.reverb_send * 100.0, c.delay_send * 100.0, c.output, if c.monitor { "on" } else { "off" }, if c.armed { "armed" } else { "not armed" }, c.preset, if !audible { "silent" } else { "audible" }));
-        let _ = audible;
+    y+=58.;
+    let tabs=["Setlist & pads","Microphones","Feedback","Lyrics","Remote"];
+    let tw=(iw-24.)/tabs.len() as f32;
+    for (i,name) in tabs.into_iter().enumerate(){
+        button(ui,Rect::new(x+i as f32*(tw+6.),y,tw,32.),name,Action::Live(LAct::Page(i)),l.page==i,name);
     }
-    line(ui, x + col + 16.0, &mut ry, col, t, t.text_dim, "Each microphone needs a separate device input; channels summed by an external analog mixer cannot be separated in software.");
-    ry += 4.0;
-    line(ui, x + col + 16.0, &mut ry, col, t, t.text, &format!("Multitrack recording · {} · {:.0} s · remaining ~{}", l.recording.session_name, l.recording.elapsed_secs, os_live::show_time(l.recording.remaining_secs())));
-    if let Some(w) = l.recording.storage_warning() { line(ui, x + col + 16.0, &mut ry, col, t, t.accent, w); }
-    ry += 8.0;
-    line(ui, x + col + 16.0, &mut ry, col, t, t.text_dim, "Live recording, soundboard playback, emergency controls and remote grants are not connected to the audio engine in this build, so their controls are not shown.");
-    ry += 8.0;
-    let msg = if l.message.is_empty() { "Live mode: predictable audio performance; no zero-latency claim." } else { &l.message };
-    ui.c.text_clip(super::fnt(12.0), x, panel.bottom() - 26.0, iw, t.glyph, msg);
+    y+=50.;
+    match l.page {
+        0=>{
+            super::live_pads::paint(ui,s,x,y,iw);
+            button(ui,Rect::new(x,y+308.,150.,32.),"Save setlist",Action::Live(LAct::SaveSetlist),false,"Save setlist");
+            button(ui,Rect::new(x+158.,y+308.,150.,32.),"Load setlist",Action::Live(LAct::LoadSetlist),false,"Load setlist");
+        }
+        1=>super::live_mics::paint(ui,s,x,y,iw),
+        2=>super::live_feedback::paint(ui,s,x,y,iw),
+        3=>{
+            if let Some(song)=l.setlist.songs.get(l.current){
+                line(ui,x,&mut y,iw,t,t.text_dim,&song.title);
+                for (i,line) in song.lyrics.iter().enumerate().skip(l.lyric_line).take(3){
+                    let current=i==l.lyric_line;
+                    ui.c.text_clip(super::fnt(if current{24.}else{18.}),x,y+14.,iw,if current{t.text}else{t.text_dim},line);
+                    y+=48.;
+                }
+                if !song.lyrics.is_empty(){
+                    button(ui,Rect::new(x,y+24.,130.,36.),"Previous line",Action::Live(LAct::LyricPrev),false,"Previous line");
+                    button(ui,Rect::new(x+140.,y+24.,130.,36.),"Next line",Action::Live(LAct::LyricNext),false,"Next line");
+                }else{line(ui,x,&mut y,iw,t,t.text_dim,"No lyrics in this entry");}
+            }else{line(ui,x,&mut y,iw,t,t.text_dim,"No song selected");}
+        }
+        _=>super::live_remote::paint(ui,s,x,y,iw),
+    }
+    ui.c.text_clip(super::fnt(13.),x,panel.bottom()-50.,iw,t.text,&l.message);
+    if let Some(message)=&s.message{
+        ui.c.text_clip(super::fnt(13.),x,panel.bottom()-28.,iw,t.text_dim,message);
+    }
 }
-
-#[allow(dead_code)]
-fn default_ui() -> LiveUi { LiveUi::default() }

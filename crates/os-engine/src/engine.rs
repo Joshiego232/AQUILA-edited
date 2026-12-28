@@ -1724,6 +1724,7 @@ impl VideoAudio {
 
 pub struct Engine {
     clip_gain_regions: ClipGainRegions,
+    live_pads: crate::live_pads::Deck,
     browser_preview: Option<browser_preview::Voice>,
     vocal_audition:Option<crate::vocal_audition::Voice>,
     frozen_instrument_rows: Vec<usize>,
@@ -1856,6 +1857,7 @@ pub struct Engine {
     practice_switch: Option<std::sync::Arc<crate::practice::Switch>>,
     /// Release streaming preview on live playback (ignored by exports).
     release_preview: Option<std::sync::Arc<crate::release_preview::Switch>>,
+    live_safety: Option<crate::live_safety::Safety>,
     preview_filter: crate::release_preview::Filter,
     out_pos: usize,
     pending_mix: Option<MixerTick>,
@@ -2741,6 +2743,7 @@ impl Engine {
             practice: crate::practice::Practice::new(rate),
             practice_switch: None,
             release_preview: None,
+            live_safety: None,
             preview_filter: crate::release_preview::Filter::default(),
             out_pos: 0,
             pending_mix: None,
@@ -2765,6 +2768,7 @@ impl Engine {
             muted_audio_clips,
             next_voice: 0,
             inst_live: Vec::with_capacity(64),
+            live_pads: Default::default(),
             browser_preview: None,
             vocal_audition:None,
             audition: Vec::new(),audition_held:Vec::new(),audition_frame:0,
@@ -2856,6 +2860,10 @@ impl Engine {
     /// Release streaming preview (gain, ceiling, mono, small speaker) on live playback; exports ignore it.
     pub fn set_release_preview(&mut self, switch: std::sync::Arc<crate::release_preview::Switch>) {
         self.release_preview = Some(switch);
+    }
+
+    pub fn set_live_safety(&mut self, switch: Arc<crate::live_safety::Switch>) {
+        self.live_safety = Some(crate::live_safety::Safety::new(switch));
     }
 
     /// Ticks of the count-in left to render (0: none, or over).
@@ -3058,6 +3066,11 @@ impl Engine {
         }
         self.audition.sort_by_key(|n|(n.0,n.3!=0));self.tail_done=false;
     }
+    pub fn live_pad(&mut self, cmd:crate::live_pads::Command){
+        self.live_pads.apply(cmd,self.bus.len());
+        self.tail_done=false;
+    }
+
     pub fn start_browser_preview(
         &mut self,
         sample: Arc<crate::Sample>,
@@ -3393,7 +3406,7 @@ impl Engine {
 
     /// A note played live is held: its key has not been let go of.
     pub fn live_notes_held(&self) -> bool {
-        self.sounding.iter().any(|s| s.2 == u64::MAX) || self.voices.iter().any(|v| v.live.is_some() && v.release.is_none() && v.off.is_none())
+        self.live_pads.busy() || self.sounding.iter().any(|s| s.2 == u64::MAX) || self.voices.iter().any(|v| v.live.is_some() && v.release.is_none() && v.off.is_none())
     }
 
     /// Start a live note on channel `channel` (rack position) at the next tick; it rings until
@@ -3596,7 +3609,7 @@ impl Engine {
     /// the first quiet tick at or after its end. An engine that only plays live notes is over while it is silent and
     /// starts again with the next note; one kept awake (`set_awake`) is never over.
     pub fn finished(&self) -> bool {
-        if self.pending_mix.is_some() || self.browser_preview.is_some() || !self.audition.is_empty()
+        if self.pending_mix.is_some() || self.live_pads.busy() || self.browser_preview.is_some() || !self.audition.is_empty()
             || self.vocal_audition.as_ref().is_some_and(|voice| voice.active())
         {
             return false;
@@ -3878,6 +3891,7 @@ impl Engine {
         self.varispeed = std::mem::take(&mut old.varispeed);
         self.practice_switch = self.practice_switch.take().or_else(|| old.practice_switch.take());
         self.release_preview = self.release_preview.take().or_else(|| old.release_preview.take());
+        self.live_safety = old.live_safety.take().or_else(|| self.live_safety.take());
         self.preview_filter = std::mem::take(&mut old.preview_filter);
         if old.practice.rate() == self.rate {
             std::mem::swap(&mut self.practice, &mut old.practice);
@@ -3968,6 +3982,7 @@ impl Engine {
         }
         self.sounding = std::mem::take(&mut old.sounding);
         self.inst_live = std::mem::take(&mut old.inst_live);
+        self.live_pads=std::mem::take(&mut old.live_pads);
         self.browser_preview = old.browser_preview.take();
         self.vocal_audition=old.vocal_audition.take();
         self.audition=std::mem::take(&mut old.audition);self.audition_held=std::mem::take(&mut old.audition_held);self.audition_frame=old.audition_frame;
@@ -6362,6 +6377,7 @@ impl Engine {
     fn mix(&mut self, frames: usize, song: &TransportInfo) {
         self.pdc.sync_effect_transport(&mut self.tracks, song, self.rate);
         if !self.exporting {
+            self.live_pads.mix(&mut self.bus, frames, self.rate);
             if let Some(voice) = &mut self.browser_preview {
                 let track = if voice.track < self.bus.len() { voice.track } else { 0 };
                 let quality = if self.sinc_w <= 1.0 { os_dsp::resample::Quality::Linear }
@@ -6370,6 +6386,9 @@ impl Engine {
                 if voice.remaining() == 0 { self.browser_preview = None; }
             }
         }
+        // Fade the dry backing before monitored hardware enters the same inserts.
+        let monitor_gain = self.live_safety.as_mut().filter(|_| !self.exporting)
+            .map(|safety| safety.sources(self.rate, frames, &mut self.bus));
         let mut input_required = false;
         for (t,track) in self.tracks.iter_mut().enumerate() {
             let point=if self.exporting {None} else {self.mixer_input.as_ref().and_then(|i|i.recording_point(t))};
@@ -6394,6 +6413,7 @@ impl Engine {
                         record_stage(track,os_model::RecordingPoint::External,signal,0);
                         if !input.monitor_external(t) {signal.fill(0.);}
                         track.input_pad.run(signal);
+                        if let Some(gain) = monitor_gain { gain.apply(signal, 2); }
                         for (dst, sample) in bus.iter_mut().zip(signal) { *dst += *sample; }
                     }
                 }

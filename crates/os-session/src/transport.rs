@@ -500,6 +500,7 @@ enum Cmd {
     PreviewFor(Box<Project>, Option<Duration>),
     /// End the sounding preview (the browser's waveform panel's stop button).
     StopPreview,
+    LivePad(os_engine::live_pads::Command),
     /// The hosted instruments changed (in `Transport::instruments`): rebuild the engines.
     Instruments,
     /// Live note (typing keyboard): channel (rack position), key, velocity; `NoteOff` releases.
@@ -948,6 +949,11 @@ impl Transport {
     /// sample preview). A new preview replaces the one sounding.
     pub fn preview_for(&self, project: Project, limit: Option<Duration>) {
         let _ = self.tx.send(Cmd::PreviewFor(Box::new(project), limit));
+    }
+
+    /// Submit predecoded performance audio to the current live engine.
+    pub fn live_pad(&self, cmd:os_engine::live_pads::Command) -> Result<(),String>{
+        self.tx.send(Cmd::LivePad(cmd)).map_err(|_|"Audio transport unavailable".to_string())
     }
 
     /// End the preview sounding on the preview stream, if any (spec: ui/browser.md §7b, the stop button).
@@ -2248,6 +2254,12 @@ impl Audio {
                 }
             }
             Cmd::PreviewFor(project, limit) => self.preview(&project, PlayMode::Pattern(1), limit),
+            Cmd::LivePad(cmd) => {
+                if !self.closed && self.lost.is_none() && self.live_target(true)
+                    && let Some(s)=&self.main {
+                    s.with(|e|e.live_pad(cmd));
+                }
+            }
             Cmd::StopPreview => {
                 self.preview_until = None;
                 if let Some(s) = &self.pre {

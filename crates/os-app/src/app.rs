@@ -2147,6 +2147,7 @@ pub struct App {
     pub(crate) after_take: Option<(String, crate::dialog::Next)>,
     pub(crate) input_monitor: crate::input_monitor::Runtime,
     /// AQUILA Memory's open microphone stream while it is on (`crate::memory`).
+    pub(crate) pads: crate::live_pads::Pads,
     pub(crate) vocal_render_job: Option<crate::vocal_render::Job>,
     pub(crate) memory_mic: crate::memory::MemoryMic,
     /// The microphone goes straight to the output (`crate::stage`).
@@ -2611,6 +2612,7 @@ impl App {
             audio_rec: None,
             after_take: None,
             input_monitor: crate::input_monitor::Runtime::default(),
+            pads: Default::default(),
             vocal_render_job: None,
             memory_mic: crate::memory::MemoryMic::default(),
             on_stage: false,
@@ -3648,6 +3650,9 @@ impl App {
                 if reply == crate::dialog::Reply::Button(crate::dialog::Answer::Yes) {
                     self.state.message = Some(crate::group_export::export_over(self, dir));
                 }
+            }
+            Then::LiveFile(slot) => {
+                if let Some(p) = file { crate::live_pads::load(self,slot,p); }
             }
             Then::ReleaseAnalysisFile => {
                 if let Some(p) = file { crate::release::analyze_file(self, p); }
@@ -6482,6 +6487,7 @@ impl App {
         crate::tips::tick(self);
         crate::collaboration::tick(self);
         crate::release::tick(self);
+        if self.pads.busy() { crate::live_pads::tick(self); }
         crate::vocal_comp::tick(self);
         crate::vocal_studio::tick(self);
         // Note properties close when the piano roll shows another pattern (spec: ui/piano-note-properties.md §1).
@@ -6607,6 +6613,7 @@ impl App {
             self.invalidate();
         }
         self.record_tick();
+        if self.state.live.files.is_some() { crate::live_mics::tick(self); }
         crate::remote_web::tick(self);
         self.audio_log.tick();
         let mem_playing = self.transport.playing() && !self.transport.paused();
@@ -12184,6 +12191,7 @@ impl App {
 
     /// End the drag first, then synchronize hit testing with the visible cursor.
     pub(crate) fn mouse_up_at(&mut self, anchor: Option<(f32, f32)>) {
+        if self.state.live.open { crate::live_pads::release(self); }
         self.mouse_up();
         if let Some((x, y)) = anchor {
             self.mouse_move(x, y);
