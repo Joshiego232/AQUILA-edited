@@ -76,6 +76,7 @@ pub(super) fn toolbar(ui: &mut Ui, s: &State, bar: Rect) {
     // From the right: the zooms, the arrangement, what works on the whole song.
     let mut right = bar.right() - 14.0;
     for (vertical, value) in [(false, place(s.playlist_bar_w, ZOOM_X)), (true, place(s.playlist.row_h, ZOOM_Y))] {
+        if right - 101.0 < x + 12.0 { break; }
         right = pane::zoom(ui, right, cy, value, vertical, Action::PlZoom(vertical));
     }
     let name = pl::arrangement_name(s);
@@ -414,6 +415,23 @@ mod tests {
             app.paint(&mut full, None);
             assert_eq!(stripe(&partial) != idle, lit);
             assert!(partial.pixmap.data() == full.pixmap.data(), "the part is the whole's");
+        }
+    }
+
+    #[test]
+    fn the_zoom_sliders_never_overlap_the_pattern_box_in_a_narrow_window() {
+        let mut app = App::new(None);
+        app.set_design(os_theme::Design::Lemon, false);
+        app.state.startup_layout_pending = false;
+        app.state.show_browser = true;
+        let mut c = Canvas::new(1024, 640, 1.0).unwrap();
+        app.paint(&mut c, None);
+        if let Ok(dir) = std::env::var("AQUILA_SHOTS") {
+            c.pixmap.save_png(std::path::Path::new(&dir).join("studio-1024-fixed.png")).unwrap();
+        }
+        let clips = app.hits.iter().rev().find(|h| h.action == Action::PlClips).expect("pattern box in narrow bar").rect;
+        for h in app.hits.iter().filter(|h| matches!(h.action, Action::PlZoom(_))) {
+            assert!(h.rect.x >= clips.right() + 12.0, "zoom {:?} overlaps clips {:?}", h.rect, clips);
         }
     }
 }
