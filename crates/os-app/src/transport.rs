@@ -3622,6 +3622,7 @@ impl Session {
             e.set_half_speed(crate::tempo_menu::half_flag());
             e.set_practice(crate::practice::switch());
         }
+        e.set_release_preview(crate::release::preview_switch());
         let done = Arc::new(AtomicBool::new(false));
         let ctl = Arc::new(Ctl { consumed: AtomicU64::new(0), paused: AtomicBool::new(at.paused), held: AtomicBool::new(false), report: AtomicBool::new(song) });
         // An Arranger audition borrows the live inserts and streaming sends.

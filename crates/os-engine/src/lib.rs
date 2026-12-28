@@ -28,6 +28,7 @@ pub mod laws;
 pub mod metronome;
 pub mod parallel;
 pub mod practice;
+pub mod release_preview;
 pub mod sample;
 pub mod sample_tempo;
 pub mod rex;

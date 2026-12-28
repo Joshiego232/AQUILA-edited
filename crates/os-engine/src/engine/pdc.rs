@@ -640,6 +640,9 @@ impl Engine {
         if let Some(sw) = self.practice_switch.as_ref().filter(|_| !self.exporting) {
             self.practice.process(&mut self.out, sw.speed(), sw.semitones());
         }
+        if let Some(sw) = self.release_preview.as_ref().filter(|_| !self.exporting) {
+            crate::release_preview::process(&mut self.out, &mut self.preview_filter, sw);
+        }
         if before>0 {self.out_len=((self.out_len as f64*self.out.len() as f64/before as f64).round() as u64).max(1);}
     }
 

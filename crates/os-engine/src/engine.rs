@@ -1854,6 +1854,9 @@ pub struct Engine {
     speed_ratio: f64,
     practice: crate::practice::Practice,
     practice_switch: Option<std::sync::Arc<crate::practice::Switch>>,
+    /// Release streaming preview on live playback (ignored by exports).
+    release_preview: Option<std::sync::Arc<crate::release_preview::Switch>>,
+    preview_filter: crate::release_preview::Filter,
     out_pos: usize,
     pending_mix: Option<MixerTick>,
     device_callback_mix: bool,
@@ -2737,6 +2740,8 @@ impl Engine {
             varispeed: crate::varispeed::Varispeed::new(project.varispeed_ratio()),
             practice: crate::practice::Practice::new(rate),
             practice_switch: None,
+            release_preview: None,
+            preview_filter: crate::release_preview::Filter::default(),
             out_pos: 0,
             pending_mix: None,
             device_callback_mix: false,
@@ -2846,6 +2851,11 @@ impl Engine {
     /// Pitch-preserving practice speed and key shift for live playback (never affects plain exports).
     pub fn set_practice(&mut self, switch: std::sync::Arc<crate::practice::Switch>) {
         self.practice_switch = Some(switch);
+    }
+
+    /// Release streaming preview (gain, ceiling, mono, small speaker) on live playback; exports ignore it.
+    pub fn set_release_preview(&mut self, switch: std::sync::Arc<crate::release_preview::Switch>) {
+        self.release_preview = Some(switch);
     }
 
     /// Ticks of the count-in left to render (0: none, or over).
@@ -3867,6 +3877,8 @@ impl Engine {
 
         self.varispeed = std::mem::take(&mut old.varispeed);
         self.practice_switch = self.practice_switch.take().or_else(|| old.practice_switch.take());
+        self.release_preview = self.release_preview.take().or_else(|| old.release_preview.take());
+        self.preview_filter = std::mem::take(&mut old.preview_filter);
         if old.practice.rate() == self.rate {
             std::mem::swap(&mut self.practice, &mut old.practice);
         }

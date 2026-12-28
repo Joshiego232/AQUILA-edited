@@ -903,12 +903,34 @@ pub fn act(app: &mut App, a: RelAct) {
             app.invalidate();
         }
     }
+    sync_preview(&app.state);
 }
 
 /// Estimated preview gain for the analysed audio under the current preview settings.
 pub fn estimate(s: &State) -> Option<os_release::preview::PreviewEstimate> {
     let a = s.release.analysis.as_ref()?;
     Some(os_release::preview::estimate(a.integrated_lufs, a.true_peak_db, s.release.preview.target_lufs, s.release.preview.ceiling_dbtp))
+}
+
+/// The one live-preview switch every playback engine reads (`transport` sets it on its engines).
+pub fn preview_switch() -> std::sync::Arc<os_engine::release_preview::Switch> {
+    static SWITCH: std::sync::OnceLock<std::sync::Arc<os_engine::release_preview::Switch>> = std::sync::OnceLock::new();
+    SWITCH.get_or_init(|| std::sync::Arc::new(os_engine::release_preview::Switch::default())).clone()
+}
+
+/// Pushes the Release preview settings into the live switch: normalized gain (estimate) and ceiling only when
+/// Normalized is on, mono and small speaker whenever they are on. The song and the export path are never changed.
+pub fn sync_preview(s: &State) {
+    let p = &s.release.preview;
+    let (gain, ceiling) = if p.normalized {
+        match estimate(s) {
+            Some(e) => (e.effective_gain_db as f32, p.ceiling_dbtp as f32),
+            None => (0.0, 0.0),
+        }
+    } else {
+        (0.0, 0.0)
+    };
+    preview_switch().set(gain, ceiling, p.mono, p.small_speaker);
 }
 
 /// Follows Release's background workers (analysis and package writing). Called from `App::tick`.
@@ -939,6 +961,7 @@ pub fn tick(app: &mut App) {
                     }
                     Err(e) => app.state.message = Some(format!("Analysis failed: {e}")),
                 }
+                sync_preview(&app.state);
                 app.invalidate();
             }
             Done::Package(result) => {
@@ -1090,6 +1113,96 @@ mod tests {
         }
         act(&mut app, RelAct::Close);
         assert!(!app.state.release.open);
+    }
+
+    struct Tone { l: f32, r: f32 }
+    impl os_engine::engine::MixerInput for Tone {
+        fn render(&mut self, _: u32, tracks: &mut [Vec<f32>]) {
+            for i in (0..tracks[1].len()).step_by(2) {
+                tracks[1][i] = self.l;
+                tracks[1][i + 1] = self.r;
+            }
+        }
+    }
+
+    fn play_buffers(switch: Option<&std::sync::Arc<os_engine::release_preview::Switch>>, frames: usize) -> Vec<f32> {
+        let mut p = crate::app::test_project();
+        p.channels.clear();
+        let mut lib = os_engine::SampleLibrary::default();
+        let mut e = os_engine::Engine::new(&p, &mut lib, 48_000, os_engine::PlayMode::Song);
+        if let Some(sw) = switch { e.set_release_preview(sw.clone()); }
+        e.clear_schedule();
+        e.set_awake(true);
+        e.set_mixer_input(Box::new(Tone { l: 0.2, r: 0.05 }));
+        let mut out = vec![0.0f32; frames * 2];
+        e.process(&mut out);
+        out
+    }
+
+    #[test]
+    fn preview_is_heard_on_playback_and_exports_stay_as_the_master() {
+        use os_engine::release_preview::Switch;
+        let plain = play_buffers(None, 4096);
+        assert!(plain.chunks_exact(2).any(|f| f[0].abs() > 0.01), "the test tone is heard");
+        // Mono fold-down: left and right become equal in playback.
+        let mono = std::sync::Arc::new(Switch::default());
+        mono.set(0.0, 0.0, true, false);
+        let heard = play_buffers(Some(&mono), 4096);
+        for (a, b) in heard.chunks_exact(2).zip(plain.chunks_exact(2)) {
+            assert!((a[0] - a[1]).abs() < 1e-5, "mono playback is equal in both channels");
+            assert!((a[0] - 0.5 * (b[0] + b[1])).abs() < 1e-4, "mono is the fold-down of the master");
+        }
+        // Normalized gain: +6.02 dB doubles the playback level.
+        let gain = std::sync::Arc::new(Switch::default());
+        gain.set(6.0206, 0.0, false, false);
+        let loud = play_buffers(Some(&gain), 4096);
+        let (i, a) = plain.iter().enumerate().skip(200).find(|(_, v)| v.abs() > 0.01).unwrap();
+        assert!((loud[i] / a - 2.0).abs() < 0.05, "preview gain is heard: {} vs {a}", loud[i]);
+        // Small speaker filters the playback signal.
+        let small = std::sync::Arc::new(Switch::default());
+        small.set(0.0, 0.0, false, true);
+        let filtered = play_buffers(Some(&small), 4096);
+        let diff: f32 = filtered.iter().zip(&plain).map(|(x, y)| (x - y).abs()).sum();
+        assert!(diff > 1.0, "small speaker changes what is heard");
+
+        // The export path ignores the switch: render_ticks sets exporting, so the rendered master is identical.
+        let make = |sw: Option<&std::sync::Arc<Switch>>| {
+            let mut p = crate::app::test_project();
+            p.channels.clear();
+            p.patterns[0].notes.clear();
+            if p.arrangements.is_empty() {
+                p.arrangements.push(os_flp::project::default_arrangement());
+            }
+            p.arrangements[0].clips.push(Clip::new(0, 96, 0, ClipSource::Pattern(1)));
+            let before = p.clone();
+            let mut lib = os_engine::SampleLibrary::default();
+            let mut e = os_engine::Engine::new(&p, &mut lib, 48_000, os_engine::PlayMode::Song);
+            if let Some(sw) = sw { e.set_release_preview(sw.clone()); }
+            e.set_mixer_input(Box::new(Tone { l: 0.2, r: 0.05 }));
+            let mut out = Vec::new();
+            e.render_ticks(1, &mut out);
+            assert_eq!(p, before, "rendering does not change the project");
+            out
+        };
+        let all_on = std::sync::Arc::new(Switch::default());
+        all_on.set(-6.0, -3.0, true, true);
+        let exported = make(None);
+        let with_switch = make(Some(&all_on));
+        assert!(!exported.is_empty());
+        assert_eq!(exported, with_switch, "the export is the master, unchanged by preview");
+
+        // The Release actions drive the live switch; never the project.
+        let mut app = test_app();
+        let project = app.state.project.clone();
+        act(&mut app, RelAct::Normalize(true));
+        act(&mut app, RelAct::Mono);
+        act(&mut app, RelAct::Small);
+        assert!(preview_switch().mono() && preview_switch().small_speaker());
+        assert_eq!(app.state.project, project, "preview settings never change the master");
+        act(&mut app, RelAct::Normalize(false));
+        act(&mut app, RelAct::Mono);
+        act(&mut app, RelAct::Small);
+        assert!(preview_switch().is_neutral(), "all previews off leaves playback untouched");
     }
 
     #[test]
