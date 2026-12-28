@@ -260,24 +260,43 @@ pub fn paint(ui: &mut Ui, s: &State, _f: &FrameInfo) {
             line(ui, x, &mut y, content_w, t, t.text_dim, &format!("Last validation: {}", if r.qc.is_empty() { "not run".into() } else { format!("{} notes", r.qc.len()) }));
         }
         RelTab::Artwork => {
-            if button(ui, Rect::new(x, y, 160.0, 26.0), "Find artwork", Action::Release(RelAct::FindArtwork), false, "Look for cover.png/jpg in the project's data folder") {}
-            y += 34.0;
+            if button(ui, Rect::new(x, y, 160.0, 26.0), "Choose artwork...", Action::Release(RelAct::FindArtwork), false, "Pick a PNG or JPEG artwork file") {}
+            y += 32.0;
+            if r.artwork_busy {
+                line(ui, x, &mut y, content_w, t, t.accent, "Artwork job running on a worker thread...");
+            }
             if let Some(a) = &r.artwork {
                 line(ui, x, &mut y, content_w, t, t.text, &format!("{}   {}×{} px   {:.2}:1   {} {}-bit   {} bytes", r.artwork_path.clone().unwrap_or_default(), a.width, a.height, a.aspect_ratio(), a.color_space, a.bits_per_channel.unwrap_or(8), a.bytes));
-                line(ui, x, &mut y, content_w, t, t.text_dim, &format!("Square crop: {}×{}   Recommended export: {}×{}", a.square(), a.square(), a.recommended_export(), a.recommended_export()));
+                let size = rel::ARTWORK_SIZES[r.artwork_size_idx.min(rel::ARTWORK_SIZES.len() - 1)];
+                let bx = x;
+                button(ui, Rect::new(bx, y, 180.0, 26.0), &format!("Export size: {size}×{size}"), Action::Release(RelAct::CycleArtworkSize), false, "Click to change the square export size (3000/2048/1400/1024/600)");
+                button(ui, Rect::new(bx + 186.0, y, 34.0, 26.0), "−", Action::Release(RelAct::ArtworkQuality(-1)), false, "Lower JPEG quality by 5");
+                button(ui, Rect::new(bx + 224.0, y, 90.0, 26.0), &format!("Q {}", r.artwork_quality), Action::Release(RelAct::ArtworkQuality(0)), false, "JPEG quality");
+                button(ui, Rect::new(bx + 318.0, y, 34.0, 26.0), "+", Action::Release(RelAct::ArtworkQuality(1)), false, "Raise JPEG quality by 5");
+                button(ui, Rect::new(bx + 360.0, y, 110.0, 26.0), "Export PNG", Action::Release(RelAct::ExportArtwork(0)), false, "Write a square PNG at the chosen size");
+                button(ui, Rect::new(bx + 476.0, y, 110.0, 26.0), "Export JPEG", Action::Release(RelAct::ExportArtwork(1)), false, "Write a square JPEG at the chosen size and quality");
+                y += 32.0;
                 let warns = a.warnings();
                 if warns.is_empty() { line(ui, x, &mut y, content_w, t, t.text_dim, "Resolution, aspect ratio and color space look suitable."); }
                 for w in warns { line(ui, x, &mut y, content_w, t, t.accent, &format!("• {w}")); }
-                // Preview box.
-                let card = Rect::new(x, y + 8.0, 180.0, 180.0);
+                for e in r.artwork_exports.iter().rev().take(4) {
+                    line(ui, x, &mut y, content_w, t, t.text_dim, &format!("Exported: {e}"));
+                }
+                // Preview box beside the release metadata.
+                let card = Rect::new(x, panel.bottom() - 214.0, 170.0, 170.0);
                 ui.c.fill_rect(card, t.window_body.shade(-0.2));
                 ui.c.stroke_rrect(card, 4.0, 1.0, t.window_border);
-                ui.c.text_center(fnt(12.0), card, t.text_dim, &format!("{}×{}", a.width, a.height));
-                line(ui, x + 196.0, &mut y, content_w - 196.0, t, t.text_dim, &format!("Preview alongside metadata:\n{} — {}\n{}", r.metadata.artist.trim().if_empty("Artist"), r.metadata.title.trim().if_empty("Title"), r.metadata.release_title));
-                line(ui, x + 196.0, &mut y, content_w - 196.0, t, t.text_dim, "JPEG and PNG export at configurable dimensions (3000/2048/1400/1024/600) with quality settings; square crop.");
+                ui.c.text_center(fnt(12.0), card, t.text_dim, &format!("{}×{} -> {size}×{size}", a.width, a.height));
+                let mx = x + 186.0;
+                let mut my = panel.bottom() - 214.0;
+                line(ui, mx, &mut my, content_w - 186.0, t, t.text, &format!("{} — {}", r.metadata.artist.trim().if_empty("Artist"), r.metadata.title.trim().if_empty("Title")));
+                line(ui, mx, &mut my, content_w - 186.0, t, t.text_dim, &format!("Release: {}", r.metadata.release_title.trim().if_empty("—")));
+                line(ui, mx, &mut my, content_w - 186.0, t, t.text_dim, &format!("Version: {}   Label: {}", r.metadata.version.trim().if_empty("—"), r.metadata.label.trim().if_empty("—")));
+                line(ui, mx, &mut my, content_w - 186.0, t, t.text_dim, &format!("Release date: {}", r.metadata.release_date.trim().if_empty("—")));
+                line(ui, mx, &mut my, content_w - 186.0, t, t.text_dim, "Square centre crop and bilinear resize; PNG and JPEG export on a worker thread.");
             } else {
-                line(ui, x, &mut y, content_w, t, t.text_dim, "Import a PNG or JPEG cover. The panel inspects resolution, aspect ratio and color space and checks release requirements.");
-                line(ui, x, &mut y, content_w, t, t.text_dim, "Square crop, configurable export dimensions, JPEG/PNG export and preview alongside release metadata.");
+                line(ui, x, &mut y, content_w, t, t.text_dim, "Choose a PNG or JPEG cover file. The panel inspects resolution, aspect ratio and color space and checks release requirements.");
+                line(ui, x, &mut y, content_w, t, t.text_dim, "Square centre crop, configurable export dimensions (3000/2048/1400/1024/600), JPEG quality, PNG/JPEG export and preview alongside release metadata.");
             }
         }
         RelTab::Package => {

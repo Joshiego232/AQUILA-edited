@@ -3653,6 +3653,9 @@ impl App {
             Then::ReleasePackageDir => {
                 if let Some(p) = file { crate::release::set_package_parent(self, p); }
             }
+            Then::ReleaseArtwork => {
+                if let Some(p) = file { crate::release::artwork_chosen(self, p); }
+            }
             Then::FactoryFolder => {
                 if let Some(p) = file {
                     self.set_factory_folder(Some(p));

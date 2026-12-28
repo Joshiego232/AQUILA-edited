@@ -201,6 +201,8 @@ pub enum Then {
     ReleaseAnalysisFile,
     /// Release: the folder the release package goes into (`crate::release`).
     ReleasePackageDir,
+    /// Release: the artwork file picked (`crate::release`).
+    ReleaseArtwork,
     /// "Confirm save as" over the Export form: Yes renders over the files there (`App::export_replace`).
     ExportReplace,
     /// "Confirm save as" for Export all playlist track groups into this folder: Yes renders over the files there.

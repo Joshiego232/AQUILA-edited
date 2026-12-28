@@ -43,8 +43,14 @@ pub enum RelAct {
     ValidateLyrics,
     FindArtwork,
     LoadArtwork(String),
+    CycleArtworkSize,
+    ArtworkQuality(i8),
+    ExportArtwork(u8),
     OpenProjectInfo,
 }
+
+/// Configurable square artwork export sizes.
+pub const ARTWORK_SIZES: [u32; 5] = [3000, 2048, 1400, 1024, 600];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RelTab {
@@ -95,6 +101,8 @@ pub struct Task {
 pub enum Done {
     Analysis { source: String, result: Result<os_release::Analysis, String> },
     Package(Result<PackageDone, String>),
+    Artwork { source: String, result: Result<(os_release::ArtworkInfo, Vec<u8>), String> },
+    ArtworkExport(Result<String, String>),
 }
 
 pub struct PackageDone {
@@ -127,6 +135,10 @@ pub struct ReleaseUi {
     pub artwork: Option<os_release::ArtworkInfo>,
     pub artwork_path: Option<String>,
     pub artwork_bytes: Vec<u8>,
+    pub artwork_busy: bool,
+    pub artwork_size_idx: usize,
+    pub artwork_quality: u8,
+    pub artwork_exports: Vec<String>,
     pub package_dir: Option<String>,
     pub package_parent: Option<String>,
     pub package_busy: bool,
@@ -159,6 +171,10 @@ impl Default for ReleaseUi {
             artwork: None,
             artwork_path: None,
             artwork_bytes: Vec::new(),
+            artwork_busy: false,
+            artwork_size_idx: 2,
+            artwork_quality: 90,
+            artwork_exports: Vec::new(),
             package_dir: None,
             package_parent: None,
             package_busy: false,
@@ -663,41 +679,106 @@ fn choose_package_dir(app: &mut App) {
 }
 
 fn find_artwork(app: &mut App) {
-    let dir = crate::data_folder::folder(&app.state).unwrap_or_else(|| crate::track_rec::folder(&app.state));
-    let mut found: Option<PathBuf> = None;
-    if let Ok(rd) = std::fs::read_dir(&dir) {
-        for e in rd.flatten() {
-            let p = e.path();
-            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
-            if name.contains("cover") || name.contains("artwork") || name.contains("folder") || name.ends_with(".png") || name.ends_with(".jpg") || name.ends_with(".jpeg") {
-                if p.is_file() {
-                    found = Some(p);
-                    break;
-                }
-            }
-        }
-    }
-    if let Some(p) = found {
-        load_artwork(app, &p);
-    } else {
-        app.state.message = Some(format!("No artwork found in {}. Put cover.png or cover.jpg there (only the project's data folder is scanned).", dir.display()));
+    use crate::filedlg::{FileDlg, Mode};
+    let start = crate::data_folder::folder(&app.state).unwrap_or_else(|| crate::track_rec::folder(&app.state));
+    let dlg = FileDlg::new(Mode::Open, "Choose artwork (PNG or JPEG)", "release-artwork", crate::dialog::Then::ReleaseArtwork)
+        .filter("PNG or JPEG image", &["png", "jpg", "jpeg"])
+        .start((start.is_dir()).then_some(start).as_deref());
+    app.file_dialog(dlg);
+}
+
+/// The artwork file the user picked (`Then::ReleaseArtwork`): read and inspect it on a worker thread.
+pub fn artwork_chosen(app: &mut App, path: PathBuf) {
+    if app.state.release.artwork_busy {
+        app.state.message = Some("Release: an artwork job is already running".into());
         app.invalidate();
+        return;
     }
+    let source = path.display().to_string();
+    app.state.release.artwork_busy = true;
+    app.state.message = Some(format!("Reading artwork {source}..."));
+    spawn_worker(app, move || {
+        let result = match std::fs::read(&path) {
+            Ok(bytes) => match os_release::inspect_artwork(&bytes) {
+                Ok(info) => Ok((info, bytes)),
+                Err(e) => Err(format!("{}: {e}", path.display())),
+            },
+            Err(e) => Err(format!("Could not read {}: {e}", path.display())),
+        };
+        Done::Artwork { source, result }
+    });
+    app.invalidate();
 }
 
 fn load_artwork(app: &mut App, path: &Path) {
-    match std::fs::read(path) {
-        Ok(bytes) => match os_release::inspect_artwork(&bytes) {
-            Ok(info) => {
-                app.state.release.artwork = Some(info.clone());
-                app.state.release.artwork_path = Some(path.display().to_string());
-                app.state.release.artwork_bytes = bytes;
-                app.state.message = Some(format!("Artwork {}×{} ({}){}", info.width, info.height, info.color_space, if info.is_square() { "" } else { " — not square; crop before release" }));
-            }
-            Err(e) => app.state.message = Some(format!("{}: {e}", path.display())),
-        },
-        Err(e) => app.state.message = Some(format!("Could not read {}: {e}", path.display())),
+    artwork_chosen(app, path.to_path_buf());
+}
+
+fn cycle_artwork_size(app: &mut App) {
+    let r = &mut app.state.release;
+    r.artwork_size_idx = (r.artwork_size_idx + 1) % ARTWORK_SIZES.len();
+    app.state.message = Some(format!("Artwork export size: {s}x{s} (square crop, centre)", s = ARTWORK_SIZES[r.artwork_size_idx]));
+    app.invalidate();
+}
+
+fn artwork_quality(app: &mut App, delta: i8) {
+    let r = &mut app.state.release;
+    r.artwork_quality = (i16::from(r.artwork_quality) + i16::from(delta) * 5).clamp(20, 100) as u8;
+    app.state.message = Some(format!("Artwork JPEG quality: {}", r.artwork_quality));
+    app.invalidate();
+}
+
+fn export_artwork(app: &mut App, format: u8) {
+    if app.state.release.artwork_busy {
+        app.state.message = Some("Release: an artwork job is already running".into());
+        app.invalidate();
+        return;
     }
+    if app.state.release.artwork_bytes.is_empty() {
+        app.state.message = Some("Release: choose an artwork file first".into());
+        app.invalidate();
+        return;
+    }
+    let s = &app.state;
+    let size = ARTWORK_SIZES[s.release.artwork_size_idx.min(ARTWORK_SIZES.len() - 1)];
+    let quality = s.release.artwork_quality;
+    let bytes = s.release.artwork_bytes.clone();
+    let stem = s.release.artwork_path.as_ref().and_then(|p| Path::new(p).file_stem()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "cover".into());
+    let dir = base_dir(s).join("Artwork");
+    let ext = if format == 1 { "jpg" } else { "png" };
+    let safe = crate::playlist::file_safe(&stem);
+    let path = dir.join(format!("{safe} - {size}.{ext}"));
+    let label = if format == 1 { "JPEG" } else { "PNG" };
+    app.state.release.artwork_busy = true;
+    app.state.message = Some(format!("Exporting artwork {label} {size}×{size} on a worker thread..."));
+    spawn_worker(app, move || {
+        let result = (|| -> Result<String, String> {
+            let (w, h, px) = crate::wallpaper::decode(&bytes).ok_or("Artwork could not be decoded (PNG or JPEG)")?;
+            let mut rgb = Vec::with_capacity(w * h * 3);
+            for p in &px {
+                rgb.push((p >> 16) as u8);
+                rgb.push((p >> 8) as u8);
+                rgb.push(*p as u8);
+            }
+            let resized = os_release::artwork::square_crop_resize(w as u32, h as u32, &rgb, size)?;
+            std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            if format == 1 {
+                let jpeg = os_release::artwork::encode_jpeg(size, size, &resized, quality)?;
+                std::fs::write(&path, jpeg).map_err(|e| format!("{}: {e}", path.display()))?;
+            } else {
+                let mut rgba = Vec::with_capacity((size as usize) * (size as usize) * 4);
+                for c in resized.chunks_exact(3) {
+                    rgba.extend_from_slice(&[c[0], c[1], c[2], 255]);
+                }
+                let isize_ = tiny_skia::IntSize::from_wh(size, size).ok_or("Invalid artwork size")?;
+                let pm = tiny_skia::Pixmap::from_vec(rgba, isize_).ok_or("Could not build the artwork image")?;
+                let png = pm.encode_png().map_err(|e| format!("PNG encode: {e}"))?;
+                std::fs::write(&path, png).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+            Ok(path.display().to_string())
+        })();
+        Done::ArtworkExport(result)
+    });
     app.invalidate();
 }
 
@@ -946,6 +1027,9 @@ pub fn act(app: &mut App, a: RelAct) {
             let p = PathBuf::from(path);
             load_artwork(app, &p);
         }
+        RelAct::CycleArtworkSize => cycle_artwork_size(app),
+        RelAct::ArtworkQuality(delta) => artwork_quality(app, delta),
+        RelAct::ExportArtwork(format) => export_artwork(app, format),
         RelAct::OpenProjectInfo => {
             app.state.release.open = false;
             app.act(Action::Settings(crate::views::settings::SAct::Number("release")));
@@ -1011,6 +1095,33 @@ pub fn tick(app: &mut App) {
                     Err(e) => app.state.message = Some(format!("Analysis failed: {e}")),
                 }
                 sync_preview(&app.state);
+                app.invalidate();
+            }
+            Done::Artwork { source, result } => {
+                app.state.release.artwork_busy = false;
+                match result {
+                    Ok((info, bytes)) => {
+                        let msg = format!("Artwork {}×{} ({}){}", info.width, info.height, info.color_space, if info.is_square() { "" } else { " — not square; square crop on export" });
+                        app.state.release.artwork = Some(info);
+                        app.state.release.artwork_path = Some(source);
+                        app.state.release.artwork_bytes = bytes;
+                        app.state.message = Some(msg);
+                    }
+                    Err(e) => app.state.message = Some(e),
+                }
+                app.invalidate();
+            }
+            Done::ArtworkExport(result) => {
+                app.state.release.artwork_busy = false;
+                match result {
+                    Ok(path) => {
+                        if !app.state.release.artwork_exports.contains(&path) {
+                            app.state.release.artwork_exports.push(path.clone());
+                        }
+                        app.state.message = Some(format!("Artwork exported: {path}"));
+                    }
+                    Err(e) => app.state.message = Some(format!("Artwork export failed: {e}")),
+                }
                 app.invalidate();
             }
             Done::Package(result) => {
@@ -1174,7 +1285,7 @@ mod tests {
 
     fn finish_release(app: &mut App) {
         let t0 = std::time::Instant::now();
-        while app.export.is_some() || app.state.release.rendering || app.state.release.analysis_pending || app.state.release.package_busy || !app.release_workers.is_empty() {
+        while app.export.is_some() || app.state.release.rendering || app.state.release.analysis_pending || app.state.release.package_busy || app.state.release.artwork_busy || !app.release_workers.is_empty() {
             assert!(t0.elapsed().as_secs() < 120, "Release render did not finish: {:?}", app.state.message);
             app.export_tick();
             tick(app);
@@ -1349,6 +1460,53 @@ mod tests {
         let _ = crate::history::redo(&mut app.state);
         tick(&mut app);
         assert_eq!(app.state.release.metadata.get("artist"), "val0", "redo returns the metadata");
+    }
+
+    #[test]
+    fn artwork_is_picked_square_cropped_and_exported_as_png_and_jpeg() {
+        let mut app = test_app();
+        let dir = std::env::temp_dir().join(format!("aquila-release-art-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut pm = tiny_skia::Pixmap::new(200, 100).unwrap();
+        pm.fill(tiny_skia::Color::from_rgba8(20, 180, 40, 255));
+        let src = dir.join("cover.png");
+        std::fs::write(&src, pm.encode_png().unwrap()).unwrap();
+        app.dialog_done(crate::dialog::Then::ReleaseArtwork, crate::dialog::Reply::File(Some(src.clone())));
+        finish_release(&mut app);
+        let info = app.state.release.artwork.clone().expect("artwork loaded on worker");
+        assert_eq!((info.width, info.height, info.is_square()), (200, 100, false));
+        while ARTWORK_SIZES[app.state.release.artwork_size_idx] != 600 {
+            act(&mut app, RelAct::CycleArtworkSize);
+        }
+        act(&mut app, RelAct::ExportArtwork(0));
+        finish_release(&mut app);
+        let png = PathBuf::from(app.state.release.artwork_exports.last().cloned().expect("png exported"));
+        let pi = os_release::inspect_artwork(&std::fs::read(&png).unwrap()).unwrap();
+        assert_eq!((pi.format.as_str(), pi.width, pi.height), ("PNG", 600, 600));
+        let (w, h, px) = crate::wallpaper::decode(&std::fs::read(&png).unwrap()).unwrap();
+        assert_eq!((w, h), (600, 600));
+        let c = px[300 * 600 + 300];
+        assert!(((c >> 16) & 255) as i32 - 20 < 8 && (((c >> 8) & 255) as i32 - 180).abs() < 8 && (c & 255) as i32 - 40 < 8, "cropped pixels keep the artwork colour");
+        act(&mut app, RelAct::ExportArtwork(1));
+        finish_release(&mut app);
+        let jpg = PathBuf::from(app.state.release.artwork_exports.last().cloned().expect("jpeg exported"));
+        let high_bytes = std::fs::read(&jpg).unwrap();
+        let ji = os_release::inspect_artwork(&high_bytes).unwrap();
+        assert_eq!((ji.format.as_str(), ji.width, ji.height), ("JPEG", 600, 600));
+        let (w, h, _) = crate::wallpaper::decode(&high_bytes).expect("JPEG decodes");
+        assert_eq!((w, h), (600, 600));
+        // Lower JPEG quality makes a smaller file.
+        for _ in 0..14 {
+            act(&mut app, RelAct::ArtworkQuality(-1));
+        }
+        assert_eq!(app.state.release.artwork_quality, 20);
+        act(&mut app, RelAct::ExportArtwork(1));
+        finish_release(&mut app);
+        let low_bytes = std::fs::read(&jpg).unwrap();
+        assert!(low_bytes.len() < high_bytes.len(), "quality setting changes the JPEG: {} vs {}", low_bytes.len(), high_bytes.len());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(base_dir(&app.state));
     }
 
     #[test]
