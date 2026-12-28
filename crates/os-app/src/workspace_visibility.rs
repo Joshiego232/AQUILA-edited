@@ -495,6 +495,7 @@ pub(crate) const GROUPS: &[(&str, &[(&str, &str)])] = &[
 pub(crate) const RESET: &str = "Restore default visibility";
 
 const DEFAULT_HIDDEN: &[&str] = &[
+    crate::views::rack::PITCH_VISIBILITY,
     crate::mixer::CONSOLE_INSPECTOR,
     crate::playlist_controls::VALUE_LABELS,
     crate::views::piano::PITCH_LABELS_VISIBILITY,
@@ -510,8 +511,12 @@ const DEFAULT_HIDDEN: &[&str] = &[
     crate::playlist::TRACK_LOCK_VISIBILITY,
 ];
 
+/// Whether a new profile shows what `key` stands for.
+pub(crate) fn ships_shown(key: &str) -> bool { !DEFAULT_HIDDEN.contains(&key) }
+
+/// The same, but tests have the rack's pitch controls, which they were written with.
 pub(crate) fn default_shown(key: &str) -> bool {
-    !DEFAULT_HIDDEN.contains(&key) && (cfg!(test) || key != crate::views::rack::PITCH_VISIBILITY)
+    ships_shown(key) || cfg!(test) && key == crate::views::rack::PITCH_VISIBILITY
 }
 
 pub(crate) fn shown(key: &str) -> bool {
