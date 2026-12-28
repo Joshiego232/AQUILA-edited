@@ -51,6 +51,8 @@ pub enum Act {
     Input(u8),
     /// Where the voice comes out: with the song (0), or on one of `voice_out::places`.
     Out(u8),
+    /// Toggles the 32-frame karaoke buffer target.
+    LowLatency,
     /// Measures the round-trip delay with a quiet sweep.
     Measure,
     /// The words: their menu, from the clipboard, from a file, into a file, gone.
@@ -147,11 +149,19 @@ const ECHOES: [f32; 3] = [0.0, 0.42, 0.75];
 const SINGERS: [f64; 3] = [0.0, 0.42, 0.8];
 /// Buffers while somebody sings: as short as a computer of today plays without a break.
 const BLOCK: u32 = 128;
+/// Target buffer when Super low latency is switched on.
+const SUPER_LOW_BLOCK: u32 = 32;
 
 /// The microphone that was picked on the stage, by name.
 const PICKED: &str = "karaoke_microphone";
 /// The output of its own that the voice was given there, by name; none: it is with the song.
 const OUT: &str = "karaoke_voice_output";
+/// Whether the karaoke requests 32-frame buffers.
+const LOW_LATENCY: &str = "karaoke_low_latency";
+
+fn low_latency_pref() -> bool { crate::prefs::text(LOW_LATENCY).is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")) }
+fn set_low_latency_pref(on: bool) { crate::prefs::set_text(LOW_LATENCY, if on { "1" } else { "0" }); }
+fn wanted_block() -> u32 { if low_latency_pref() { SUPER_LOW_BLOCK } else { BLOCK } }
 
 /// `OPEN`'s name everywhere: the card of a new song, the function search.
 pub(crate) const NAME: &str = "Karaoke with Autotune";
@@ -200,6 +210,7 @@ pub(crate) fn act(app: &mut App, act: Act) {
             if let Some(input) = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone()) { let_out(app, &input); }
             sound(app);
         }
+        Act::LowLatency => toggle_low_latency(app),
         Act::Measure => measure(app),
         Act::Words => words_menu(app),
         Act::Paste => {
@@ -451,7 +462,7 @@ fn listen_to(app: &mut App, input: crate::capture::Input) {
     if app.audio_rec.is_some() { return; }
     crate::capture::set_last_input(&input);
     app.on_stage = true;
-    if crate::audio_cfg::short(Some(BLOCK)) { app.transport.reopen(); }
+    if crate::audio_cfg::short(Some(wanted_block())) { app.transport.reopen(); }
     if let Some(stage) = stage(app) { (stage.microphone, stage.stream) = (Some(input.clone()), None); }
     if let Some(insert) = app.state.stage.as_ref().and_then(|stage| stage.insert) {
         arm(app, insert, &input);
@@ -621,15 +632,34 @@ fn microphones(app: &mut App) {
     } else {
         items.push(PItem::sep());
     }
+    items.push(PItem::new("Super low latency", Cmd::Press(Box::new(Action::Stage(Act::LowLatency)))).mark(crate::playlist::Mark::Check(low_latency_pref())));
     items.push(PItem::new("Measure the delay", Cmd::Press(Box::new(Action::Stage(Act::Measure)))));
     app.state.playlist.popup = Some(Popup { x: at.0, y: at.1, items, sub: None, scroll: [0; 2], cascade: Vec::new() });
+}
+
+fn toggle_low_latency(app: &mut App) {
+    let on = !low_latency_pref();
+    set_low_latency_pref(on);
+    if !app.on_stage { return; }
+    let target = wanted_block();
+    if crate::audio_cfg::short(Some(target)) { app.transport.reopen(); }
+    if let Some(input) = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone()) {
+        if app.state.stage.as_ref().is_some_and(|stage| stage.insert.is_none()) && !input.asio && !crate::transport::is_headless() {
+            if let Some(stage) = stage(app) { stage.stream = None; }
+            match crate::capture::open_input(&input.device) {
+                Ok(stream) => { if let Some(stage) = stage(app) { stage.stream = Some(stream); } }
+                Err(reason) => say(app, reason),
+            }
+        }
+        let_out(app, &input);
+    }
 }
 
 fn measure_key(s: &State) -> Option<MeasureKey> {
     let stage = s.stage.as_ref()?;
     let mic = stage.microphone.as_ref()?.device.clone();
     let out_place = stage.out.as_ref().map(|out| out.place.clone());
-    let block = crate::audio_cfg::AudioCfg::current().buffer.unwrap_or(BLOCK);
+    let block = crate::audio_cfg::AudioCfg::current().buffer.unwrap_or(wanted_block());
     Some((stage.output.0.clone(), out_place, mic, block))
 }
 

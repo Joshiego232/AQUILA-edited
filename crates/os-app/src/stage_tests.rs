@@ -571,3 +571,32 @@ fn measure_delay_menu_replaces_estimate_and_expires_when_route_changes() {
     assert!(app.state.stage.as_ref().unwrap().measured.is_none());
     assert!(live_voice::voice().measured_delay().is_none());
 }
+
+#[test]
+fn super_low_latency_toggles_32_frame_target_and_persists() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    set_low_latency_pref(false);
+    let (mut app, mut canvas) = studio();
+    app.act(Action::Stage(Act::Open));
+    app.act(Action::Stage(Act::Alone));
+    assert_eq!(crate::audio_cfg::AudioCfg::current().buffer, Some(128));
+    app.paint(&mut canvas, None);
+    let mic = there(&app, Act::Microphone).expect("microphone pill");
+    app.mouse_move(mic.cx(), mic.cy());
+    app.mouse_down();
+    app.mouse_up();
+    let popup = app.state.playlist.popup.take().expect("microphone menu");
+    let labels: Vec<&str> = popup.items.iter().map(|item| item.label.as_ref()).collect();
+    let low_idx = labels.iter().position(|&l| l == "Super low latency").expect("Super low latency item");
+    let meas_idx = labels.iter().position(|&l| l == "Measure the delay").expect("Measure the delay item");
+    assert!(low_idx < meas_idx, "Super low latency sits above Measure the delay: {labels:?}");
+    app.act(Action::Stage(Act::LowLatency));
+    assert!(low_latency_pref());
+    assert_eq!(crate::audio_cfg::AudioCfg::current().buffer, Some(32));
+    app.act(Action::Stage(Act::LowLatency));
+    assert!(!low_latency_pref());
+    assert_eq!(crate::audio_cfg::AudioCfg::current().buffer, Some(128));
+    app.act(Action::Stage(Act::Open));
+    tick(&mut app);
+    set_low_latency_pref(false);
+}

@@ -713,6 +713,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn delay_at_32_frames_with_autotune_is_under_4_8_ms() {
+        let voice = LiveVoice::new();
+        voice.start(&input(), RATE, Sound { tune: 1.0, echo: 0.0, level: 0.8, ..Sound::default() });
+        let mut seed = 7;
+        let _out = device(&voice, 32, 48_000, |n, _| 0.0004 * noise(&mut seed) + if (24_000..24_020).contains(&n) { 0.5 } else { 0.0 });
+        let ms = voice.told().delay * 1000.0;
+        assert!(ms > 0.0 && ms < 4.8, "at 32 frames with autotune on: {ms:.2} ms");
+    }
+
     /// It is in one of the two, never in both: twice it would be a comb.
     #[test]
     fn a_voice_with_an_output_of_its_own_is_not_in_the_songs() {
