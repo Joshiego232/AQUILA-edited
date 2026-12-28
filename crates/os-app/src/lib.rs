@@ -250,6 +250,7 @@ mod vocal_studio;
 mod vocal_comp;
 mod vocal_voices;
 mod vocal_render;
+mod keep_awake;
 mod live;
 mod live_safety;
 mod live_mics;

@@ -628,3 +628,15 @@ fn three_holes_in_ten_seconds_raise_the_buffer_and_never_drop_back() {
     assert_eq!(effective_block(Some(&stage)), 128);
     set_low_latency_pref(false);
 }
+
+#[test]
+fn karaoke_keeps_the_screen_awake_until_closed() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _) = studio();
+    assert!(!crate::keep_awake::source_active(crate::keep_awake::Source::Karaoke));
+    app.act(Action::Stage(Act::Open));
+    assert!(crate::keep_awake::source_active(crate::keep_awake::Source::Karaoke) && crate::keep_awake::active());
+    app.act(Action::Stage(Act::Open));
+    tick(&mut app);
+    assert!(!crate::keep_awake::source_active(crate::keep_awake::Source::Karaoke));
+}

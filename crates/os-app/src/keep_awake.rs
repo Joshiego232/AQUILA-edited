@@ -1,0 +1,174 @@
+// Copyright (C) 2026 AQUILA contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+// This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
+
+//! Keeps the display and computer awake while Karaoke or Live is open, and restores normal sleep as soon as both close.
+
+use std::sync::Mutex;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Source {
+    Karaoke,
+    Live,
+}
+
+#[derive(Default)]
+struct State {
+    karaoke: bool,
+    live: bool,
+    hold: Option<PlatformHold>,
+}
+
+static STATE: Mutex<State> = Mutex::new(State { karaoke: false, live: false, hold: None });
+
+/// Updates whether `source` needs the display and computer kept awake.
+pub(crate) fn set(source: Source, on: bool) {
+    let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    match source {
+        Source::Karaoke => state.karaoke = on,
+        Source::Live => state.live = on,
+    }
+    let want = state.karaoke || state.live;
+    if want && state.hold.is_none() {
+        state.hold = PlatformHold::acquire();
+    } else if !want {
+        state.hold = None;
+    }
+}
+
+/// Whether `source` is currently requesting wakefulness.
+#[cfg(test)]
+pub(crate) fn source_active(source: Source) -> bool {
+    let state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    match source {
+        Source::Karaoke => state.karaoke,
+        Source::Live => state.live,
+    }
+}
+
+/// Whether the OS sleep-prevention assertion is currently held.
+#[cfg(test)]
+pub(crate) fn active() -> bool {
+    STATE.lock().unwrap_or_else(|e| e.into_inner()).hold.is_some()
+}
+
+#[cfg(target_os = "macos")]
+struct PlatformHold(objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>);
+
+// Apple documents the token returned by beginActivityWithOptions:reason: as safe to pass to endActivity: from any thread.
+#[cfg(target_os = "macos")]
+unsafe impl Send for PlatformHold {}
+
+#[cfg(target_os = "macos")]
+impl PlatformHold {
+    fn acquire() -> Option<Self> {
+        Self::acquire_reason("AQUILA stage")
+    }
+
+    fn acquire_reason(reason: &str) -> Option<Self> {
+        use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+        let options = NSActivityOptions::IdleDisplaySleepDisabled
+            | NSActivityOptions::UserInitiated
+            | NSActivityOptions::LatencyCritical;
+        let reason = NSString::from_str(reason);
+        let token = NSProcessInfo::processInfo().beginActivityWithOptions_reason(options, &reason);
+        Some(PlatformHold(token))
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for PlatformHold {
+    fn drop(&mut self) {
+        use objc2_foundation::NSProcessInfo;
+        unsafe { NSProcessInfo::processInfo().endActivity(&self.0); }
+    }
+}
+
+#[cfg(windows)]
+struct PlatformHold;
+
+#[cfg(windows)]
+impl PlatformHold {
+    fn acquire() -> Option<Self> {
+        use windows_sys::Win32::System::Power::{
+            ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+        };
+        let prev = unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED) };
+        (prev != 0).then_some(PlatformHold)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for PlatformHold {
+    fn drop(&mut self) {
+        use windows_sys::Win32::System::Power::{ES_CONTINUOUS, SetThreadExecutionState};
+        unsafe { SetThreadExecutionState(ES_CONTINUOUS); }
+    }
+}
+
+#[cfg(target_os = "linux")]
+struct PlatformHold {
+    stop: Option<std::sync::mpsc::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(target_os = "linux")]
+impl PlatformHold {
+    fn acquire() -> Option<Self> {
+        if crate::transport::is_headless() { return None; }
+        let (stop, rx) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::Builder::new().name("keep-awake".into()).spawn(move || {
+            let _ = async_io::block_on(async move {
+                use ashpd::desktop::inhibit::{InhibitFlags, InhibitProxy};
+                let proxy = InhibitProxy::new().await.ok()?;
+                let req = proxy.inhibit(None, InhibitFlags::Idle | InhibitFlags::Suspend, "AQUILA stage").await.ok()?;
+                while rx.try_recv().is_err() {
+                    async_io::Timer::after(std::time::Duration::from_millis(200)).await;
+                }
+                let _ = req.close().await;
+                Some(())
+            });
+        }).ok()?;
+        Some(PlatformHold { stop: Some(stop), thread: Some(thread) })
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for PlatformHold {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+struct PlatformHold;
+
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+impl PlatformHold {
+    fn acquire() -> Option<Self> { Some(PlatformHold) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_assertion_is_visible_in_pmset_and_clears_on_drop() {
+        let out = || {
+            let output = std::process::Command::new("pmset").args(["-g", "assertions"]).output().expect("pmset");
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        };
+        let hold = PlatformHold::acquire_reason("AQUILA stage test").expect("activity token");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let during = out();
+        assert!(during.contains("AQUILA stage test"), "expected AQUILA stage test assertion in:\n{during}");
+        drop(hold);
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let after = out();
+        assert!(!after.contains("AQUILA stage test"), "expected AQUILA stage test assertion cleared in:\n{after}");
+    }
+}

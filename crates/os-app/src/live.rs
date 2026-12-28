@@ -50,7 +50,7 @@ pub fn open(app: &mut App) {
     let r = &mut app.state.live;
     r.open = true;
     r.message.clear();
-
+    crate::keep_awake::set(crate::keep_awake::Source::Live, true);
 }
 
 fn setlist_dir(app: &App) -> std::path::PathBuf {
@@ -106,6 +106,7 @@ pub fn act(app: &mut App, a: LAct) {
         LAct::Close => {
             crate::live_pads::release(app);
             app.state.live.open = false;
+            crate::keep_awake::set(crate::keep_awake::Source::Live, false);
             if let Some(server) = &app.state.remote.server { server.live_mode(false); }
         }
         LAct::Fullscreen => app.state.live.fullscreen = !app.state.live.fullscreen,
@@ -156,11 +157,13 @@ mod tests {
     #[test] fn live_controls_and_emergency() {
         let mut app = App::new(None);
         open(&mut app); assert!(app.state.live.open);
+        assert!(crate::keep_awake::source_active(crate::keep_awake::Source::Live) && crate::keep_awake::active());
         assert!(crate::live_mics::tracks(&app.state).len() >= 4);
         act(&mut app, LAct::Fullscreen); assert!(app.state.live.fullscreen);
         act(&mut app, LAct::Next); assert_eq!(app.state.live.current, 0);
         act(&mut app, LAct::LyricNext); assert_eq!(app.state.live.lyric_line, 0);
         act(&mut app, LAct::Close); assert!(!app.state.live.open);
+        assert!(!crate::keep_awake::source_active(crate::keep_awake::Source::Live));
     }
 
     #[test] fn save_setlist_opens_file_dialog_asks_before_replacing_and_preserves_other_set() {

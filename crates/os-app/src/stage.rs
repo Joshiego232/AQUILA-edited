@@ -151,6 +151,12 @@ pub(crate) struct Stage {
     hole_times: VecDeque<Instant>,
 }
 
+impl Drop for Stage {
+    fn drop(&mut self) {
+        crate::keep_awake::set(crate::keep_awake::Source::Karaoke, false);
+    }
+}
+
 const TUNES: [f32; 3] = [0.0, 0.55, 1.0];
 const ECHOES: [f32; 3] = [0.0, 0.42, 0.75];
 const SINGERS: [f64; 3] = [0.0, 0.42, 0.8];
@@ -266,7 +272,15 @@ fn enter(app: &mut App) {
     app.state.playlist.popup = None;
     if app.transport.state() != Moves::Stopped { app.act(Action::Stop); }
     let output = output(app);
-    app.state.stage = Some(Box::new(Stage { tune: 2, echo: 1, ears: ears(&output.0, &over_air()), output, low: 48.0, high: 72.0, ..Stage::default() }));
+    let mut created = Stage::default();
+    created.tune = 2;
+    created.echo = 1;
+    created.ears = ears(&output.0, &over_air());
+    created.output = output;
+    created.low = 48.0;
+    created.high = 72.0;
+    app.state.stage = Some(Box::new(created));
+    crate::keep_awake::set(crate::keep_awake::Source::Karaoke, true);
     app.state.song_mode = true;
     if !crate::new_tracks::empty(&app.state) { arrive(app); }
 }
