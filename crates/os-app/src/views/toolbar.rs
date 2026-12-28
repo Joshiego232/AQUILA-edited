@@ -1027,7 +1027,7 @@ fn project_hint_panel(ui: &mut Ui, c: &Ctx) {
     scrolling_hint_line(ui, c.s, HintLine::ProjectName, Font::new(13).bold(),
         Rect::new(x, bounds.y + 2.0, width, 16.0), ui.t.text, name.as_deref().unwrap_or("Untitled"));
     scrolling_hint_line(ui, c.s, HintLine::ProjectHint, Font::new(12),
-        Rect::new(x, bounds.y + 18.0, width, 15.0), ui.t.text_dim, current_hint(c.s, c.f, ui.t.style.vintage_2005));
+        Rect::new(x, bounds.y + 18.0, width, 15.0), ui.t.text_dim, &current_hint(c.s, c.f, ui.t.style.vintage_2005));
 }
 
 fn hint_scroll_allowed(s: &State) -> bool {
@@ -1113,11 +1113,21 @@ pub(super) fn scrolling_hint_line(
     ui.c.pop_clip();
 }
 
-fn current_hint<'a>(s: &'a State, f: &'a FrameInfo, vintage: bool) -> &'a str {
-    if !f.hint.is_empty() {
+fn current_hint<'a>(s: &'a State, f: &'a FrameInfo, vintage: bool) -> std::borrow::Cow<'a, str> {
+    use std::borrow::Cow;
+    let base = if !f.hint.is_empty() {
         &f.hint
     } else {
         s.message.as_deref().unwrap_or(if vintage { "AQUILA  /  2005" } else { "" })
+    };
+    if s.memory.microphone_open() {
+        if base.is_empty() {
+            Cow::Borrowed(s.memory.mic_status.as_str())
+        } else {
+            Cow::Owned(format!("{} · {}", base, s.memory.mic_status))
+        }
+    } else {
+        Cow::Borrowed(base)
     }
 }
 
@@ -1152,7 +1162,7 @@ fn hint_content(ui: &mut Ui, s: &State, f: &FrameInfo, hp: Rect) {
     ui.c.push_clip(hp.inset(2.));
     let chars:Vec<char>=hint.chars().collect();
     let max_lines = ((hp.h - 4.0) / line_height).floor().max(1.0) as usize;
-    let lines = super::settings::wrap_limited(ui, font, hint, text_width, max_lines.saturating_add(1));
+    let lines = super::settings::wrap_limited(ui, font, &hint, text_width, max_lines.saturating_add(1));
     let overflow = lines.len() > max_lines;
     let scroll_tail = overflow && hint_scroll_allowed(s);
     let studio = t.style.studio();

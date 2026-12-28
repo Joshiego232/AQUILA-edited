@@ -20,7 +20,7 @@ use std::time::Instant;
 use os_ui::Rect;
 
 use crate::app::{App, State};
-use crate::capture::Input;
+use crate::capture::{Input, InputStream};
 
 pub const ON_KEY: &str = "memory_enabled";
 pub const SECONDS_KEY: &str = "memory_seconds";
@@ -83,6 +83,75 @@ pub struct MemoryUi {
     audition: Option<PathBuf>,
     /// Whether the panel has been opened before (first tick records the song identity).
     seen: bool,
+    /// True while Memory's microphone is open (held stream or the ASIO driver's callback).
+    pub mic_open: bool,
+    /// Last error opening the microphone.
+    pub mic_error: Option<String>,
+    /// True while another stream (a track or monitor) uses the selected input.
+    pub mic_shared: bool,
+    /// Short line for the panel and the main window: open, shared or closed.
+    pub mic_status: String,
+}
+
+/// The microphone stream Memory holds. Tests use a fake handle; the app opens the real input stream.
+pub enum MicHandle {
+    Real(InputStream),
+    #[cfg(test)]
+    Fake,
+}
+
+impl MicHandle {
+    /// Sample rate and channel count of the held stream, when known.
+    pub fn info(&self) -> Option<(u32, u16)> {
+        match self {
+            MicHandle::Real(s) => Some((s.rate, s.channels)),
+            #[cfg(test)]
+            MicHandle::Fake => Some((48_000, 2)),
+        }
+    }
+}
+
+/// The microphone stream and its bookkeeping, owned by the app (streams stay out of the model state).
+pub struct MemoryMic {
+    handle: Option<MicHandle>,
+    device: Option<String>,
+    failed: Option<String>,
+    open: bool,
+    error: Option<String>,
+    shared: bool,
+    status: String,
+}
+
+impl Default for MemoryMic {
+    fn default() -> Self {
+        Self { handle: None, device: None, failed: None, open: false, error: None, shared: false, status: "Microphone closed".into() }
+    }
+}
+
+impl MemoryMic {
+    pub fn holds_stream(&self) -> bool {
+        self.handle.is_some()
+    }
+    pub fn close_stream_only(&mut self) {
+        self.handle = None;
+    }
+    fn close(&mut self) {
+        *self = Self::default();
+    }
+}
+
+fn sync_mic_ui(state: &mut State, mic: &MemoryMic) {
+    let m = &mut state.memory;
+    m.mic_open = mic.open;
+    m.mic_error = mic.error.clone();
+    m.mic_shared = mic.shared;
+    m.mic_status = mic.status.clone();
+}
+
+/// Closes Memory's stream and updates the panel state.
+pub fn close_mic(app: &mut App) {
+    app.memory_mic.close();
+    sync_mic_ui(&mut app.state, &app.memory_mic);
 }
 
 impl Default for MemoryUi {
@@ -105,6 +174,10 @@ impl Default for MemoryUi {
             down_keys: Vec::new(),
             audition: None,
             seen: false,
+            mic_open: false,
+            mic_error: None,
+            mic_shared: false,
+            mic_status: String::new(),
         }
     }
 }
@@ -118,6 +191,122 @@ impl MemoryUi {
     /// The song position nearest the current frame count, for "original position".
     pub fn tick_at_written(&self, written: u64) -> Option<u32> {
         self.marks.iter().find(|m| m.0 >= written).or_else(|| self.marks.back()).map(|m| m.1)
+    }
+
+    /// True while the microphone is open for Memory (a held stream, or the ASIO driver's callback).
+    pub fn microphone_open(&self) -> bool {
+        self.mic_open
+    }
+}
+
+/// The input chosen for Memory. A stored device that has gone gives `None` (do not silently switch inputs).
+fn selected_mic_device() -> Option<(String, bool, u16)> {
+    let all = devices();
+    match crate::settings_file::get(DEVICE_KEY).filter(|s| !s.is_empty()) {
+        Some(name) => all.into_iter().find(|(n, ..)| *n == name),
+        None => all.into_iter().next(),
+    }
+}
+
+/// True when a track recording, an input monitor or the stage already owns this input.
+fn input_in_use(app: &App, device: &str, asio: bool) -> bool {
+    if asio {
+        return false;
+    }
+    let probe = Input { device: device.to_string(), asio: false, first: 0, stereo: true };
+    app.audio_rec_uses_input(device, false) || app.input_monitor.owns(&probe)
+}
+
+/// Moves Memory's open stream to a track that starts recording the same input, so only one stream exists.
+pub fn take_stream(mic: &mut MemoryMic, device: &str) -> Option<InputStream> {
+    if mic.device.as_deref() != Some(device) {
+        return None;
+    }
+    let handle = mic.handle.take();
+    mic.device = None;
+    mic.failed = None;
+    mic.error = None;
+    mic.shared = true;
+    mic.open = false;
+    mic.status = format!("Microphone in use by a track: {device}");
+    match handle {
+        Some(MicHandle::Real(s)) => Some(s),
+        _ => None,
+    }
+}
+
+/// Keeps Memory's microphone open while it is on and the input is free; closes it when off, busy or gone.
+fn reconcile_mic<F>(mic: &mut MemoryMic, sel: Option<&(String, bool, u16)>, busy: bool, mut open: F)
+where
+    F: FnMut(&str) -> Result<MicHandle, String>,
+{
+    if !enabled() {
+        mic.close();
+        return;
+    }
+    let Some((name, asio, _)) = sel else {
+        mic.close();
+        mic.status = "Microphone closed: no input device".into();
+        return;
+    };
+    if *asio {
+        // The ASIO driver's callback feeds capture; no separate system stream is opened.
+        mic.close_stream_only();
+        mic.device = None;
+        mic.failed = None;
+        mic.error = None;
+        mic.shared = false;
+        mic.open = true;
+        mic.status = format!("Microphone open (ASIO driver): {name}");
+        return;
+    }
+    if busy {
+        mic.close_stream_only();
+        mic.device = None;
+        mic.failed = None;
+        mic.error = None;
+        mic.open = false;
+        mic.shared = true;
+        mic.status = format!("Microphone in use by a track: {name}");
+        return;
+    }
+    mic.shared = false;
+    if mic.device.as_deref() == Some(name.as_str()) {
+        if mic.handle.is_some() {
+            mic.error = None;
+            mic.open = true;
+            return;
+        }
+        if mic.failed.as_deref() == Some(name.as_str()) {
+            return;
+        }
+    } else {
+        mic.close_stream_only();
+        mic.device = None;
+        mic.failed = None;
+        mic.error = None;
+    }
+    match open(name) {
+        Ok(handle) => {
+            let info = handle.info();
+            mic.handle = Some(handle);
+            mic.device = Some(name.clone());
+            mic.error = None;
+            mic.failed = None;
+            mic.open = true;
+            mic.status = match info {
+                Some((rate, channels)) => format!("Microphone open: {name} ({rate} Hz, {channels} ch)"),
+                None => format!("Microphone open: {name}"),
+            };
+        }
+        Err(e) => {
+            mic.handle = None;
+            mic.device = Some(name.clone());
+            mic.failed = Some(name.clone());
+            mic.error = Some(e.clone());
+            mic.open = false;
+            mic.status = format!("Microphone not open: {e}");
+        }
     }
 }
 
@@ -206,6 +395,7 @@ pub fn act(app: &mut App, a: MemAct) {
             crate::settings_file::set_flag(ON_KEY, on);
             if !on {
                 os_memory::disable();
+                close_mic(app);
                 app.state.memory.midi.clear();
                 app.state.memory.marks.clear();
                 app.state.memory.peaks.clear();
@@ -239,8 +429,9 @@ pub fn act(app: &mut App, a: MemAct) {
         MemAct::Device(i) => {
             if let Some((name, ..)) = devices().get(i) {
                 crate::settings_file::write(DEVICE_KEY, name);
-                // A new device starts with its own default channels.
+                // A new device starts with its own default channels; close the old stream so the tick opens the new one.
                 crate::settings_file::write(CHANNELS_KEY, "");
+                close_mic(app);
                 app.state.memory.peaks.clear();
                 app.state.memory.peaks_written = u64::MAX;
                 app.state.message = Some(format!("Memory input: {name}"));
@@ -534,7 +725,8 @@ pub fn refresh_preview(state: &mut State) {
 }
 
 /// Every application tick: keeps capture synced with the settings, clears history on a song change, marks the
-/// song position while playing, and refreshes the panel's preview.
+/// song position while playing, and refreshes the panel's preview. Does not open the microphone itself (tests call
+/// this); the app calls `tick_app`.
 pub fn tick(state: &mut State, playing: bool, tick: u32) {
     let project = project_signature(state);
     if state.memory.seen && state.memory.project != project {
@@ -571,9 +763,44 @@ pub fn tick(state: &mut State, playing: bool, tick: u32) {
     refresh_preview(state);
 }
 
+/// App tick: updates the capture and keeps the selected input stream open while Memory is on and no track uses it.
+pub fn tick_app(app: &mut App, playing: bool, tick: u32) {
+    let mut sel = selected_mic_device();
+    // A held device that has gone closes the stream instead of switching to another input on its own.
+    if let Some(held) = app.memory_mic.device.as_deref() {
+        if !devices().iter().any(|(name, ..)| name == held) {
+            sel = None;
+        }
+    }
+    let headless = crate::transport::is_headless();
+    tick_with_mic_at(app, playing, tick, sel, |name| {
+        if headless {
+            Err("Microphone is not opened in this test session".into())
+        } else {
+            crate::capture::open_input(name).map(MicHandle::Real)
+        }
+    });
+}
+
+fn tick_with_mic_at<F>(app: &mut App, playing: bool, pos: u32, sel: Option<(String, bool, u16)>, open: F)
+where
+    F: FnMut(&str) -> Result<MicHandle, String>,
+{
+    let busy = sel.as_ref().is_some_and(|(name, asio, _)| input_in_use(app, name, *asio));
+    tick(&mut app.state, playing, pos);
+    reconcile_mic(&mut app.memory_mic, sel.as_ref(), busy, open);
+    sync_mic_ui(&mut app.state, &app.memory_mic);
+}
+
 /// Removes the audition file and frees the memory buffer (application exit).
 pub fn shutdown() {
     os_memory::clear_all();
+}
+
+/// Closes Memory's microphone stream and clears the buffer at exit.
+pub fn shutdown_app(app: &mut App) {
+    close_mic(app);
+    shutdown();
 }
 
 /// Maps a MIDI message to a remembered event kind (notes are recorded by the note path, with their exact times).
@@ -865,4 +1092,94 @@ mod tests {
         assert!(!app.state.memory.open);
         crate::settings_file::set_flag(ON_KEY, false);
     }
+    #[test]
+    fn memory_opens_the_input_with_no_track_armed_and_closes_it() {
+        let _lock = lock();
+        let mut app = app();
+        crate::settings_file::set_flag(ON_KEY, true);
+        assert!(app.state.mixer.recording.armed.is_empty(), "no track is armed");
+        let sel = Some(("Test Input".to_string(), false, 2));
+        let mut opens = 0;
+        // Memory on, no armed track: the input opens once and the stream stays held.
+        tick_with_mic_at(&mut app, false, 0, sel.clone(), |name| {
+            assert_eq!(name, "Test Input");
+            opens += 1;
+            Ok(MicHandle::Fake)
+        });
+        assert_eq!(opens, 1, "the input opens while Memory is on");
+        assert!(app.memory_mic.holds_stream());
+        assert!(app.state.memory.microphone_open());
+        assert!(app.state.memory.mic_status.contains("Microphone open"), "{}", app.state.memory.mic_status);
+        // A second tick keeps the same stream; no second open.
+        tick_with_mic_at(&mut app, false, 0, sel.clone(), |_| {
+            opens += 1;
+            Ok(MicHandle::Fake)
+        });
+        assert_eq!(opens, 1);
+        assert!(app.memory_mic.holds_stream());
+        // While a track uses the input, Memory closes its stream and does not open another.
+        reconcile_mic(&mut app.memory_mic, sel.as_ref(), true, |_| {
+            opens += 1;
+            Ok(MicHandle::Fake)
+        });
+        sync_mic_ui(&mut app.state, &app.memory_mic);
+        assert_eq!(opens, 1);
+        assert!(!app.memory_mic.holds_stream());
+        assert!(app.state.memory.mic_shared);
+        assert!(app.state.memory.mic_status.contains("in use by a track"), "{}", app.state.memory.mic_status);
+        // Once the track is done, Memory opens the input again.
+        tick_with_mic_at(&mut app, false, 0, sel.clone(), |_| {
+            opens += 1;
+            Ok(MicHandle::Fake)
+        });
+        assert_eq!(opens, 2);
+        assert!(app.memory_mic.holds_stream());
+        // The device goes: the stream closes.
+        tick_with_mic_at(&mut app, false, 0, None, |_| {
+            opens += 1;
+            Ok(MicHandle::Fake)
+        });
+        assert_eq!(opens, 2);
+        assert!(!app.memory_mic.holds_stream());
+        assert!(!app.state.memory.microphone_open());
+        assert!(app.state.memory.mic_status.contains("closed"), "{}", app.state.memory.mic_status);
+        // Turning Memory off closes the stream at once.
+        tick_with_mic_at(&mut app, false, 0, sel.clone(), |_| {
+            opens += 1;
+            Ok(MicHandle::Fake)
+        });
+        assert!(app.memory_mic.holds_stream());
+        act(&mut app, MemAct::Toggle);
+        assert!(!enabled());
+        assert!(!app.memory_mic.holds_stream());
+        assert!(!app.state.memory.microphone_open());
+        assert!(!app.state.memory.mic_shared);
+        // Turning it back on with no device does not open anything.
+        act(&mut app, MemAct::Toggle);
+        tick_with_mic_at(&mut app, false, 0, None, |_| {
+            opens += 1;
+            Ok(MicHandle::Fake)
+        });
+        assert_eq!(opens, 3);
+        assert!(!app.memory_mic.holds_stream());
+        // A different device closes the old stream and opens the new one once.
+        tick_with_mic_at(&mut app, false, 0, sel.clone(), |_| {
+            opens += 1;
+            Ok(MicHandle::Fake)
+        });
+        let other = Some(("Other Input".to_string(), false, 1));
+        tick_with_mic_at(&mut app, false, 0, other, |name| {
+            assert_eq!(name, "Other Input");
+            opens += 1;
+            Ok(MicHandle::Fake)
+        });
+        assert_eq!(opens, 5);
+        assert!(app.memory_mic.holds_stream());
+        assert!(app.state.memory.mic_status.contains("Other Input"), "{}", app.state.memory.mic_status);
+        // Exit closes the stream as well.
+        shutdown_app(&mut app);
+        assert!(!app.memory_mic.holds_stream());
+        crate::settings_file::set_flag(ON_KEY, false);
+    }
+
 }

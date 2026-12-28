@@ -164,6 +164,10 @@ pub(crate) fn devices() -> Vec<(String, bool, u16)> {
 fn song_secs(s: &State, tick: u32) -> f64 { s.project.tempo_map(s.tempo.max(1.0)).seconds(f64::from(tick)) }
 
 impl App {
+    /// True when the active audio take owns a system input stream on this device.
+    pub(crate) fn audio_rec_uses_input(&self, device: &str, asio: bool) -> bool {
+        self.audio_rec.as_ref().is_some_and(|r| r.stream.is_some() && r.input.device == device && r.input.asio == asio)
+    }
     /// Keep the take at its punch-in point while playback starts earlier for pre-roll.
     pub(crate) fn retarget_audio_take(&mut self,target:u32){
         if let Some(r)=self.audio_rec.as_mut(){
@@ -269,6 +273,8 @@ impl App {
         }
         let stream = if input.asio || self.input_monitor.owns(&input) {
             None
+        } else if let Some(stream) = crate::memory::take_stream(&mut self.memory_mic, &input.device) {
+            Some(stream)
         } else {
             match capture::open_input(&input.device) {
                 Ok(s) => Some(s),

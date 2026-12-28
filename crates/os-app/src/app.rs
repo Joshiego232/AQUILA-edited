@@ -2146,6 +2146,8 @@ pub struct App {
     /// What waits for the running take to be placed in its song: another project, or closing (`ask_discard`).
     pub(crate) after_take: Option<(String, crate::dialog::Next)>,
     pub(crate) input_monitor: crate::input_monitor::Runtime,
+    /// AQUILA Memory's open microphone stream while it is on (`crate::memory`).
+    pub(crate) memory_mic: crate::memory::MemoryMic,
     /// The microphone goes straight to the output (`crate::stage`).
     pub(crate) on_stage: bool,
     /// Disk recording into the armed mixer tracks under way (spec: audio/track-io.md §2.5).
@@ -2603,6 +2605,7 @@ impl App {
             audio_rec: None,
             after_take: None,
             input_monitor: crate::input_monitor::Runtime::default(),
+            memory_mic: crate::memory::MemoryMic::default(),
             on_stage: false,
             track_rec: None,
             audio_log: Default::default(),
@@ -6581,7 +6584,9 @@ impl App {
         self.record_tick();
         crate::remote_web::tick(self);
         self.audio_log.tick();
-        crate::memory::tick(&mut self.state, self.transport.playing() && !self.transport.paused(), self.transport.tick().max(0.0) as u32);
+        let mem_playing = self.transport.playing() && !self.transport.paused();
+        let mem_tick = self.transport.tick().max(0.0) as u32;
+        crate::memory::tick_app(self, mem_playing, mem_tick);
         self.update_tick();
         // CPU panel (spec: ui/main-window.md §13) and the Plugin performance monitor: a reading at the panel's refresh
         // rate.

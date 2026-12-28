@@ -59,12 +59,17 @@ pub fn paint(ui: &mut Ui, s: &State, _f: &FrameInfo) {
     let estimate = os_memory::memory_text(mem::estimate_bytes());
     let rate = mem::sample_rate();
     let status = if on {
-        format!("Holds the last {} s, {} at {rate} Hz. Nothing is written to disk.", mem::seconds(), estimate)
+        format!("Holds the last {} s, {} at {rate} Hz. {}", mem::seconds(), estimate, if m.mic_status.is_empty() { "Nothing is written to disk.".to_string() } else { m.mic_status.clone() })
     } else {
         format!("When enabled it will use about {estimate} for {} s at {rate} Hz.", mem::seconds())
     };
-    ui.c.text_clip(fnt(12.0), x + (if on { 164.0 } else { 148.0 }), y + 5.0, inner_w - 150.0, t.text_dim, &status);
+    ui.c.text_clip(fnt(12.0), x + (if on { 164.0 } else { 148.0 }), y + 5.0, inner_w - 150.0, if m.microphone_open() { t.glyph } else { t.text_dim }, &status);
     y += 36.0;
+    if m.microphone_open() || m.mic_error.is_some() || m.mic_shared {
+        ui.c.fill_circle(x + 10.0, y + 7.0, 4.0, if m.microphone_open() { t.record } else { t.text_dim });
+        ui.c.text_clip(fnt(12.0), x + 20.0, y, inner_w - 20.0, if m.microphone_open() { t.glyph } else { t.text_dim }, &m.mic_status);
+        y += 22.0;
+    }
 
     // Duration choices.
     ui.c.text(fnt(12.0), x, y + 6.0, t.text_dim, "Keep");

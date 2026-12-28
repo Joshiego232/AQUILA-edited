@@ -214,3 +214,16 @@ MILESTONE live: done, commit a4211b7e
 - Vocal Studio is TOOLS ▸ Vocal Studio with 11 sections; Live is TOOLS ▸ Live with full-screen performance controls.
   New crates `os-vocal` and `os-live` are first-party GPL-3.0-or-later; no third-party assets, so `CREDITS.md` needs
   no change. Document the new menu entries and feature pages.
+
+## Memory mending — microphone stream
+
+- Memory now opens the selected input with `crate::capture::open_input` in the app tick (`memory::tick_app`) while Memory
+  is on, even when no track is armed. The stream is kept in `App.memory_mic` (`MemoryMic`), not in model state.
+- The stream closes when Memory is turned off (immediate), when the device goes (stored device missing or no longer in
+  the device list), when a track/input monitor already uses that input (Memory does not open a second stream), and at
+  exit (`memory::shutdown_app`). A track that starts on the same input takes Memory's stream (`memory::take_stream`).
+- The Memory panel shows the open/shared/error status line, and the main window hint bar appends the microphone status
+  when open.
+- Added test `memory::tests::memory_opens_the_input_with_no_track_armed_and_closes_it` covering open with no armed
+  track, no second open on the next tick, busy/track case, device gone, on/off toggle, device change and exit.
+- `stage.rs` was not changed.
