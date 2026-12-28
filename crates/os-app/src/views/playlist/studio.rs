@@ -434,4 +434,53 @@ mod tests {
             assert!(h.rect.x >= clips.right() + 12.0, "zoom {:?} overlaps clips {:?}", h.rect, clips);
         }
     }
+
+    #[test]
+    fn a2_studio_and_console_shots() {
+        let Ok(dir) = std::env::var("AQUILA_SHOTS") else { return };
+        std::fs::create_dir_all(&dir).unwrap();
+        let save = |c: &Canvas, name: &str| {
+            c.pixmap.save_png(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
+        };
+        for (w, h) in [(1440u32, 900u32), (1024, 640)] {
+            let tag = format!("{w}x{h}");
+            // 1. Studio simple mode: empty song, docked mixer, full mixer, empty piano roll, rack.
+            let mut app = App::new(None);
+            crate::prefs::set_check(&crate::dock::ONE_WINDOW, true);
+            crate::simple::begin();
+            app.set_design(os_theme::Design::Lemon, false);
+            app.plugins = crate::plugins::Plugins::builtins();
+            app.start_no_tracks();
+            let mut c = Canvas::new(w, h, 1.0).unwrap();
+            app.paint(&mut c, None);
+            save(&c, &format!("a2-studio-simple-empty-{tag}"));
+
+            // Add an instrument channel so the piano roll & mixer have content.
+            let index = app.state.session.plugins.available.iter().position(|p| p.desc.name == crate::plugins::LEMON_SAMPLER).unwrap();
+            crate::playlist_tracks::insert(&mut app, index, 0);
+            app.state.session.pending_open = None;
+            app.state.startup_layout_pending = false;
+
+            // Docked mixer under arrangement.
+            app.act(Action::ToggleWin(Win::Mixer));
+            app.paint(&mut c, None);
+            save(&c, &format!("a2-studio-mixer-docked-{tag}"));
+
+            // Full mixer (covers arrangement).
+            app.state.dock.wide = true;
+            app.paint(&mut c, None);
+            save(&c, &format!("a2-studio-mixer-full-{tag}"));
+            app.state.dock.wide = false;
+
+            // Empty piano roll.
+            app.act(Action::ToggleWin(Win::PianoRoll));
+            app.paint(&mut c, None);
+            save(&c, &format!("a2-studio-piano-empty-{tag}"));
+
+            // Docked rack.
+            app.act(Action::ToggleWin(Win::ChannelRack));
+            app.paint(&mut c, None);
+            save(&c, &format!("a2-studio-rack-{tag}"));
+        }
+    }
 }

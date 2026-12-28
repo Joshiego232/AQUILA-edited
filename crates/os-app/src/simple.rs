@@ -24,6 +24,7 @@ pub(crate) fn on() -> bool {
 pub(crate) fn begin() {
     crate::prefs::set_check(&MODE, true);
     crate::prefs::set_check(&crate::inspector::OPEN, false);
+    crate::prefs::set_text("mixer_effects_panel_shown", "false");
 }
 
 /// What stays in the menus. EDIT has nothing to leave out.
@@ -119,7 +120,7 @@ mod tests {
         let (all, comp, lane) = (rows(&app), "visible_playlist-comp", crate::collaboration::VISIBLE);
         assert!(!on() && shown(comp) && shown(lane));
         begin();
-        assert!(on() && !shown(comp) && !shown(lane) && !crate::prefs::check(&crate::inspector::OPEN));
+        assert!(on() && !shown(comp) && !shown(lane) && !crate::prefs::check(&crate::inspector::OPEN) && !crate::mixer::effects_panel_shown());
         let few = rows(&app);
         assert!(few * 5 < all * 3, "{few} of {all}");
         assert!(menus::bar_model(&app.state)[menus::VIEW].rows.iter().any(|row| row.label == MODE.label && row.pick.is_some()));
