@@ -3654,6 +3654,12 @@ impl App {
             Then::LiveFile(slot) => {
                 if let Some(p) = file { crate::live_pads::load(self,slot,p); }
             }
+            Then::LiveSetlistSave => {
+                if let Some(p) = file { crate::live::save_setlist(self, p); }
+            }
+            Then::LiveSetlistLoad => {
+                if let Some(p) = file { crate::live::load_setlist(self, p); }
+            }
             Then::ReleaseAnalysisFile => {
                 if let Some(p) = file { crate::release::analyze_file(self, p); }
             }

@@ -2,30 +2,37 @@
 //! Independent, predecoded stereo voices feeding mixer buses before insert effects.
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicU8, Ordering},
 };
 use crate::Sample;
 
 pub const BACKING: usize = 16;
+pub const STATE_PENDING: u8 = 0;
+pub const STATE_PLAYING: u8 = 1;
+pub const STATE_DONE: u8 = 2;
+
 pub enum Command {
-    Play { slot: usize, sample: Arc<Sample>, output: usize, looping: bool, toggle: bool, active: Arc<AtomicBool> },
+    Play { slot: usize, sample: Arc<Sample>, output: usize, looping: bool, toggle: bool, active: Arc<AtomicU8> },
     Stop(usize),
     StopAll,
+    /// Release finished voices off the audio rendering path.
+    Reap,
 }
 
 struct Voice {
     sample: Arc<Sample>,
     output: usize,
     looping: bool,
-    active: Arc<AtomicBool>,
+    active: Arc<AtomicU8>,
     position: f64,
     releasing: bool,
     gain: f32,
+    done: bool,
 }
 
 impl Drop for Voice {
     fn drop(&mut self) {
-        self.active.store(false, Ordering::Release);
+        self.active.store(STATE_DONE, Ordering::Release);
     }
 }
 
@@ -70,10 +77,16 @@ impl Voice {
 pub(crate) struct Deck([Option<Voice>; BACKING + 1]);
 impl Deck {
     pub fn busy(&self) -> bool {
-        self.0.iter().any(Option::is_some)
+        self.0.iter().any(|e| e.as_ref().is_some_and(|v| !v.done))
     }
     pub fn apply(&mut self, cmd: Command, tracks: usize) {
+        for entry in &mut self.0 {
+            if entry.as_ref().is_some_and(|v| v.done) {
+                *entry = None;
+            }
+        }
         match cmd {
+            Command::Reap => {}
             Command::StopAll => {
                 for v in self.0.iter_mut().flatten() {
                     v.releasing = true;
@@ -98,17 +111,19 @@ impl Deck {
                     return;
                 }
                 *entry = None;
-                active.store(true, Ordering::Release);
-                *entry = Some(Voice { sample, output, looping, active, position: 0., releasing: false, gain: 0. });
+                active.store(STATE_PLAYING, Ordering::Release);
+                *entry = Some(Voice { sample, output, looping, active, position: 0., releasing: false, gain: 0., done: false });
             }
         }
     }
 
     pub fn mix(&mut self, bus: &mut [Vec<f32>], frames: usize, rate: u32) {
-        for entry in &mut self.0 {
-            let Some(v) = entry else { continue };
+        for v in self.0.iter_mut().flatten() {
+            if v.done { continue; }
             if !bus.get_mut(v.output).is_some_and(|b| v.render(&mut b[..frames * 2], rate)) {
-                *entry = None;
+                // Keep the voice alive until the non-rendering thread reaps it.
+                v.active.store(STATE_DONE, Ordering::Release);
+                v.done = true;
             }
         }
     }
@@ -141,5 +156,22 @@ mod tests {
         bus[1].fill(0.);
         deck.mix(&mut bus, 128, 8000);
         assert!(bus[1][80] > 0.39 && bus[1][128..].iter().all(|v| *v == 0.));
+    }
+
+    #[test]
+    fn finished_voice_is_marked_done_in_mix_and_freed_on_reap() {
+        let mut deck = Deck::default();
+        let mut bus = vec![vec![0.; 256]; 2];
+        let sample = Arc::new(Sample { rate: 8000, left: vec![0.25; 16], right: vec![0.25; 16] });
+        let active = Arc::new(AtomicU8::new(STATE_PENDING));
+        let weak = Arc::downgrade(&sample);
+        deck.apply(Command::Play { slot: 0, sample, output: 1, looping: false, toggle: false, active: active.clone() }, 2);
+        assert_eq!(active.load(Ordering::Acquire), STATE_PLAYING);
+        deck.mix(&mut bus, 64, 8000);
+        assert_eq!(active.load(Ordering::Acquire), STATE_DONE);
+        assert!(!deck.busy());
+        assert!(weak.upgrade().is_some(), "mix must not drop the sample buffer");
+        deck.apply(Command::Reap, 2);
+        assert!(weak.upgrade().is_none(), "reap must release the finished sample buffer");
     }
 }

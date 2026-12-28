@@ -10,7 +10,7 @@ pub enum FeedbackAct {
     Reset,
 }
 
-const PREFIX: &str = "Live cut ";
+pub(crate) const PREFIX: &str = "Live cut ";
 const LIMIT: usize = 3;
 
 pub fn frequency(s: &State) -> u16 {
@@ -78,6 +78,7 @@ fn apply(app: &mut App, a: FeedbackAct) -> Result<(), String> {
 
 pub fn act(app: &mut App, a: FeedbackAct) {
     app.state.live.message = apply(app, a).err().unwrap_or_default();
+    app.invalidate();
 }
 
 #[cfg(test)]

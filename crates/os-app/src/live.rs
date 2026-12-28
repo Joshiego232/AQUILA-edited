@@ -53,8 +53,51 @@ pub fn open(app: &mut App) {
 
 }
 
-fn setlist_path(app: &App) -> std::path::PathBuf {
-    crate::data_folder::folder(&app.state).unwrap_or_else(|| crate::track_rec::folder(&app.state)).join("Setlists").join("live.aqlset")
+fn setlist_dir(app: &App) -> std::path::PathBuf {
+    crate::data_folder::folder(&app.state).unwrap_or_else(|| crate::track_rec::folder(&app.state)).join("Setlists")
+}
+
+fn default_setlist_name(setlist: &Setlist) -> String {
+    let cleaned: String = setlist.name.chars()
+        .map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '-' } else { c })
+        .collect();
+    let stem = cleaned.trim().trim_end_matches(['.', ' ']);
+    if stem.is_empty() {
+        "setlist.aqlset".into()
+    } else if stem.to_ascii_lowercase().ends_with(".aqlset") {
+        stem.to_owned()
+    } else {
+        format!("{stem}.aqlset")
+    }
+}
+
+pub(crate) fn save_setlist(app: &mut App, path: std::path::PathBuf) {
+    let text = app.state.live.setlist.save();
+    let res = path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| crate::replace_file::replace(&path, text.as_bytes()));
+    app.state.live.message = match res {
+        Ok(()) => format!("Setlist saved to {}.", path.display()),
+        Err(e) => format!("Could not save setlist: {e}"),
+    };
+    app.invalidate();
+}
+
+pub(crate) fn load_setlist(app: &mut App, path: std::path::PathBuf) {
+    match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| Setlist::load(&t)) {
+        Ok(sl) => {
+            crate::live_pads::invalidate_setlist(app);
+            let r = &mut app.state.live;
+            r.setlist = sl;
+            r.current = 0;
+            r.song_pos = 0.0;
+            r.lyric_line = 0;
+            r.message = format!("Setlist loaded: {} songs, total {}.", r.setlist.songs.len(), show_time(r.setlist.total_secs()));
+        }
+        Err(e) => app.state.live.message = format!("Could not load setlist: {e}"),
+    }
+    app.invalidate();
 }
 
 pub fn act(app: &mut App, a: LAct) {
@@ -63,6 +106,7 @@ pub fn act(app: &mut App, a: LAct) {
         LAct::Close => {
             crate::live_pads::release(app);
             app.state.live.open = false;
+            if let Some(server) = &app.state.remote.server { server.live_mode(false); }
         }
         LAct::Fullscreen => app.state.live.fullscreen = !app.state.live.fullscreen,
         LAct::Page(page) => app.state.live.page = page.min(4),
@@ -84,17 +128,24 @@ pub fn act(app: &mut App, a: LAct) {
         LAct::LyricNext => { let r = &mut app.state.live; let n = r.setlist.songs.get(r.current).map(|s| s.lyrics.len()).unwrap_or(0); r.lyric_line = (r.lyric_line + 1).min(n.saturating_sub(1)); }
         LAct::LyricPrev => { let r = &mut app.state.live; r.lyric_line = r.lyric_line.saturating_sub(1); }
         LAct::SaveSetlist => {
-            let path = setlist_path(app);
-            let text = app.state.live.setlist.save();
-            let res = std::fs::create_dir_all(path.parent().unwrap()).and_then(|_| std::fs::write(&path, text));
-            app.state.live.message = match res { Ok(()) => format!("Setlist saved to {}.", path.display()), Err(e) => format!("Could not save setlist: {e}") };
+            use crate::filedlg::{FileDlg, Mode};
+            let dir = Some(setlist_dir(app)).filter(|d| d.is_dir());
+            let name = default_setlist_name(&app.state.live.setlist);
+            app.file_dialog(
+                FileDlg::new(Mode::Save, "Setlist", "setlist", crate::dialog::Then::LiveSetlistSave)
+                    .filter("Setlist", &["aqlset"])
+                    .start(dir.as_deref())
+                    .name(&name),
+            );
         }
         LAct::LoadSetlist => {
-            let path = setlist_path(app);
-            match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| Setlist::load(&t)) {
-                Ok(sl) => { crate::live_pads::invalidate_setlist(app); let r = &mut app.state.live; r.setlist = sl; r.current = 0; r.song_pos = 0.0; r.message = format!("Setlist loaded: {} songs, total {}.", r.setlist.songs.len(), show_time(r.setlist.total_secs())); }
-                Err(e) => app.state.live.message = format!("Could not load setlist: {e}"),
-            }
+            use crate::filedlg::{FileDlg, Mode};
+            let dir = Some(setlist_dir(app)).filter(|d| d.is_dir());
+            app.file_dialog(
+                FileDlg::new(Mode::Open, "Setlist", "setlist", crate::dialog::Then::LiveSetlistLoad)
+                    .filter("Setlist", &["aqlset"])
+                    .start(dir.as_deref()),
+            );
         }
     }
 }
@@ -110,6 +161,126 @@ mod tests {
         act(&mut app, LAct::Next); assert_eq!(app.state.live.current, 0);
         act(&mut app, LAct::LyricNext); assert_eq!(app.state.live.lyric_line, 0);
         act(&mut app, LAct::Close); assert!(!app.state.live.open);
+    }
+
+    #[test] fn save_setlist_opens_file_dialog_asks_before_replacing_and_preserves_other_set() {
+        struct LiveGuard;
+        impl Drop for LiveGuard { fn drop(&mut self) { crate::dialog::fake::live(false); } }
+        crate::dialog::fake::live(true);
+        let _guard = LiveGuard;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(None);
+        app.state.project.data_folder = Some(os_model::DataFolder {
+            choice: os_model::DataFolder::SPECIFIED,
+            folder: dir.path().to_string_lossy().into_owned(),
+        });
+        let sets = dir.path().join("Setlists");
+        std::fs::create_dir_all(&sets).unwrap();
+        let other = sets.join("other.aqlset");
+        let other_bytes = b"AQUILA-SETLIST 1\nname=Other\nauto_advance=false\nauto_transition_secs=0.00\n".to_vec();
+        std::fs::write(&other, &other_bytes).unwrap();
+        let legacy = sets.join("live.aqlset");
+        std::fs::write(&legacy, b"legacy-bytes").unwrap();
+
+        app.state.live.setlist.name = "Friday Show".into();
+        app.state.live.setlist.songs.push(Song { title: "Opener".into(), duration_secs: 180.0, ..Default::default() });
+        act(&mut app, LAct::SaveSetlist);
+        assert_eq!(std::fs::read(&legacy).unwrap(), b"legacy-bytes", "opening save must not overwrite live.aqlset");
+        match &mut app.state.dialogs.last_mut().unwrap().body {
+            crate::dialog::Body::File(f) => {
+                assert_eq!(f.mode, crate::filedlg::Mode::Save);
+                assert_eq!(f.then, crate::dialog::Then::LiveSetlistSave);
+                f.go(sets.clone());
+                f.name.set("other");
+                assert_eq!(f.accept(), crate::filedlg::Outcome::Replace(other.clone()));
+            }
+            _ => panic!("expected file dialog"),
+        }
+        // Confirm save dialog triggers through Enter/accept on the open FileDlg, with "No" focused.
+        app.key(&winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter), false, false);
+        assert!(matches!(&app.state.dialogs.last().unwrap().body, crate::dialog::Body::Msg(m) if m.focus == 1 && m.then == crate::dialog::Then::Replace(other.clone())));
+        assert_eq!(std::fs::read(&other).unwrap(), other_bytes);
+        save_setlist(&mut app, sets.join("friday.aqlset"));
+        assert_eq!(std::fs::read(&other).unwrap(), other_bytes);
+        assert_eq!(std::fs::read(&legacy).unwrap(), b"legacy-bytes");
+
+        app.state.dialogs.clear();
+        act(&mut app, LAct::LoadSetlist);
+        match &app.state.dialogs.last().unwrap().body {
+            crate::dialog::Body::File(f) => {
+                assert_eq!(f.mode, crate::filedlg::Mode::Open);
+                assert_eq!(f.then, crate::dialog::Then::LiveSetlistLoad);
+            }
+            _ => panic!("expected open file dialog"),
+        }
+    }
+
+    #[test] fn saved_setlist_reloads_identically_and_resets_lyric_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("club.aqlset");
+        let mut app = App::new(None);
+        let original = Setlist {
+            name: "Club Night".into(),
+            auto_advance: true,
+            auto_transition_secs: 3.5,
+            songs: vec![Song {
+                title: "First\tSong".into(),
+                duration_secs: 195.25,
+                bpm: 124.0,
+                key: "Am".into(),
+                transpose: -2,
+                count_in_bars: 2,
+                backing_track: Some("C:\\tracks\\new\\first.wav".into()),
+                notes: "Wait for cue".into(),
+                lyrics: vec!["One".into(), "Two".into()],
+                ..Default::default()
+            }],
+        };
+        app.state.live.setlist = original.clone();
+        save_setlist(&mut app, path.clone());
+        assert!(app.state.live.message.starts_with("Setlist saved to "), "{}", app.state.live.message);
+
+        app.state.live.setlist = Setlist::default();
+        app.state.live.current = 4;
+        app.state.live.song_pos = 12.0;
+        app.state.live.lyric_line = 7;
+        load_setlist(&mut app, path);
+        assert_eq!(app.state.live.setlist, original);
+        assert_eq!((app.state.live.current, app.state.live.song_pos, app.state.live.lyric_line), (0, 0.0, 0));
+    }
+
+    #[test] fn failed_setlist_save_keeps_existing_file_and_reports_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("show.aqlset");
+        let old_bytes = b"AQUILA-SETLIST 1\nname=Keep Me\nauto_advance=false\nauto_transition_secs=0.00\n".to_vec();
+        std::fs::write(&target, &old_bytes).unwrap();
+        let mut app = App::new(None);
+        app.state.live.setlist.name = "Replacement".into();
+
+        // Trying to save over a directory always fails without leaving temp files behind.
+        let folder_target = dir.path().join("folder.aqlset");
+        std::fs::create_dir(&folder_target).unwrap();
+        save_setlist(&mut app, folder_target);
+        assert!(app.state.live.message.starts_with("Could not save setlist:"), "{}", app.state.live.message);
+        assert_eq!(std::fs::read(&target).unwrap(), old_bytes);
+        assert!(!std::fs::read_dir(dir.path()).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().ends_with(".tmp")));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let orig_mode = std::fs::metadata(dir.path()).unwrap().permissions().mode();
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+            let writable = std::fs::File::create(dir.path().join(".probe")).is_ok();
+            if !writable {
+                app.state.live.message.clear();
+                save_setlist(&mut app, target.clone());
+                assert!(app.state.live.message.starts_with("Could not save setlist:"), "{}", app.state.live.message);
+                assert_eq!(std::fs::read(&target).unwrap(), old_bytes);
+                assert!(!std::fs::read_dir(dir.path()).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().ends_with(".tmp")));
+            }
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(orig_mode)).unwrap();
+        }
     }
 
     #[test] fn expansion_panel_shots() {

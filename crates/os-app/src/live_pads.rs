@@ -2,14 +2,14 @@
 use crate::app::App;
 use os_engine::{
     Sample,
-    live_pads::{BACKING, Command},
+    live_pads::{BACKING, Command, STATE_DONE, STATE_PENDING, STATE_PLAYING},
 };
 use os_live::{Song, TriggerMode};
 use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU8, Ordering},
         mpsc,
     },
     thread,
@@ -39,7 +39,7 @@ pub struct Pads {
     clips: [Option<Arc<Sample>>; BACKING],
     loading: Option<Decode>,
     held: Option<usize>,
-    status: [Arc<AtomicBool>; BACKING + 1],
+    status: [Arc<AtomicU8>; BACKING + 1],
     title: Option<String>,
 }
 impl Pads {
@@ -102,7 +102,7 @@ pub fn song(app: &mut App, index: usize) {
 }
 
 fn trigger(app: &mut App, slot: usize, sample: Arc<Sample>, output: usize, mode: TriggerMode) -> Result<(), String> {
-    let active = Arc::new(AtomicBool::new(false));
+    let active = Arc::new(AtomicU8::new(STATE_PENDING));
     app.pads.status[slot] = active.clone();
     app.transport.live_pad(Command::Play {
         slot,
@@ -159,13 +159,17 @@ pub fn tick(app: &mut App) {
         app.state.live.message = result.and_then(|sample| finish(app, what, path, sample)).err().unwrap_or_default();
         app.invalidate();
     }
-    // A transport request is not evidence of playback. Only the engine sets this flag.
-    // Retain the previous title until the engine accepts or drops this command.
+    // A transport request is not evidence of playback. Only the engine moves this state.
+    // Retain the previous title while the command is still pending in the transport queue.
     let flag = &app.pads.status[BACKING];
-    if !flag.load(Ordering::Acquire) && Arc::strong_count(flag) > 1 {
+    let state = flag.load(Ordering::Acquire);
+    if state == STATE_PENDING && Arc::strong_count(flag) > 1 {
         return;
     }
-    let now = app.pads.title.as_ref().filter(|_| app.pads.status[BACKING].load(Ordering::Acquire)).cloned();
+    if state == STATE_DONE && Arc::strong_count(flag) > 1 {
+        let _ = app.transport.live_pad(Command::Reap);
+    }
+    let now = app.pads.title.as_ref().filter(|_| state == STATE_PLAYING).cloned();
     if app.state.live.backing != now {
         app.state.live.backing = now;
         if app.state.live.backing.is_none() {
@@ -204,6 +208,7 @@ fn run(app: &mut App, a: PadAct) -> Result<(), String> {
                 TriggerMode::Toggle => TriggerMode::Loop,
                 TriggerMode::Loop => TriggerMode::OneShot,
             };
+            if app.pads.held == Some(i) { app.pads.held = None; }
             app.transport.live_pad(Command::Stop(i))?;
         }
         PadAct::Output => {
@@ -303,7 +308,7 @@ mod tests {
             ..Default::default()
         });
         app.pads.title = Some("live".into());
-        app.pads.status[BACKING].store(true, Ordering::Release);
+        app.pads.status[BACKING].store(STATE_PLAYING, Ordering::Release);
         song(&mut app, 1);
         while app.pads.loading.is_some() {
             tick(&mut app);
@@ -311,6 +316,6 @@ mod tests {
         }
         assert_eq!(app.state.live.current, 0);
         assert_eq!(app.state.live.backing.as_deref(), Some("live"));
-        assert!(app.pads.status[BACKING].load(Ordering::Acquire));
+        assert_eq!(app.pads.status[BACKING].load(Ordering::Acquire), STATE_PLAYING);
     }
 }

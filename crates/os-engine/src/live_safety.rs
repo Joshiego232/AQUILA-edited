@@ -106,9 +106,20 @@ impl Safety {
 
     pub(crate) fn output(&mut self, rate: u32, width: usize, main: &mut [f32], extra_width: usize, extra: &mut [f32]) {
         let master = Ramp::new(self.master, self.switch.master_muted(), rate);
-        let frames = main.len() / width;
+        let frames = main.len().checked_div(width).unwrap_or(0);
         master.apply(main, width);
         master.apply(extra, extra_width);
         self.master = master.at(frames.max(extra.len().checked_div(extra_width).unwrap_or(0)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_output_width_does_not_panic() {
+        let mut safety = Safety::new(Arc::new(Switch::default()));
+        safety.output(48_000, 0, &mut [], 0, &mut []);
     }
 }

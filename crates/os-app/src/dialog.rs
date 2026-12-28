@@ -197,8 +197,12 @@ pub enum Then {
     RecordTo(u16),
     /// FILE ▸ Export all playlist track groups...: the rendering folder (`crate::group_export`).
     GroupExport,
-    /// Release: the audio file picked for analysis (`crate::release`).
+    /// Live: the audio file picked for a soundboard pad or backing track (`crate::live_pads`).
     LiveFile(Option<usize>),
+    /// Live: where to save a setlist (`crate::live`).
+    LiveSetlistSave,
+    /// Live: which setlist to open (`crate::live`).
+    LiveSetlistLoad,
     ReleaseAnalysisFile,
     /// Release: the folder the release package goes into (`crate::release`).
     ReleasePackageDir,

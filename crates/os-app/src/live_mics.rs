@@ -63,6 +63,21 @@ mod tests {
     }
 
     #[test]
+    fn eq_button_ignores_live_feedback_cut_slots() {
+        let mut app = setup();
+        app.plugins = crate::plugins::Plugins::builtins();
+        app.state.plugdb.rebuild(&app.state.session.plugins);
+        app.state.selected_mixer = 1;
+        crate::live_feedback::act(&mut app, crate::live_feedback::FeedbackAct::Cut(1000));
+        assert_eq!(crate::live_feedback::filters(&app.state, 1).len(), 1);
+        assert_eq!(slot(&app.state, 1, "ML EQ"), None);
+        act(&mut app, Effect(1, 0));
+        let k = slot(&app.state, 1, "ML EQ").unwrap();
+        assert_ne!(k, crate::live_feedback::filters(&app.state, 1)[0].0);
+        assert_eq!(crate::live_feedback::filters(&app.state, 1).len(), 1);
+    }
+
+    #[test]
     fn separate_inputs_write_four_independent_wavs() {
         let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
         let mut app = setup();
@@ -182,8 +197,13 @@ fn fx(app: &mut App, t: u16, index: u8) -> Option<String> {
 }
 
 pub fn slot(s: &State, t: u16, effect: &str) -> Option<u8> {
-    mixer::user_slots(s,t).find(|&k| {
-        mixer::track(s,t).and_then(|m| m.slots[usize::from(k)].as_ref())
+    let row = mixer::track(s, t)?;
+    mixer::user_slots(s, t).find(|&k| {
+        let idx = usize::from(k);
+        if row.slot_names.get(idx).and_then(|n| n.as_deref()).is_some_and(|n| n.starts_with(crate::live_feedback::PREFIX)) {
+            return false;
+        }
+        row.slots[idx].as_ref()
             .is_some_and(|fx| crate::project_plugins::slot_title(fx) == effect)
     })
 }
@@ -192,8 +212,8 @@ pub fn act(app: &mut App, action: MicAct) {
     use MicAct::*;
     app.state.live.message.clear();
     let t = match action {
-        Record => { if let Some(msg) = record(app) { app.state.live.message = msg; } return; }
-        Stop => { app.act(Action::Stop); return; }
+        Record => { if let Some(msg) = record(app) { app.state.live.message = msg; } app.invalidate(); return; }
+        Stop => { app.act(Action::Stop); app.invalidate(); return; }
         Select(t)|Input(t)|Output(t)|Sends(t)|Arm(t)|Monitor(t)|Point(t)|Level(t,_)|Pan(t,_)|Trim(t,_)|
         Mute(t)|Solo(t)|Fx(t)|Effect(t,_)|Wet(t,_,_) => t,
     };

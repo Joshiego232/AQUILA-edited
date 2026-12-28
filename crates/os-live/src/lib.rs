@@ -70,8 +70,26 @@ impl Setlist {
         Ok(sl)
     }
 }
-fn esc(s: &str) -> String { s.replace('\\', "\\\\").replace('\n', "\\n").replace('\t', "\\t") }
-fn unesc(s: &str) -> String { s.replace("\\t", "\t").replace("\\n", "\n").replace("\\\\", "\\") }
+fn esc(s: &str) -> String { s.replace('\\', "\\\\").replace('\r', "\\r").replace('\n', "\\n").replace('\t', "\\t") }
+fn unesc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('t') => out.push('\t'),
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('\\') => out.push('\\'),
+                Some(other) => { out.push('\\'); out.push(other); }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
 fn nonempty(s: String) -> Option<String> { (!s.is_empty()).then_some(s) }
 
 // ---------- Microphone mixer ----------
@@ -282,6 +300,14 @@ mod tests {
         sl.duplicate(0); assert_eq!(sl.songs.len(), 3); sl.move_song(2, 0); assert_eq!(sl.songs[0].title, "Two");
         sl.songs[0].backing_track = Some("missing.wav".into()); sl.check_assets(|p| p == "one.wav"); assert!(sl.songs[1].missing_assets.is_empty()); assert!(sl.songs[2].missing_assets.is_empty()); assert!(!sl.songs[0].missing_assets.is_empty());
         assert!(Setlist::load("junk").is_err());
+    }
+    #[test] fn setlist_escaping_preserves_windows_paths_and_control_chars() {
+        let mut sl = Setlist { name: "C:\\new\\tour\t1".into(), auto_advance: false, auto_transition_secs: 0.5, songs: vec![song("Line\nOne\r\nTwo", 90.0)] };
+        sl.songs[0].backing_track = Some("C:\\tracks\\new\\take.wav".into());
+        sl.songs[0].notes = "Tab\there\\and\\new".into();
+        sl.songs[0].lyrics = vec!["First\\nliteral".into(), "Second\tline".into()];
+        let loaded = Setlist::load(&sl.save()).unwrap();
+        assert_eq!(loaded, sl);
     }
     #[test] fn mic_mixer_has_four_plus_and_distinguishes_gain() {
         let mut m = MicMixer::with_channels(4);
