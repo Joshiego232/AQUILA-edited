@@ -13,7 +13,7 @@ Order of work: **Memory**, **Remote**, **Release**, **Vocal Studio**, **Live**. 
 - Vocal Studio: not started.
 - Live: not started.
 
-MILESTONE memory: done, commit COMMITHASH
+MILESTONE memory: done, commit 77a3955c
 
 ## Memory — what was built
 
