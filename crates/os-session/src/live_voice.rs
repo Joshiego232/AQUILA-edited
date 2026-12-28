@@ -142,7 +142,8 @@ impl LiveVoice {
         if !self.aside.load(Acquire) { self.sing(stereo, plays_at); }
     }
 
-    /// The same for the output that is the voice's own (`aside`).
+    /// The same for the output that is the voice's own (`aside`). It stays as loud as it is, whatever the room plays; a howl is
+    /// still cut.
     pub fn add_aside(&self, stereo: &mut [f32], plays_at: Option<Instant>) {
         if self.aside.load(Acquire) { self.sing(stereo, plays_at); }
     }
@@ -152,6 +153,9 @@ impl LiveVoice {
         let Ok(mut chain) = self.chain.try_lock() else { return };
         let Some(chain) = chain.as_mut() else { return };
         if let Ok(sound) = self.sound.try_lock() { chain.sound = *sound; }
+        // `Room` weighs what the microphone hears against all that is sent. On an output of its own the song is not in that:
+        // it took the music in the room for the voice coming back, and took the voice away. There the desk says how loud it is.
+        chain.sound.open &= !self.aside.load(Relaxed);
         let from = self.rate.load(Relaxed);
         if from == 0 { return; }
         for part in stereo.chunks_mut(2 * MOST) { chain.play(part, &self.ring, from); }
@@ -676,6 +680,39 @@ mod tests {
             let (pause, sings) = (rms(&out[48_000 * 4 - 3_000..48_000 * 4 - 200]), rms(&out[48_000 * 3 + 8_000..48_000 * 3 + 30_000]));
             assert!(pause < 0.35 * sings && pause < 0.02, "{block}, {near}: {pause} in the pause, {sings} while it sings");
             assert!(sings > if near < 0.2 { 0.03 } else { 0.005 }, "{block}, {near}: only {sings} of the voice");
+        }
+    }
+
+    /// On an output of its own, with the song from the loudspeakers in the microphone.
+    #[test]
+    fn music_in_the_room_does_not_take_the_voice_away() {
+        let music = |n: usize| {
+            let t = n as f64 / f64::from(RATE);
+            let beat = 0.55 + 0.45 * (-(t % 0.5) * 9.0).exp();
+            [110.0, 164.8, 220.0, 277.2, 329.6].iter().map(|hz| (std::f64::consts::TAU * hz * t).sin()).sum::<f64>() as f32 * beat as f32 * 0.08
+        };
+        let sings = |open: bool, echo: f32| {
+            let voice = LiveVoice::new();
+            voice.start(&input(), RATE, Sound { tune: 1.0, echo, open, ..Sound::default() });
+            voice.aside(true);
+            let (mut seed, mut out) = (11, Vec::<f32>::new());
+            for from in (0..48_000 * 6).step_by(128) {
+                // The voice comes back too, 9 ms later and far weaker than the song.
+                let come: Vec<f32> = (from..from + 128).map(|n: usize| {
+                    let back = n.checked_sub(432).and_then(|n| out.get(n)).copied().unwrap_or(0.0) * 0.05;
+                    sung(n, 233.0) * 0.5 + back + 0.15 * music(n) + 0.0005 * noise(&mut seed)
+                }).collect();
+                voice.push(false, RATE, 128, None, |_, k| come[k]);
+                let mut stereo = vec![0.0; 256];
+                voice.add_aside(&mut stereo, None);
+                out.extend(stereo.chunks_exact(2).map(|two| two[0]));
+            }
+            assert_eq!(voice.howls(), 0);
+            rms(&out[48_000 * 5 + 8_000..48_000 * 5 + 30_000])
+        };
+        for echo in [0.0, 0.42] {
+            let (speakers, headphones) = (sings(true, echo), sings(false, echo));
+            assert!(headphones > 0.04 && (speakers / headphones - 1.0).abs() < 0.1, "echo {echo}: {speakers} with loudspeakers, {headphones} without");
         }
     }
 

@@ -1930,6 +1930,7 @@ e in `clip_to`, che riporta dentro anche una finestra riaperta fuori. View > Int
 `crates/os-app/src/voice_out.rs`: un secondo flusso cpal su un dispositivo e una coppia qualsiasi, che chiama `LiveVoice::add_aside`. Con `LiveVoice::aside(true)` l'uscita della canzone non riceve
 più la voce (`add`): sta in una o nell'altra, mai in tutte e due. `stage::let_out` è l'unico punto che accende la voce: legge la scelta (`karaoke_voice_output`), apre l'uscita e dà alla catena la
 frequenza di quella. Se il dispositivo sparisce (`Playing::failed`) la voce torna con la canzone. Sulla coppia dello stesso dispositivo della canzone la frequenza resta quella della canzone.
+Su un'uscita sua `Room` non lavora (`LiveVoice::sing`): non sa che cosa suona la canzone e scambiava la musica in sala per ritorno della voce, che calava di 20 dB e più; lì il volume lo decide il mixer.
 `every_output_here_opens` (`#[ignore]`) apre in silenzio le uscite vere. "Hardware out" del Mixer resta solo per ASIO (`DeviceInfo::pairs`).
 
 ## 66. Mandate prima del fader (ramo `lavoro/30-1`)
