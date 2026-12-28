@@ -136,26 +136,39 @@ fn header(label: String) -> PItem {
     h
 }
 
-/// `capture::devices`, listed again at most every few seconds (the menu is drawn on every repaint while open).
-pub(crate) fn devices() -> Vec<(String, bool, u16)> {
+/// Counts real device listings (not cache hits), so tests can check how often the computer is asked.
+static DEVICE_QUERIES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn device_queries() -> usize {
+    DEVICE_QUERIES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn list_devices() -> Vec<(String, bool, u16)> {
+    DEVICE_QUERIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     #[cfg(test)]
     {
         vec![("Test ASIO".to_string(), true, 2)]
     }
     #[cfg(not(test))]
     {
-        use std::sync::Mutex;
-        use std::time::{Duration, Instant};
-        type Listed = Option<(Instant, Vec<(String, bool, u16)>)>;
-        static CACHE: Mutex<Listed> = Mutex::new(None);
-        let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        match &*c {
-            Some((at, list)) if at.elapsed() < Duration::from_secs(3) => list.clone(),
-            _ => {
-                let list = capture::devices();
-                *c = Some((Instant::now(), list.clone()));
-                list
-            }
+        capture::devices()
+    }
+}
+
+/// `capture::devices`, listed again at most every few seconds (the menu is drawn on every repaint while open).
+pub(crate) fn devices() -> Vec<(String, bool, u16)> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    type Listed = Option<(Instant, Vec<(String, bool, u16)>)>;
+    static CACHE: Mutex<Listed> = Mutex::new(None);
+    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    match &*c {
+        Some((at, list)) if at.elapsed() < Duration::from_secs(3) => list.clone(),
+        _ => {
+            let list = list_devices();
+            *c = Some((Instant::now(), list.clone()));
+            list
         }
     }
 }

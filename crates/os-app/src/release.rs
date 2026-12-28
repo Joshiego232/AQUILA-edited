@@ -1052,6 +1052,17 @@ pub fn sync_preview(s: &State) {
 
 /// Follows Release's background workers (analysis and package writing). Called from `App::tick`.
 pub fn tick(app: &mut App) {
+    // Closed and idle: return at once.
+    if !app.state.release.open
+        && app.release_workers.is_empty()
+        && app.export.is_none()
+        && !app.state.release.rendering
+        && !app.state.release.analysis_pending
+        && !app.state.release.package_busy
+        && !app.state.release.artwork_busy
+    {
+        return;
+    }
     let mut finished: Vec<Done> = Vec::new();
     let mut i = 0;
     while i < app.release_workers.len() {

@@ -59,6 +59,8 @@ pub enum MemAct {
 /// The Memory panel's state, the MIDI history and the capture bookkeeping.
 pub struct MemoryUi {
     pub open: bool,
+    /// Cached setting: false means off and no device work runs on a tick.
+    pub enabled: bool,
     pub trim: bool,
     pub original: bool,
     pub new_track: bool,
@@ -116,6 +118,7 @@ pub struct MemoryMic {
     handle: Option<MicHandle>,
     device: Option<String>,
     failed: Option<String>,
+    retry_at: Option<Instant>,
     open: bool,
     error: Option<String>,
     shared: bool,
@@ -124,7 +127,7 @@ pub struct MemoryMic {
 
 impl Default for MemoryMic {
     fn default() -> Self {
-        Self { handle: None, device: None, failed: None, open: false, error: None, shared: false, status: "Microphone closed".into() }
+        Self { handle: None, device: None, failed: None, retry_at: None, open: false, error: None, shared: false, status: "Microphone closed".into() }
     }
 }
 
@@ -158,6 +161,7 @@ impl Default for MemoryUi {
     fn default() -> Self {
         MemoryUi {
             open: false,
+            enabled: enabled(),
             trim: false,
             original: false,
             new_track: true,
@@ -225,6 +229,7 @@ pub fn take_stream(mic: &mut MemoryMic, device: &str) -> Option<InputStream> {
     let handle = mic.handle.take();
     mic.device = None;
     mic.failed = None;
+    mic.retry_at = None;
     mic.error = None;
     mic.shared = true;
     mic.open = false;
@@ -236,7 +241,17 @@ pub fn take_stream(mic: &mut MemoryMic, device: &str) -> Option<InputStream> {
 }
 
 /// Keeps Memory's microphone open while it is on and the input is free; closes it when off, busy or gone.
-fn reconcile_mic<F>(mic: &mut MemoryMic, sel: Option<&(String, bool, u16)>, busy: bool, mut open: F)
+/// How long a device that did not open waits before it is tried again.
+pub const OPEN_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn reconcile_mic<F>(mic: &mut MemoryMic, sel: Option<&(String, bool, u16)>, busy: bool, open: F)
+where
+    F: FnMut(&str) -> Result<MicHandle, String>,
+{
+    reconcile_mic_at(mic, sel, busy, Instant::now(), open);
+}
+
+fn reconcile_mic_at<F>(mic: &mut MemoryMic, sel: Option<&(String, bool, u16)>, busy: bool, now: Instant, mut open: F)
 where
     F: FnMut(&str) -> Result<MicHandle, String>,
 {
@@ -254,6 +269,7 @@ where
         mic.close_stream_only();
         mic.device = None;
         mic.failed = None;
+        mic.retry_at = None;
         mic.error = None;
         mic.shared = false;
         mic.open = true;
@@ -264,6 +280,7 @@ where
         mic.close_stream_only();
         mic.device = None;
         mic.failed = None;
+        mic.retry_at = None;
         mic.error = None;
         mic.open = false;
         mic.shared = true;
@@ -277,13 +294,14 @@ where
             mic.open = true;
             return;
         }
-        if mic.failed.as_deref() == Some(name.as_str()) {
+        if mic.failed.as_deref() == Some(name.as_str()) && mic.retry_at.is_some_and(|t| now < t) {
             return;
         }
     } else {
         mic.close_stream_only();
         mic.device = None;
         mic.failed = None;
+        mic.retry_at = None;
         mic.error = None;
     }
     match open(name) {
@@ -293,6 +311,7 @@ where
             mic.device = Some(name.clone());
             mic.error = None;
             mic.failed = None;
+            mic.retry_at = None;
             mic.open = true;
             mic.status = match info {
                 Some((rate, channels)) => format!("Microphone open: {name} ({rate} Hz, {channels} ch)"),
@@ -303,6 +322,7 @@ where
             mic.handle = None;
             mic.device = Some(name.clone());
             mic.failed = Some(name.clone());
+            mic.retry_at = Some(now + OPEN_RETRY);
             mic.error = Some(e.clone());
             mic.open = false;
             mic.status = format!("Microphone not open: {e}");
@@ -319,8 +339,9 @@ pub fn seconds() -> u32 {
     if os_memory::DURATIONS.contains(&s) { s } else { os_memory::DEFAULT_SECS }
 }
 
+/// The input devices, from the shared cache (listed again at most every few seconds).
 pub fn devices() -> Vec<(String, bool, u16)> {
-    crate::capture::devices()
+    crate::one_click::devices()
 }
 
 /// The chosen input device: its name, whether it is the ASIO driver and its input channel count.
@@ -393,6 +414,7 @@ pub fn act(app: &mut App, a: MemAct) {
         MemAct::Toggle => {
             let on = !enabled();
             crate::settings_file::set_flag(ON_KEY, on);
+            app.state.memory.enabled = on;
             if !on {
                 os_memory::disable();
                 close_mic(app);
@@ -765,6 +787,13 @@ pub fn tick(state: &mut State, playing: bool, tick: u32) {
 
 /// App tick: updates the capture and keeps the selected input stream open while Memory is on and no track uses it.
 pub fn tick_app(app: &mut App, playing: bool, tick: u32) {
+    // Off: return at once. No device list, no setting read, no allocation.
+    if !app.state.memory.enabled {
+        if app.memory_mic.holds_stream() {
+            close_mic(app);
+        }
+        return;
+    }
     let mut sel = selected_mic_device();
     // A held device that has gone closes the stream instead of switching to another input on its own.
     if let Some(held) = app.memory_mic.device.as_deref() {
@@ -1092,6 +1121,56 @@ mod tests {
         assert!(!app.state.memory.open);
         crate::settings_file::set_flag(ON_KEY, false);
     }
+    #[test]
+    fn device_list_is_not_asked_for_while_memory_is_off_and_only_rarely_while_on() {
+        let _lock = lock();
+        let mut app = app();
+        app.plugins.effects = crate::plugins::builtin_effects();
+        crate::settings_file::set_flag(ON_KEY, false);
+        app.state.memory.enabled = false;
+        let before = crate::one_click::device_queries();
+        for _ in 0..200 {
+            tick_app(&mut app, false, 0);
+        }
+        assert_eq!(crate::one_click::device_queries(), before, "no device list while Memory is off");
+        // Turn it on with the panel action; 200 fast turns must not list the devices each time.
+        act(&mut app, MemAct::Toggle);
+        assert!(app.state.memory.enabled);
+        let on = crate::one_click::device_queries();
+        for _ in 0..200 {
+            tick_app(&mut app, false, 0);
+        }
+        let asked = crate::one_click::device_queries() - on;
+        assert!(asked <= 2, "device list cached while Memory is on: {asked} listings in 200 turns");
+        act(&mut app, MemAct::Toggle);
+        app.state.memory.enabled = false;
+        let _ = close_mic(&mut app);
+        crate::settings_file::set_flag(ON_KEY, false);
+    }
+
+    #[test]
+    fn a_device_that_did_not_open_is_tried_again_after_the_retry_wait() {
+        let _lock = lock();
+        let mut app = app();
+        crate::settings_file::set_flag(ON_KEY, true);
+        let mut mic = MemoryMic::default();
+        let sel = ("Broken Input".to_string(), false, 1);
+        let t0 = Instant::now();
+        let attempts = std::cell::Cell::new(0);
+        let mut open = |_: &str| {
+            attempts.set(attempts.get() + 1);
+            Err("device busy".to_string())
+        };
+        reconcile_mic_at(&mut mic, Some(&sel), false, t0, &mut open);
+        assert_eq!(attempts.get(), 1);
+        reconcile_mic_at(&mut mic, Some(&sel), false, t0 + std::time::Duration::from_secs(1), &mut open);
+        assert_eq!(attempts.get(), 1, "not tried on every turn during the wait");
+        reconcile_mic_at(&mut mic, Some(&sel), false, t0 + OPEN_RETRY + std::time::Duration::from_millis(1), &mut open);
+        assert_eq!(attempts.get(), 2, "tried again after the retry wait");
+        let _ = &mut app;
+        crate::settings_file::set_flag(ON_KEY, false);
+    }
+
     #[test]
     fn memory_opens_the_input_with_no_track_armed_and_closes_it() {
         let _lock = lock();
