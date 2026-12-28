@@ -366,6 +366,8 @@ pub enum Action {
     NewTrackNone,
     /// AQUILA Memory panel actions (`crate::memory`).
     Memory(crate::memory::MemAct),
+    /// AQUILA Remote panel actions (`crate::remote`).
+    RemoteX(crate::remote_web::WebAct),
     /// Karaoke (`crate::stage`).
     Stage(crate::stage::Act),
     /// Another track with the selected one's instrument and settings.
@@ -1498,6 +1500,8 @@ pub struct State {
     pub perf: crate::perf::Perf,
     /// AQUILA Memory: retrospective audio and MIDI capture (`crate::memory`).
     pub memory: crate::memory::MemoryUi,
+    /// AQUILA Remote: embedded local-network control (`crate::remote`).
+    pub remote: crate::remote_web::WebUi,
     /// The Tempo tapper: where it is, the count of taps, the pad's flash.
     pub tapper: crate::tapper::TapperUi,
     /// The container's window: where it is, which container it shows, the levels its chain plays.
@@ -2456,6 +2460,7 @@ impl App {
                 cpu: crate::cpu::Cpu::saved(),
                 perf: crate::perf::Perf::default(),
                 memory: crate::memory::MemoryUi::default(),
+                remote: crate::remote_web::WebUi::default(),
                 tapper: Default::default(),
                 container: Default::default(),
                 palette: Default::default(),
@@ -6559,6 +6564,7 @@ impl App {
             self.invalidate();
         }
         self.record_tick();
+        crate::remote_web::tick(self);
         self.audio_log.tick();
         crate::memory::tick(&mut self.state, self.transport.playing() && !self.transport.paused(), self.transport.tick().max(0.0) as u32);
         self.update_tick();
@@ -15619,6 +15625,7 @@ impl App {
             }
             Action::Perf(p) => self.perf_act(p),
             Action::Memory(a) => crate::memory::act(self, a),
+            Action::RemoteX(a) => crate::remote_web::act(self, a),
             Action::Tapper(a) => self.tapper_act(a),
             Action::Touch(a) => self.touch_act(a),
             Action::Strum(a) => self.strum_act(a),
@@ -16970,6 +16977,7 @@ impl App {
             MenuCmd::Metronome => self.toggle_metronome(),
             MenuCmd::AudioLog => self.toggle_audio_log(),
             MenuCmd::Memory => crate::memory::open(self),
+            MenuCmd::Remote => crate::remote_web::open(self),
             MenuCmd::DumpAudioLog => {
                 let m = self.dump_audio_log();
                 self.state.message = Some(m);

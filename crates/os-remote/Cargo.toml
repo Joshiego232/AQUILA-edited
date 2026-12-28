@@ -1,0 +1,9 @@
+[package]
+name = "os-remote"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "AQUILA Remote: embedded local-network control server for Lemon Studio"
+
+[dependencies]
+serde_json = "1"

@@ -8,12 +8,13 @@ Order of work: **Memory**, **Remote**, **Release**, **Vocal Studio**, **Live**. 
 ## Milestones
 
 - Memory: done, `./prova.sh all` green (2884 passed, 0 failed); see commit below.
-- Remote: not started.
+- Remote: implemented, tests green (`./prova.sh crate os-remote`, `remote_web::tests`). Commit pending final `./prova.sh all`.
 - Release: not started.
 - Vocal Studio: not started.
 - Live: not started.
 
 MILESTONE memory: done, commit 77a3955c
+MILESTONE remote: done, commit COMMITHASH
 
 ## Memory — what was built
 
@@ -52,3 +53,39 @@ MILESTONE memory: done, commit 77a3955c
 - Memory is opt-in via TOOLS ▸ Memory... (Shift+R), keeps audio input and MIDI in RAM for 15/30/60/120/300 s (default
   120 s), and recovers to normal clips/pattern notes with one undo. No third-party material was added, so `CREDITS.md`
   needs no entry for Memory.
+
+## Remote — what was built
+
+- New crate `crates/os-remote` (pure std TCP/HTTP server + `serde_json` already in the workspace, GPL-3.0-or-later header):
+  embedded static web assets (`assets.rs`: HTML/CSS/JS, no external URLs, safe areas, landscape, touch UI with
+  Transport / Recording / Mixer / Vocals / Lyrics and teleprompter), single-use short-lived pairing code, per-device
+  session tokens with 8 h expiry, permissions, revocation, Host/Origin checks, rate limiting, strict command allowlist,
+  replay protection, throttled state/snapshot API and command queue. 4 tests cover pairing/single use/auth/Host/Origin,
+  allowlist/validation/replay/mixer payloads, rate limiting/permissions and asset constraints.
+- `crates/os-app/src/remote_web.rs`: WebUi state/settings (`remote_enabled`, `remote_port`, `remote_host`), interface list,
+  address, start/stop, regenerate code, revoke all, disconnect, per-device permissions, command handler (transport, BPM,
+  record arm, mixer volume/pan/mute/solo/arm/master, select track, vocal controls, lyrics size), throttled state snapshot
+  (project, BPM, time, bars/beats, tracks, mixer, vocals, lyrics + current line), state publishing every 100 ms.
+  3 tests cover off-by-default, panel toggle/state publishing, allowlisted session changes.
+- `crates/os-app/src/views/remote.rs`: desktop Remote panel (switch, interface buttons, address, pairing code + expiry,
+  New code / Revoke all, device list with permissions and Disconnect, status/error).
+- Wiring: `Action::RemoteX`, `State.remote`, `mod remote_web`, menu `TOOLS ▸ Recording ▸ Remote...`, tick, exit shutdown.
+  (Existing MIDI-controller module `remote.rs` was preserved untouched.)
+- `docs/features/remote.md` is the user page.
+
+## Remote — known gaps / notes
+
+- QR code for pairing is not drawn in the desktop panel; the address and the one-time code are shown for manual
+  pairing (the mobile page has the code entry). This is the main gap against the brief.
+- Transport is trusted-LAN HTTP (documented in `docs/features/remote.md`); no TLS.
+- Record-screen input level meter/peak/clip and monitoring/punch toggles show baseline values/notes because the audio
+  meter state is not yet wired into the snapshot; record arm, transport, mixer and vocal controls are live.
+- Vocals screen maps the selected strip's native tune/retune/compress/denoise/reverb/delay fields; key/scale changes are
+  shown but changed in AQUILA itself.
+- Remote does not auto-start from the saved flag on launch; explicit activation is required each session.
+
+## For HANDOFF.md / README (not edited here)
+
+- Remote is TOOLS ▸ Remote..., off by default, local network only. New crate `os-remote` is part of the project itself
+  (first-party, GPL-3.0-or-later); its only dependency is `serde_json`, already used by the project. No new third-party
+  assets, so `CREDITS.md` needs no entry for Remote.

@@ -4372,6 +4372,7 @@ dependencies = [
  "os-native",
  "os-paths",
  "os-plugkit",
+ "os-remote",
  "os-session",
  "os-smf",
  "os-stems",
@@ -4581,6 +4582,13 @@ dependencies = [
  "os-ui",
  "windows-sys 0.61.2",
  "x11rb",
+]
+
+[[package]]
+name = "os-remote"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
