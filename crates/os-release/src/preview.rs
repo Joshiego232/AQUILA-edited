@@ -87,7 +87,7 @@ pub fn process(frames: &[[f32; 2]], gain_db: f64, mono: bool, small_speaker: boo
     let gain = 10.0f64.powf(gain_db / 20.0) as f32;
     let ceiling = 10.0f64.powf(ceiling_db / 20.0) as f32;
     let mut out = Vec::with_capacity(frames.len());
-    let (mut hp_l, mut hp_r, mut lp_l, mut lp_r) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    let (mut hp_l, mut hp_r, mut x1_l, mut x1_r, mut lp_l, mut lp_r) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
     for f in frames {
         let mut l = f[0] * gain;
         let mut r = f[1] * gain;
@@ -98,18 +98,15 @@ pub fn process(frames: &[[f32; 2]], gain_db: f64, mono: bool, small_speaker: boo
         }
         if small_speaker {
             // One-pole high-pass at ~180 Hz and low-pass at ~7 kHz at 48 kHz; coefficients approximate at other rates.
-            let a_hp = 0.976f32;
-            let y_l = a_hp * (hp_l + l - r * 0.0);
-            let _ = y_l;
-            // high-pass state: y[n] = a*(y[n-1] + x[n] - x[n-1])
-            let _ = (hp_l, hp_r);
-            let hp = 0.975f32;
-            let prev_l = hp_l;
-            hp_l = l;
-            l = hp * (prev_l + l - hp_l);
-            let prev_r = hp_r;
-            hp_r = r;
-            r = hp * (prev_r + r - hp_r);
+            let a = 0.976f32;
+            let yl = a * (hp_l + l - x1_l);
+            let yr = a * (hp_r + r - x1_r);
+            hp_l = yl;
+            hp_r = yr;
+            x1_l = l;
+            x1_r = r;
+            l = yl;
+            r = yr;
             lp_l += 0.25 * (l - lp_l);
             lp_r += 0.25 * (r - lp_r);
             l = lp_l;
@@ -166,6 +163,13 @@ mod tests {
         assert_eq!(mono[0][0], mono[0][1]);
         let small = process(&src, 0.0, false, true, 0.0);
         assert_eq!(small.len(), src.len());
+        let dc = vec![[0.5f32, 0.5]; 500];
+        let dc_out = process(&dc, 0.0, false, true, 0.0);
+        assert!(dc_out.last().unwrap()[0].abs() < 0.05, "small-speaker HP attenuates DC: {}", dc_out.last().unwrap()[0]);
+        let tone: Vec<[f32; 2]> = (0..500).map(|i| { let v = 0.5 * (std::f32::consts::TAU * 1000.0 * i as f32 / 48_000.0).sin(); [v, v] }).collect();
+        let tone_out = process(&tone, 0.0, false, true, 0.0);
+        let peak = tone_out[200..].iter().map(|f| f[0].abs()).fold(0.0f32, f32::max);
+        assert!(peak > 0.25, "small-speaker passes 1 kHz tone: {peak}");
         assert!(codec_note("mp3", false).contains("no mp3 encoder"));
         assert!(codec_note("mp3", true).contains("encoder available"));
     }

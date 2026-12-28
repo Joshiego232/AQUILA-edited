@@ -552,10 +552,7 @@ fn render_selected(app: &mut App) {
             next_task(app);
         }
         Err(e) => {
-            // Keep a previous note such as the skipped clean version if present.
-            if app.state.message.is_none() {
-                app.state.message = Some(e);
-            }
+            app.state.message = Some(e);
             app.invalidate();
         }
     }
@@ -578,28 +575,34 @@ fn cancel_render(app: &mut App) {
     app.invalidate();
 }
 
-fn spawn_worker(app: &mut App, f: impl FnOnce() -> Done + Send + 'static) {
+fn spawn_worker(app: &mut App, f: impl FnOnce() -> Done + Send + 'static, on_panic: impl FnOnce() -> Done + Send + 'static) {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(f());
+        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| on_panic());
+        let _ = tx.send(done);
     });
     app.release_workers.push(rx);
 }
 
 fn start_analysis_worker(app: &mut App, path: PathBuf) {
     let source = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+    let fallback_source = source.clone();
     app.state.release.analysis_pending = true;
     app.state.message = Some(format!("Analysing {}...", source));
-    spawn_worker(app, move || {
-        let result = match std::fs::read(&path) {
-            Ok(bytes) => match os_release::analysis::read_wav(&bytes) {
-                Ok(audio) => Ok(os_release::analyze(&audio)),
-                Err(e) => Err(format!("{}: {e}", path.display())),
-            },
-            Err(e) => Err(format!("Could not read {}: {e}", path.display())),
-        };
-        Done::Analysis { source, result }
-    });
+    spawn_worker(
+        app,
+        move || {
+            let result = match std::fs::read(&path) {
+                Ok(bytes) => match os_release::analysis::read_wav(&bytes) {
+                    Ok(audio) => Ok(os_release::analyze(&audio)),
+                    Err(e) => Err(format!("{}: {e}", path.display())),
+                },
+                Err(e) => Err(format!("Could not read {}: {e}", path.display())),
+            };
+            Done::Analysis { source, result }
+        },
+        move || Done::Analysis { source: fallback_source, result: Err("Analysis worker failed".into()) },
+    );
     app.invalidate();
 }
 
@@ -687,18 +690,23 @@ pub fn artwork_chosen(app: &mut App, path: PathBuf) {
         return;
     }
     let source = path.display().to_string();
+    let fallback_source = source.clone();
     app.state.release.artwork_busy = true;
     app.state.message = Some(format!("Reading artwork {source}..."));
-    spawn_worker(app, move || {
-        let result = match std::fs::read(&path) {
-            Ok(bytes) => match os_release::inspect_artwork(&bytes) {
-                Ok(info) => Ok((info, bytes)),
-                Err(e) => Err(format!("{}: {e}", path.display())),
-            },
-            Err(e) => Err(format!("Could not read {}: {e}", path.display())),
-        };
-        Done::Artwork { source, result }
-    });
+    spawn_worker(
+        app,
+        move || {
+            let result = match std::fs::read(&path) {
+                Ok(bytes) => match os_release::inspect_artwork(&bytes) {
+                    Ok(info) => Ok((info, bytes)),
+                    Err(e) => Err(format!("{}: {e}", path.display())),
+                },
+                Err(e) => Err(format!("Could not read {}: {e}", path.display())),
+            };
+            Done::Artwork { source, result }
+        },
+        move || Done::Artwork { source: fallback_source, result: Err("Artwork worker failed".into()) },
+    );
     app.invalidate();
 }
 
@@ -739,34 +747,38 @@ fn export_artwork(app: &mut App, format: u8) {
     let label = if format == 1 { "JPEG" } else { "PNG" };
     app.state.release.artwork_busy = true;
     app.state.message = Some(format!("Exporting artwork {label} {size}×{size} on a worker thread..."));
-    spawn_worker(app, move || {
-        let result = (|| -> Result<String, String> {
-            let (w, h, px) = crate::wallpaper::decode(&bytes).ok_or("Artwork could not be decoded (PNG or JPEG)")?;
-            let mut rgb = Vec::with_capacity(w * h * 3);
-            for p in &px {
-                rgb.push((p >> 16) as u8);
-                rgb.push((p >> 8) as u8);
-                rgb.push(*p as u8);
-            }
-            let resized = os_release::artwork::square_crop_resize(w as u32, h as u32, &rgb, size)?;
-            std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            if format == 1 {
-                let jpeg = os_release::artwork::encode_jpeg(size, size, &resized, quality)?;
-                std::fs::write(&path, jpeg).map_err(|e| format!("{}: {e}", path.display()))?;
-            } else {
-                let mut rgba = Vec::with_capacity((size as usize) * (size as usize) * 4);
-                for c in resized.chunks_exact(3) {
-                    rgba.extend_from_slice(&[c[0], c[1], c[2], 255]);
+    spawn_worker(
+        app,
+        move || {
+            let result = (|| -> Result<String, String> {
+                let (w, h, px) = crate::wallpaper::decode(&bytes).ok_or("Artwork could not be decoded (PNG or JPEG)")?;
+                let mut rgb = Vec::with_capacity(w * h * 3);
+                for p in &px {
+                    rgb.push((p >> 16) as u8);
+                    rgb.push((p >> 8) as u8);
+                    rgb.push(*p as u8);
                 }
-                let isize_ = tiny_skia::IntSize::from_wh(size, size).ok_or("Invalid artwork size")?;
-                let pm = tiny_skia::Pixmap::from_vec(rgba, isize_).ok_or("Could not build the artwork image")?;
-                let png = pm.encode_png().map_err(|e| format!("PNG encode: {e}"))?;
-                std::fs::write(&path, png).map_err(|e| format!("{}: {e}", path.display()))?;
-            }
-            Ok(path.display().to_string())
-        })();
-        Done::ArtworkExport(result)
-    });
+                let resized = os_release::artwork::square_crop_resize(w as u32, h as u32, &rgb, size)?;
+                std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                if format == 1 {
+                    let jpeg = os_release::artwork::encode_jpeg(size, size, &resized, quality)?;
+                    std::fs::write(&path, jpeg).map_err(|e| format!("{}: {e}", path.display()))?;
+                } else {
+                    let mut rgba = Vec::with_capacity((size as usize) * (size as usize) * 4);
+                    for c in resized.chunks_exact(3) {
+                        rgba.extend_from_slice(&[c[0], c[1], c[2], 255]);
+                    }
+                    let isize_ = tiny_skia::IntSize::from_wh(size, size).ok_or("Invalid artwork size")?;
+                    let pm = tiny_skia::Pixmap::from_vec(rgba, isize_).ok_or("Could not build the artwork image")?;
+                    let png = pm.encode_png().map_err(|e| format!("PNG encode: {e}"))?;
+                    std::fs::write(&path, png).map_err(|e| format!("{}: {e}", path.display()))?;
+                }
+                Ok(path.display().to_string())
+            })();
+            Done::ArtworkExport(result)
+        },
+        || Done::ArtworkExport(Err("Artwork export worker failed".into())),
+    );
     app.invalidate();
 }
 
@@ -836,7 +848,11 @@ fn build_package(app: &mut App) {
     let _ = (artist, title);
     app.state.release.package_busy = true;
     app.state.message = Some("Writing the release package on a worker thread...".into());
-    spawn_worker(app, move || Done::Package(package_worker(input)));
+    spawn_worker(
+        app,
+        move || Done::Package(package_worker(input)),
+        || Done::Package(Err("Release package worker failed".into())),
+    );
     app.invalidate();
 }
 
@@ -899,21 +915,43 @@ fn package_worker(input: PackageInput) -> Result<PackageDone, String> {
     for l in &qc {
         pkg.report_lines.push(l.clone());
     }
-    let root = pkg.write(&input.parent, &lines)?;
-    let zip_path = root.with_extension("zip");
-    std::fs::write(&zip_path, pkg.zip_bytes()).map_err(|e| format!("{}: {e}", zip_path.display()))?;
+    let (root, zip_path) = pkg.write_with_zip(&input.parent, &lines)?;
     let files = pkg.files.len();
     Ok(PackageDone { root, zip: zip_path, files, qc })
+}
+
+fn write_unique(dir: &Path, name: &str, text: &str) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    let (stem, ext) = match name.split_once('.') {
+        Some((s, e)) => (s, format!(".{e}")),
+        None => (name, String::new()),
+    };
+    for n in 1u32.. {
+        let candidate = if n == 1 {
+            dir.join(name)
+        } else {
+            dir.join(format!("{stem} ({n}){ext}"))
+        };
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
+            Ok(mut f) => {
+                f.write_all(text.as_bytes())?;
+                f.flush()?;
+                return Ok(candidate);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!()
 }
 
 fn export_metadata(app: &mut App, kind: u8) {
     let dir = base_dir(&app.state);
     let m = app.state.release.metadata.clone();
     let (name, text) = match kind { 0 => ("metadata.json", m.to_json()), 1 => ("metadata.csv", m.to_csv()), _ => ("metadata.txt", m.to_text()) };
-    let path = dir.join(name);
-    match std::fs::write(&path, text) {
-        Ok(()) => app.state.message = Some(format!("Wrote {}", path.display())),
-        Err(e) => app.state.message = Some(format!("Could not write {}: {e}", path.display())),
+    match write_unique(&dir, name, &text) {
+        Ok(path) => app.state.message = Some(format!("Wrote {}", path.display())),
+        Err(e) => app.state.message = Some(format!("Could not write {}: {e}", dir.join(name).display())),
     }
     app.invalidate();
 }
@@ -930,10 +968,9 @@ fn export_lyrics(app: &mut App, kind: u8) {
         (os_release::LyricFormat::Ttml, "lyrics.ttml"),
     ];
     let (fmt, name) = formats[(kind as usize).min(formats.len() - 1)];
-    let path = dir.join(name);
-    match std::fs::write(&path, d.export(fmt)) {
-        Ok(()) => app.state.message = Some(format!("Wrote {}", path.display())),
-        Err(e) => app.state.message = Some(format!("Could not write {}: {e}", path.display())),
+    match write_unique(&dir, name, &d.export(fmt)) {
+        Ok(path) => app.state.message = Some(format!("Wrote {}", path.display())),
+        Err(e) => app.state.message = Some(format!("Could not write {}: {e}", dir.join(name).display())),
     }
     app.invalidate();
 }
@@ -1640,6 +1677,16 @@ mod tests {
         let base = base_dir(&app.state);
         assert!(base.join("metadata.csv").exists());
         assert!(base.join("lyrics.ttml").exists());
+        // Exporting metadata again keeps the first file's bytes and writes a numbered copy.
+        let first_json = std::fs::read(base.join("metadata.json")).unwrap();
+        app.state.release.metadata.title = "Second".into();
+        act(&mut app, RelAct::ExportMetadata(0));
+        assert_eq!(std::fs::read(base.join("metadata.json")).unwrap(), first_json);
+        assert!(base.join("metadata (2).json").exists());
+        // Render error is always shown even when a prior status message is present.
+        app.state.message = Some("Previous note".into());
+        act(&mut app, RelAct::RenderSelected);
+        assert!(app.state.message.as_deref().unwrap().starts_with("Release:"), "{:?}", app.state.message);
         act(&mut app, RelAct::ValidateLyrics);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(base.join("Releases"));

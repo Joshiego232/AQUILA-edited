@@ -137,17 +137,35 @@ impl ReleasePackage {
         out
     }
 
-    /// Writes the package folders into `parent/Artist - Title/`, never overwriting an existing package folder: if it
-    /// exists, a numbered name is chosen instead. Returns the package root.
-    pub fn write(&self, parent: &Path, audio_lines: &[String]) -> Result<PathBuf, String> {
+    /// Writes the package folders and a matching stored ZIP into `parent`, never overwriting an existing folder or
+    /// ZIP archive (even when the title contains dots). Returns `(root_dir, zip_path)`.
+    pub fn write_with_zip(&self, parent: &Path, audio_lines: &[String]) -> Result<(PathBuf, PathBuf), String> {
+        use std::io::Write;
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         let base = self.root_name();
-        let mut root = parent.join(&base);
+        let mut name = base.clone();
+        let mut root = parent.join(&name);
+        let mut zip_path = parent.join(format!("{name}.zip"));
         let mut n = 2;
-        while root.exists() {
-            root = parent.join(format!("{base} ({n})"));
+        while root.exists() || zip_path.exists() {
+            name = format!("{base} ({n})");
+            root = parent.join(&name);
+            zip_path = parent.join(format!("{name}.zip"));
             n += 1;
         }
+        let (report, sums_text) = self.write_into(&root, audio_lines)?;
+        let zip_bytes = self.build_zip(&name, &report, &sums_text);
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&zip_path)
+            .map_err(|e| format!("{}: {e}", zip_path.display()))?;
+        f.write_all(&zip_bytes).map_err(|e| format!("{}: {e}", zip_path.display()))?;
+        f.flush().map_err(|e| format!("{}: {e}", zip_path.display()))?;
+        Ok((root, zip_path))
+    }
+
+    fn write_into(&self, root: &Path, audio_lines: &[String]) -> Result<(String, String), String> {
         for folder in FOLDERS {
             std::fs::create_dir_all(root.join(folder)).map_err(|e| format!("{}: {e}", root.join(folder).display()))?;
         }
@@ -163,22 +181,44 @@ impl ReleasePackage {
         for (path, sum) in &sums {
             sums_text.push_str(&format!("{sum}  {path}\n"));
         }
-        std::fs::write(root.join("Reports").join("quality-control.txt"), report).map_err(|e| e.to_string())?;
-        std::fs::write(root.join("Checksums").join("SHA256SUMS.txt"), sums_text).map_err(|e| e.to_string())?;
+        std::fs::write(root.join("Reports").join("quality-control.txt"), &report).map_err(|e| e.to_string())?;
+        std::fs::write(root.join("Checksums").join("SHA256SUMS.txt"), &sums_text).map_err(|e| e.to_string())?;
+        Ok((report, sums_text))
+    }
+
+    fn build_zip(&self, root_name: &str, report: &str, sums_text: &str) -> Vec<u8> {
+        let mut entries: Vec<(String, Vec<u8>)> = self.files.iter().map(|f| (format!("{root_name}/{}/{}", f.folder, f.name), f.bytes.clone())).collect();
+        entries.push((format!("{root_name}/Reports/quality-control.txt"), report.as_bytes().to_vec()));
+        entries.push((format!("{root_name}/Checksums/SHA256SUMS.txt"), sums_text.as_bytes().to_vec()));
+        zip_stored(&entries)
+    }
+
+    /// Writes the package folders into `parent/Artist - Title/`, never overwriting an existing package folder: if it
+    /// exists, a numbered name is chosen instead. Returns the package root.
+    pub fn write(&self, parent: &Path, audio_lines: &[String]) -> Result<PathBuf, String> {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        let base = self.root_name();
+        let mut root = parent.join(&base);
+        let mut n = 2;
+        while root.exists() {
+            root = parent.join(format!("{base} ({n})"));
+            n += 1;
+        }
+        self.write_into(&root, audio_lines)?;
         Ok(root)
     }
 
     /// The same package as a stored ZIP archive (no compression, standard ZIP headers so any unzip tool opens it).
     pub fn zip_bytes(&self) -> Vec<u8> {
-        let mut entries: Vec<(String, Vec<u8>)> = self.files.iter().map(|f| (format!("{}/{}/{}", self.root_name(), f.folder, f.name), f.bytes.clone())).collect();
+        let mut sums = self.checksums();
         let report = self.report(&[]);
-        entries.push((format!("{}/Reports/quality-control.txt", self.root_name()), report.into_bytes()));
-        let mut sums = String::new();
-        for (path, sum) in self.checksums() {
-            sums.push_str(&format!("{sum}  {path}\n"));
+        sums.push(("Reports/quality-control.txt".into(), sha256_hex(report.as_bytes())));
+        sums.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut sums_text = String::new();
+        for (path, sum) in &sums {
+            sums_text.push_str(&format!("{sum}  {path}\n"));
         }
-        entries.push((format!("{}/Checksums/SHA256SUMS.txt", self.root_name()), sums.into_bytes()));
-        zip_stored(&entries)
+        self.build_zip(&self.root_name(), &report, &sums_text)
     }
 }
 
@@ -294,6 +334,22 @@ mod tests {
         let text = String::from_utf8_lossy(&zip);
         assert!(text.contains("Masters/master.wav"));
         assert!(text.contains("quality-control.txt"));
+        // write_with_zip keeps pre-existing zips, preserves dots in titles, and embeds the exact QC report & hashes.
+        let mut dotted = ReleasePackage::new("Artist", "Song v1.0");
+        dotted.add("Masters", "master.wav", b"DATA".to_vec());
+        std::fs::create_dir_all(&dir).unwrap();
+        let existing_zip = dir.join("Artist - Song v1.0.zip");
+        std::fs::write(&existing_zip, b"keep-existing-zip").unwrap();
+        let (r_zip, z_path) = dotted.write_with_zip(&dir, &["Integrated loudness: -12.3 LUFS".into()]).unwrap();
+        assert_eq!(std::fs::read(&existing_zip).unwrap(), b"keep-existing-zip");
+        assert!(r_zip.ends_with("Artist - Song v1.0 (2)"), "{}", r_zip.display());
+        assert!(z_path.ends_with("Artist - Song v1.0 (2).zip"), "{}", z_path.display());
+        let z_text = String::from_utf8_lossy(&std::fs::read(&z_path).unwrap()).into_owned();
+        assert!(z_text.contains("Artist - Song v1.0 (2)/Masters/master.wav"));
+        assert!(z_text.contains("Integrated loudness: -12.3 LUFS"));
+        let folder_sums = std::fs::read_to_string(r_zip.join("Checksums").join("SHA256SUMS.txt")).unwrap();
+        assert!(folder_sums.contains("Reports/quality-control.txt"));
+        assert!(z_text.contains(&folder_sums));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
