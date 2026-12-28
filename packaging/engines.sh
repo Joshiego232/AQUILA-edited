@@ -2,7 +2,7 @@
 # Copyright (C) 2026 AQUILA contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 # This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
-#
+
 # The two engines that AQUILA carries inside and that Cargo does not build: Master Assistant (C++, JUCE) and Verovio, which
 # engraves the Score Editor's pages.
 #   packaging/engines.sh <windows|linux|macos> <x86_64|aarch64> <folder>
