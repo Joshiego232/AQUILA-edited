@@ -694,7 +694,7 @@ fn apply(app: &mut App) {
         snapshots.push(if source <= last {
             Snap::mixer_routes(s, source).expect("planned mixer source")
         } else {
-            Snap::MixerRoutes(source, vec![0], Vec::new())
+            Snap::MixerRoutes(source, vec![0], Vec::new(), Vec::new())
         });
     }
     let edit = Snap::Several(snapshots);
@@ -738,6 +738,7 @@ fn apply(app: &mut App) {
         if let Some(track) = mixer::track_mut(s, source) {
             track.routes = vec![output];
             track.send_levels.clear();
+            track.pre_sends.clear();
         }
     }
     // Keep the clip list and its active selection in the same relative order.

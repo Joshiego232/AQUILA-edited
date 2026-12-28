@@ -1931,3 +1931,9 @@ e in `clip_to`, che riporta dentro anche una finestra riaperta fuori. View > Int
 più la voce (`add`): sta in una o nell'altra, mai in tutte e due. `stage::let_out` è l'unico punto che accende la voce: legge la scelta (`karaoke_voice_output`), apre l'uscita e dà alla catena la
 frequenza di quella. Se il dispositivo sparisce (`Playing::failed`) la voce torna con la canzone. Sulla coppia dello stesso dispositivo della canzone la frequenza resta quella della canzone.
 `every_output_here_opens` (`#[ignore]`) apre in silenzio le uscite vere. "Hardware out" del Mixer resta solo per ASIO (`DeviceInfo::pairs`).
+
+## 66. Mandate prima del fader (ramo `lavoro/30-1`)
+
+`MixerTrack::pre_sends`: le destinazioni che ricevono la traccia prima di volume e pan (dopo effetti ed EQ). Una traccia spenta tace anche lì. Motore: `finish_mix_audio` mette da parte il suono prima
+del fader (`MixTrack::before`) solo se serve, `send_mix_audio` passa dall'uno all'altro sfumando (`Route::tap`), quindi si può cambiare mentre suona. Nel file: blocco `LMPF`, che le versioni di prima ignorano.
+Dove si spostano o si tolgono le `routes` vanno trattate anche le `pre_sends`. Scelta: tasto destro sulla manopola della mandata; arancione = pre.

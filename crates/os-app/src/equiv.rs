@@ -691,6 +691,10 @@ fn canonical(p: &os_model::Project) -> os_model::Project {
         m.send_levels.retain(|&(_, l)| (l - 0.8).abs() > 1e-9);
         // A save writes them by destination (os-flp mixer records), whatever order they were set in.
         m.send_levels.sort_by_key(|&(d, _)| d);
+        // Only a send that is there can be before the fader.
+        let routes = m.routes.clone();
+        m.pre_sends.retain(|d| routes.contains(d));
+        m.pre_sends.sort_unstable();
     }
     p
 }

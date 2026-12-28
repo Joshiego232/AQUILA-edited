@@ -112,7 +112,7 @@ pub enum Snap {
     Varispeed(i16, Option<u32>),
     /// Mixer track `.0`'s volume fader (0..1, the fader law; `None`: the track's default).
     Fader(u16, Option<f64>),
-    MixerRoutes(u16, Vec<u16>, Vec<(u16, f64)>),
+    MixerRoutes(u16, Vec<u16>, Vec<(u16, f64)>, Vec<u16>),
     TrackColor(u16,Option<os_model::Rgb>),
     PianoPartColor(usize, Option<os_model::Rgb>),
     MidiLinks(Vec<os_model::midi_patch::Link>),
@@ -409,7 +409,7 @@ fn rescale_pattern(p: &mut os_model::Pattern, from: u16, to: u16) {
 impl Snap {
     pub(crate) fn mixer_routes(s: &State, track: u16) -> Option<Self> {
         let channel = crate::mixer::track(s, track)?;
-        Some(Self::MixerRoutes(track, channel.routes.clone(), channel.send_levels.clone()))
+        Some(Self::MixerRoutes(track, channel.routes.clone(), channel.send_levels.clone(), channel.pre_sends.clone()))
     }
 
     pub fn ara(s:&State,row:usize)->Option<Self>{let c=s.project.channels.get(row)?;Some(Self::Ara(row,c.plugin.clone(),c.plugin_state.clone()))}
@@ -886,10 +886,11 @@ impl Snap {
             Snap::ConsoleDrive(index, drive) => {
                 if let Some(m) = crate::mixer::track_mut(s, index) { m.console_drive = drive; }
             }
-            Snap::MixerRoutes(track, routes, levels) => {
+            Snap::MixerRoutes(track, routes, levels, pre) => {
                 if let Some(channel) = crate::mixer::track_mut(s, track) {
                     channel.routes = routes;
                     channel.send_levels = levels;
+                    channel.pre_sends = pre;
                 }
             }
             Snap::MixerInsert{n,count,remove,previous,selection}=>{if remove {crate::mixer::undo_insert(s,n,count);}else{crate::mixer::insert_tracks(s,Some(n),count);}s.selected_mixer=previous;s.mixer.sel=selection;},

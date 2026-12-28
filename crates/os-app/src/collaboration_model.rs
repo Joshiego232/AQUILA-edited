@@ -265,6 +265,7 @@ fn check(p: &Project) -> Result<()> {
             || m.send_levels
                 .iter()
                 .any(|(r, v)| !mixer.contains(r) || !v.is_finite() || !(0. ..=1.).contains(v))
+            || m.pre_sends.iter().any(|r| !mixer.contains(r))
             || m.volume
                 .is_some_and(|v| !v.is_finite() || !(0. ..=1.).contains(&v))
             || m.pan

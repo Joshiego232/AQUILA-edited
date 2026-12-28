@@ -1978,6 +1978,10 @@ pub struct MixerTrack {
     /// Explicit send levels `(destination, level 0..=1)`; routes without an entry send at unity
     /// (0.8). A level of 0 is a sidechain-only route: no audio reaches the destination's mix.
     pub send_levels: Vec<(u16, f64)>,
+    /// The destinations that hear this track before its fader, whatever its volume and panning are. A track that is switched
+    /// off is silent there too.
+    #[serde(default)]
+    pub pre_sends: Vec<u16>,
     /// 0.0..=1.0 fader position; 0.8 = unity (the default).
     pub volume: Option<f64>,
     /// -1.0 ..= 1.0.
@@ -2130,6 +2134,7 @@ impl PartialEq for MixerTrack {
             strip_bypassed,
             tame_hard,
             hardware_output,
+            pre_sends,
             latency_out,
             latency_in,
             delay_output,
@@ -2182,6 +2187,7 @@ impl PartialEq for MixerTrack {
             && *parametric_pre == o.parametric_pre
             && *eq == o.eq
             && *hardware_output == o.hardware_output
+            && *pre_sends == o.pre_sends
             && *latency_out == o.latency_out
             && *latency_in == o.latency_in
             && *delay_output == o.delay_output
@@ -2291,6 +2297,7 @@ impl MixerTrack {
             strip_bypassed: false,
             tame_hard: false,
             hardware_output: None,
+            pre_sends: Vec::new(),
             latency_out: 0.0,
             latency_in: 0.0,
             delay_output: true,

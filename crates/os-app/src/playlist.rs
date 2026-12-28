@@ -6049,6 +6049,7 @@ pub fn knob_menu(s: &State, auto: Option<(u32, String, f64)>, typein: Option<cra
         _ => None,
     };
     let mut items: Vec<PItem> = reset.map(|c| PItem::new("Reset", Cmd::Reset(c))).into_iter().collect();
+    if let Some(crate::typein::Target::Knob(crate::knobs::KnobId::Send(from, to))) = typein { items.push(crate::mixer::pre_send_item(s, from, to)); }
     let events = crate::events::menu_item(auto.as_ref(), None);
     if let Some((tgt, name, value)) = auto {
         items.push(crate::peak_link::menu(s,tgt,value));

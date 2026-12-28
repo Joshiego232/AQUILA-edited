@@ -74,7 +74,7 @@ fn silent_strip_keeps_delayed_sends_and_meter_release() {
     let mut track = MixTrack::unity();
     let mut zeros = [0.; 16];
     assert!(finish_mix_audio(&mut track, &mut zeros, 8, 48_000));
-    let mut route = Route { dest: 0, gain: 1., glide: os_dsp::glide::Glide::new(1.), pad: Default::default() };
+    let mut route = Route { dest: 0, gain: 1., glide: os_dsp::glide::Glide::new(1.), pre: false, tap: os_dsp::glide::Glide::new(0.), pad: Default::default() };
     route.pad.set_len(8);
     route.pad.run(&mut [0.5; 16]);
     track.routes.push(route);
@@ -90,6 +90,44 @@ fn silent_strip_keeps_delayed_sends_and_meter_release() {
     assert_eq!(track.peak, [0., 0.375]);
     assert!(!finish_mix_audio(&mut track, &mut [0.; 16], 8, 48_000));
     assert!(track.vu.level()[1] > 0.);
+}
+/// A send before the fader hears the track whatever the fader does, and not at all when the track is switched off. On the way
+/// from one to the other nothing jumps.
+#[test]
+fn a_send_before_the_fader_does_not_follow_it() {
+    let route = |dest: usize, pre: bool| Route {
+        dest, gain: 0.5, glide: os_dsp::glide::Glide::new(0.5), pre, tap: os_dsp::glide::Glide::new(f32::from(u8::from(pre))), pad: Default::default(),
+    };
+    let mut track = MixTrack::unity();
+    track.routes = vec![route(0, false), route(1, true)];
+    let play = |track: &mut MixTrack| {
+        let mut sound = [0.8f32; 512];
+        let silent = finish_mix_audio(track, &mut sound, 256, 48_000);
+        let mut out = [Vec::new(), Vec::new()];
+        send_mix_audio(track, &sound, silent, 256, 48_000, &mut Vec::new(), &mut |dest, block| out[dest].extend_from_slice(block));
+        out.map(|block| if block.is_empty() { vec![0.0; 512] } else { block })
+    };
+    let near = |block: &[f32], level: f32| block.iter().all(|s| (s - level).abs() < 1e-5);
+    let settle = |track: &mut MixTrack| { let mut last = play(track); for _ in 0..12 { last = play(track); } last };
+    let [after, before] = play(&mut track);
+    assert!(near(&after, 0.4) && near(&before, 0.4), "at unity they are the same");
+    track.matrix = [[0.0; 2]; 2];
+    let [after, before] = settle(&mut track);
+    assert!(near(&after, 0.0) && near(&before, 0.4), "the fader is down");
+    track.routes[1].pre = false;
+    let jump = |track: &mut MixTrack| {
+        let (mut last, mut most) = (None, 0.0f32);
+        for _ in 0..12 { for s in play(track)[1].iter().step_by(2) { most = most.max(last.map_or(0.0, |l: f32| (l - s).abs())); last = Some(*s); } }
+        (last.unwrap(), most)
+    };
+    let (end, most) = jump(&mut track);
+    assert!(end.abs() < 1e-5 && most < 0.01, "back behind the fader: {end}, {most}");
+    track.routes[1].pre = true;
+    let (end, most) = jump(&mut track);
+    assert!((end - 0.4).abs() < 1e-5 && most < 0.01, "before it again: {end}, {most}");
+    track.on = false;
+    let [_, before] = settle(&mut track);
+    assert!(near(&before, 0.0), "switched off, it is off everywhere");
 }
 fn engine(p: &Project, parallel: bool) -> Engine {
     let mut e = Engine::new(p, &mut SampleLibrary::default(), 48000, PlayMode::Song);

@@ -581,7 +581,8 @@ impl State {
     }
 
     pub fn knob_hint(&self, id: KnobId) -> String {
-        let text = self.knob_text(id);
+        let mut text = self.knob_text(id);
+        if let KnobId::Send(from, to) = id && crate::mixer::pre_send(self, from, to) { text.push_str(" | Pre-fader"); }
         if id.mixer_control() {format!("{text} | Shift-drag: fine | Right-click: type value / reset")} else {text}
     }
 }

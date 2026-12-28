@@ -331,6 +331,8 @@ pub enum MCmd {
     RenderWave(u16),
     /// Route the selected tracks to `dst`: only = drop their other routes, side = sidechain (level 0).
     Route { dst: u16, only: bool, side: bool },
+    /// Takes the send of track `src` to `dst` before the fader, or after it again.
+    PreSend { src: u16, dst: u16 },
     QuickSidechain(u16),
     SaveEffectChain(u16),
     CopyTrack(u16, TrackCopyMode),
@@ -841,6 +843,17 @@ pub fn group_fader(other: f64, level: f64, v: f64) -> f64 {
         return 1.0;
     }
     fader_of_gain(fader_gain(other) * fader_gain(v) / fader_gain(level))
+}
+
+/// Whether track `src` sends to `dst` before its fader.
+pub fn pre_send(s: &State, src: u16, dst: u16) -> bool {
+    track(s, src).is_some_and(|t| t.routes.contains(&dst) && t.pre_sends.contains(&dst))
+}
+
+/// The choice between the two, for the menus of a send.
+pub fn pre_send_item(s: &State, src: u16, dst: u16) -> PItem {
+    let it = PItem::new("Pre-fader send", Cmd::Mixer(MCmd::PreSend { src, dst })).mark(Mark::Check(pre_send(s, src, dst)));
+    if send(s, src, dst).is_some() { it } else { it.off() }
 }
 
 /// Whether track `src` sends to `dst` (route present), and at what level (fader scale, 0.8 = unity).
@@ -1492,6 +1505,7 @@ pub fn hit(app: &mut App, h: MHit) -> Option<String> {
                 PItem::new("Send to this channel",Cmd::Mixer(MCmd::Route{dst,only:false,side:false})).mark(Mark::Check(send(s,n,dst).is_some())),
                 PItem::new("Route to this channel only",Cmd::Mixer(MCmd::Route{dst,only:true,side:false})),
                 PItem::new("Sidechain to this channel",Cmd::Mixer(MCmd::Route{dst,only:false,side:true})),
+                pre_send_item(s,n,dst),
             ])).collect();
             s.playlist.popup=Some(Popup{x:at.0,y:at.1,items,sub:None,scroll:[0;2],cascade:vec![]});None
         },
@@ -1628,6 +1642,7 @@ pub fn hit(app: &mut App, h: MHit) -> Option<String> {
                 let m = track_mut(s, cur)?;
                 m.routes.retain(|&r| r != dst);
                 m.send_levels.retain(|&(d, _)| d != dst);
+                m.pre_sends.retain(|&d| d != dst);
                 Some(format!("{} no longer sends to {}", name(s, cur), name(s, dst)))
             }))
         }
@@ -2554,7 +2569,8 @@ fn remove_tracks(s: &mut State, gone: &[u16]) -> Option<String> {
             let index = m(t.index)?;
             let routes = t.routes.iter().filter_map(|&r| m(r)).collect();
             let send_levels = t.send_levels.iter().filter_map(|&(d, l)| m(d).map(|d| (d, l))).collect();
-            Some(MixerTrack { index, routes, send_levels, ..t })
+            let pre_sends = t.pre_sends.iter().filter_map(|&d| m(d)).collect();
+            Some(MixerTrack { index, routes, send_levels, pre_sends, ..t })
         })
         .collect();
     s.project.mixer.sort_by_key(|t| t.index);
@@ -2608,8 +2624,10 @@ fn route_selected(s: &mut State, dst: u16, only: bool, side: bool) -> Option<Str
         if only {
             m.routes.clear();
             m.send_levels.clear();
+            m.pre_sends.clear();
         }
         if !m.routes.contains(&dst) {
+            m.pre_sends.retain(|&d| d != dst);
             m.routes.push(dst);
             m.routes.sort_unstable();
         }
@@ -2811,9 +2829,11 @@ fn renumber(s: &mut State, m: &dyn Fn(u16) -> u16, from: u16, to: u16, removed: 
         c.channel.track.index=m(c.channel.track.index);
         c.channel.track.routes.retain(|t| !removed.contains(t));
         c.channel.track.send_levels.retain(|(t, _)| !removed.contains(t));
+        c.channel.track.pre_sends.retain(|t| !removed.contains(t));
         c.incoming.retain(|(t, _)| !removed.contains(t));
         for r in &mut c.channel.track.routes {*r=m(*r);}
         for (r,_) in &mut c.channel.track.send_levels {*r=m(*r);}
+        for r in &mut c.channel.track.pre_sends {*r=m(*r);}
         for (r,_) in &mut c.incoming {*r=m(*r);}
         c.incoming.sort_unstable_by_key(|&(t, _)| t);
     }
@@ -2844,6 +2864,9 @@ fn renumber(s: &mut State, m: &dyn Fn(u16) -> u16, from: u16, to: u16, removed: 
             *r = m(*r);
         }
         for (d, _) in t.send_levels.iter_mut() {
+            *d = m(*d);
+        }
+        for d in t.pre_sends.iter_mut() {
             *d = m(*d);
         }
         t.routes.retain(|&r| r != t.index);
@@ -2999,6 +3022,7 @@ pub(crate) fn delete_track(s: &mut State, n: u16) -> Option<String> {
     for t in s.project.mixer.iter_mut() {
         t.routes.retain(|&r| r != n);
         t.send_levels.retain(|&(d, _)| d != n);
+        t.pre_sends.retain(|&d| d != n);
     }
     for c in s.project.channels.iter_mut().filter(|c| c.mixer_track == n) {
         c.mixer_track = 0;
@@ -3029,6 +3053,9 @@ pub(crate) fn delete_track(s: &mut State, n: u16) -> Option<String> {
             *r = m(*r);
         }
         for (d, _) in t.send_levels.iter_mut() {
+            *d = m(*d);
+        }
+        for d in t.pre_sends.iter_mut() {
             *d = m(*d);
         }
     }
@@ -3843,7 +3870,7 @@ pub fn run(app: &mut App, c: MCmd) -> Option<String> {
         MCmd::AutoBypassAll => Some("Auto-bypass for all plugins"),
         MCmd::PdcAuto => Some("Plugin delay compensation"),
         MCmd::Reset(_) => Some("Mixer track reset"),
-        MCmd::ResetRouting(_) | MCmd::UnrouteTo(_) | MCmd::Route { .. } | MCmd::RouteChannels { .. } => Some(ROUTING),
+        MCmd::ResetRouting(_) | MCmd::UnrouteTo(_) | MCmd::Route { .. } | MCmd::PreSend { .. } | MCmd::RouteChannels { .. } => Some(ROUTING),
         MCmd::Trim { .. } | MCmd::Delete(_) => Some("Delete mixer track"),
         // The original's History names (spec: ui/one-click-recording.md §1).
         MCmd::AssignAudio(_) => Some(crate::track_links::ASSIGN_AUDIO),
@@ -4057,6 +4084,7 @@ fn run_now(app: &mut App, c: MCmd) -> Option<String> {
                 if let Some(m) = track_mut(s, t) {
                     m.routes = vec![0];
                     m.send_levels.clear();
+                    m.pre_sends.clear();
                 }
             }
             None
@@ -4066,6 +4094,7 @@ fn run_now(app: &mut App, c: MCmd) -> Option<String> {
             for m in s.project.mixer.iter_mut() {
                 m.routes.retain(|r| !tg.contains(r));
                 m.send_levels.retain(|(d, _)| !tg.contains(d));
+                m.pre_sends.retain(|d| !tg.contains(d));
             }
             None
         }),
@@ -4261,6 +4290,13 @@ fn run_now(app: &mut App, c: MCmd) -> Option<String> {
             return None;
         }
         MCmd::Route { dst, only, side } => route(s, dst, only, side),
+        MCmd::PreSend { src, dst } => {
+            if locked(s, src) { return Some(LOCK_MESSAGE.into()); }
+            let m = track_mut(s, src).filter(|m| m.routes.contains(&dst))?;
+            if m.pre_sends.contains(&dst) { m.pre_sends.retain(|&d| d != dst); } else { m.pre_sends.push(dst); m.pre_sends.sort_unstable(); }
+            changed(s);
+            None
+        }
         MCmd::FullSize(index) => {
             if usize::from(index) >= FULL_SIZES.len() { return None; }
             let old_width = full_size(s).1;
@@ -4572,6 +4608,7 @@ fn apply_track_copy(app: &mut App, destinations: &[u16], copied: &TrackClipboard
             let dst = plan.get_mut(usize::from(n)).filter(|t| t.index == n).ok_or("Choose a Mixer track")?;
             dst.routes.clone_from(&src.routes);
             dst.send_levels.clone_from(&src.send_levels);
+            dst.pre_sends.clone_from(&src.pre_sends);
             for track in plan.iter_mut().filter(|t| t.index != 0) {
                 let input = copied.incoming.iter().find(|(from, _)| *from == track.index);
                 set_send(track, n, input.map(|&(_, level)| level));
@@ -6339,6 +6376,31 @@ mod tests {
         let track = track(&app.state, track_id).unwrap();
         assert_eq!(track.hardware_output, Some(target));
         assert_eq!(track.routes, routes);
+    }
+
+    /// A send before the fader is a choice of its own: undone, saved, carried along when tracks move, and gone with its send.
+    #[test]
+    fn a_send_is_taken_before_the_fader_or_after_it() {
+        let mut a = app();
+        a.state.project.arrangements = vec![os_flp::project::default_arrangement()];
+        track_mut(&mut a.state, 2).unwrap().routes = vec![0, 5];
+        assert!(pre_send_item(&a.state, 2, 5).enabled && !pre_send_item(&a.state, 2, 6).enabled, "only a send that is there");
+        run(&mut a, MCmd::PreSend { src: 2, dst: 5 });
+        assert!(pre_send(&a.state, 2, 5) && !pre_send(&a.state, 2, 0));
+        crate::history::undo(&mut a.state).unwrap();
+        assert!(!pre_send(&a.state, 2, 5));
+        crate::history::redo(&mut a.state).unwrap();
+        let bytes = os_flp::project::create(&a.state.project).unwrap().to_bytes().unwrap();
+        let loaded = os_flp::project::load(&os_flp::FlpFile::parse(&bytes).unwrap()).unwrap();
+        assert_eq!(loaded.mixer.iter().find(|m| m.index == 2).unwrap().pre_sends, [5]);
+        insert_tracks(&mut a.state, Some(1), 1);
+        assert!(pre_send(&a.state, 3, 6), "both moved by one");
+        a.state.selected_mixer = 3;
+        run(&mut a, MCmd::PreSend { src: 3, dst: 6 });
+        assert!(!pre_send(&a.state, 3, 6), "after it again");
+        run(&mut a, MCmd::PreSend { src: 3, dst: 6 });
+        run(&mut a, MCmd::UnrouteTo(6));
+        assert!(track(&a.state, 3).unwrap().pre_sends.is_empty(), "a new send there begins after the fader");
     }
 
     #[test]

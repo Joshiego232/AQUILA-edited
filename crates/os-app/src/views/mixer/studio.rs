@@ -530,7 +530,7 @@ fn sends_rows(ui: &mut Ui, s: &State, n: u16, r: Rect, rows: usize, sends: &[u16
         let hot = ui.hit(knob, Action::Knob(id), s.knob_hint(id));
         ui.c.fill_circle(knob.cx(), knob.cy(), 6.0, BLACK.with_alpha(120));
         let (from, sweep) = (0.75 * std::f32::consts::PI, 1.5 * std::f32::consts::PI);
-        ui.c.arc(knob.cx(), knob.cy(), 5.0, from, sweep * s.knob(id).clamp(0.0, 1.0), 1.6, if hot { WHITE } else { Color::rgb(0x9cc8ff) });
+        ui.c.arc(knob.cx(), knob.cy(), 5.0, from, sweep * s.knob(id).clamp(0.0, 1.0), 1.6, if hot { WHITE } else if mx::pre_send(s, n, to) { super::PRE } else { Color::rgb(0x9cc8ff) });
     }
     if shown < rows {
         let b = row(shown);

@@ -1277,7 +1277,7 @@ Search by insert name or number and click a strip to assign the route. Press Esc
 ### Create sends, buses and sidechains
 Keywords: send triangle reverb aux bus route sidechain compressor ducking
 Guide: mixer-send
-Select the source Mixer track. Click the routing triangle beneath the destination track to create a send, or right-click it for routing choices. Use the send level to control the amount.
+Select the source Mixer track. Click the routing triangle beneath the destination track to create a send, or right-click it for routing choices. Use the send level to control the amount. A send follows the track's fader. Right-click its knob and choose **Pre-fader send** to take it before the fader, for example for a headphone mix that stays as it is while you mix; its knob turns orange. Muting the track silences it there too.
 For parallel effects, keep the dry route and send some signal to a reverb or delay return. For a bus, use Route to this track only if the bus should carry the full signal.
 For sidechain ducking, create a sidechain route and choose that source in the effect slot's Sidechain input menu. Check the plugin's own sidechain controls.
 Related: Dock Mixer tracks to the left or right

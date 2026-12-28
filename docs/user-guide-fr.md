@@ -1427,7 +1427,7 @@ Rechercher en insérez le nom ou le numéro et cliquez sur une bande pour attrib
 <!-- article-id: Create sends, buses and sidechains -->
 Keywords: send triangle reverb aux bus route sidechain compressor ducking
 Guide: mixer-send
-Sélectionnez la piste de mixeur source. Cliquez sur le triangle de routage sous la piste de destination pour créer un envoi, ou faites un clic droit sur celui-ci pour choisir le routage. Utilisez le niveau d'envoi pour contrôler le montant.
+Sélectionnez la piste de mixeur source. Cliquez sur le triangle de routage sous la piste de destination pour créer un envoi, ou faites un clic droit sur celui-ci pour choisir le routage. Utilisez le niveau d'envoi pour contrôler le montant. Un envoi suit le fader de la piste. Faites un clic droit sur son bouton et choisissez **Pre-fader send** pour le prendre avant le fader, par exemple pour un retour casque qui ne change pas pendant que vous mixez ; son bouton devient orange. Une piste coupée y est muette aussi.
 Pour les effets parallèles, gardez la voie sèche et envoyez un signal à une réverbération ou retardez le retour. Pour un autobus, n'utilisez la route vers cette voie que si le bus doit porter le signal complet.
 Pour le canardage de la chaîne latérale, créez un itinéraire de la chaîne latérale et choisissez cette source dans le menu d'entrée Sidechain de la fente de l'effet. Vérifiez les propres contrôles de la chaîne latérale du plugin.
 Related: Dock Mixer tracks to the left or right

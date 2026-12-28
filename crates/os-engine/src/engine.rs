@@ -1058,6 +1058,9 @@ struct MixTrack {
     /// The fader matrix's target gains `[[L←L, L←R], [R←L, R←R]]`, and the gains as they glide towards them.
     matrix: [[f32; 2]; 2],
     gains: [[Glide; 2]; 2],
+    /// The sound before the fader, for the sends that take it there, and how far the track is switched on.
+    before: Vec<f32>,
+    heard: Glide,
     /// The track's sends. Routes at level 0 (sidechain only) pass no audio but stay: automation may raise them.
     routes: Vec<Route>,
     /// The settings as stored, put back when playback starts at another position.
@@ -1133,8 +1136,16 @@ struct Route {
     dest: usize,
     gain: f32,
     glide: Glide,
+    /// Taken before the fader, and the way there: 0 after it, 1 before it.
+    pre: bool,
+    tap: Glide,
     /// Delay compensation: the send, after its level, waits here for the latest path into `dest`.
     pad: pdc::Pad,
+}
+
+impl Route {
+    /// Whether it needs the sound before the fader now: also until it has glided back.
+    fn taps_before(&self) -> bool { self.pre || self.tap.current != 0.0 }
 }
 
 /// One filled mixer slot: Lemon Studio's own effect or a hosted plugin, with the slot's switch and stored mix level
@@ -1227,6 +1238,8 @@ impl MixTrack {
         MixTrack {
             recording: RecordingTap::default(),
             runtime_id: 0,
+            before: Vec::new(),
+            heard: Glide::new(1.0),
             vol: 12800,
             pan: 0,
             sep: 0,
@@ -1326,6 +1339,7 @@ impl MixTrack {
     /// Every gain at its target at once: the matrix, the slots' dry levels, the sends.
     fn settle(&mut self) {
         self.gains = self.matrix.map(|r| r.map(Glide::new));
+        self.heard = Glide::new(f32::from(u8::from(self.on)));
         for fx in &mut self.effects {
             fx.dry = Glide::new(os_dsp::mixer::dry_level(fx.mix));
         }
@@ -1605,6 +1619,19 @@ fn finish_mix_audio(track: &mut MixTrack, buf: &mut [f32], frames: usize, rate: 
     // The four gains glide to their targets: a per-sample step for this tick, at most `limit`, applied as a
     // running sum (spec: audio/mixer.md "Gains ramp").
     let to = track.matrix;
+    let mut heard = track.heard.block(f32::from(u8::from(track.on)), frames, limit);
+    if track.routes.iter().any(Route::taps_before) {
+        track.before.clear();
+        if heard.is_flat() {
+            let g = heard.first();
+            track.before.extend(buf.iter().map(|s| *s * g));
+        } else {
+            for s in buf.chunks_exact(2) {
+                let g = heard.next();
+                track.before.extend([s[0] * g, s[1] * g]);
+            }
+        }
+    }
     let mut ramps = [[track.gains[0][0].block(to[0][0], frames, limit), track.gains[0][1].block(to[0][1], frames, limit)], [
         track.gains[1][0].block(to[1][0], frames, limit),
         track.gains[1][1].block(to[1][1], frames, limit),
@@ -1647,8 +1674,21 @@ fn send_mix_audio(track: &mut MixTrack, buf: &[f32], silent: bool, frames: usize
     padded: &mut Vec<f32>, add: &mut dyn FnMut(usize, &[f32])) {
     let limit = os_dsp::glide::engine_limit(rate);
     // Sends glide like the matrix gains; a route at 0 passes nothing.
-    for route in &mut track.routes {
+    let (routes, before) = (&mut track.routes, &mut track.before);
+    for route in routes {
         let mut ramp = route.glide.block(route.gain, frames, limit);
+        if route.taps_before() {
+            // Before the fader, or on the way there or back.
+            let mut tap = route.tap.block(f32::from(u8::from(route.pre)), frames, limit);
+            padded.clear();
+            for (s, b) in buf.chunks_exact(2).zip(before.chunks_exact(2)) {
+                let (g, at) = (ramp.next(), tap.next());
+                padded.extend([(s[0] + (b[0] - s[0]) * at) * g, (s[1] + (b[1] - s[1]) * at) * g]);
+            }
+            if route.pad.processing() { route.pad.run(padded); } else if silent { continue; }
+            add(route.dest, padded);
+            continue;
+        }
         if route.pad.processing() {
             // Delay compensation: the send's level, then its pad, which runs every tick (also at level 0).
             padded.clear();
@@ -2249,7 +2289,8 @@ impl Engine {
                                 // A route without a level record is at unity (spec: flp/engine-events.md "The mixer").
                                 let level = m.send_levels.iter().find(|(d, _)| *d == r).map(|&(_, l)| l);
                                 let gain = level.map_or(1.0, |l| os_dsp::mixer::send_gain((l * 16000.0).round() as i32));
-                                Route { dest: usize::from(r), gain, glide: Glide::new(gain), pad: pdc::Pad::default() }
+                                let pre = m.pre_sends.contains(&r);
+                                Route { dest: usize::from(r), gain, glide: Glide::new(gain), pre, tap: Glide::new(f32::from(u8::from(pre))), pad: pdc::Pad::default() }
                             })
                             .collect()
                     };
@@ -2308,6 +2349,7 @@ impl Engine {
                     // At the start of the song every gain is at its target.
                     t.matrix = t.compute_matrix();
                     t.gains = t.matrix.map(|r| r.map(Glide::new));
+                    t.heard = Glide::new(f32::from(u8::from(t.on)));
                     t.store();
                     t
                 })
@@ -4256,6 +4298,7 @@ impl Engine {
                 let Some(previous)=previous else {continue};
                 let o=&mut old.tracks[previous];
                 new.gains = o.gains;
+                new.heard = o.heard;
                 new.vu = o.vu;
                 new.strip.inherit(&o.strip);
                 new.console.inherit(&o.console);
@@ -4278,6 +4321,7 @@ impl Engine {
                     let dest_id=new_ids.get(a.dest).copied();
                     if let Some(b)=o.routes.iter_mut().find(|b|old_ids.get(b.dest).copied()==dest_id && dest_id.is_some()) {
                         a.glide=b.glide;
+                        a.tap=b.tap;
                         a.pad=std::mem::take(&mut b.pad);
                     }
                 }
@@ -4515,6 +4559,7 @@ impl Engine {
                     m.matrix = m.compute_matrix();
                     if len == 0 {
                         m.gains = m.matrix.map(|r| r.map(Glide::new));
+                        m.heard = Glide::new(f32::from(u8::from(m.on)));
                     }
                 }
             }
@@ -6162,7 +6207,8 @@ impl Engine {
                     let automated = self.auto_last.iter().find(|(t, _)| *t == target)
                         .or_else(|| (self.tick != 0).then(|| self.init.iter().find(|(t, _)| *t == target)).flatten());
                     let gain = automated.map_or(0.0, |(_, value)| os_dsp::mixer::send_gain_auto(*value as f64 / 1_073_741_824.0));
-                    Route { dest, gain, glide: redirected.unwrap_or_else(|| Glide::new(0.0)), pad: pdc::Pad::default() }
+                    let pre = settings.pre_sends.contains(&(dest as u16));
+                    Route { dest, gain, glide: redirected.unwrap_or_else(|| Glide::new(0.0)), pre, tap: Glide::new(f32::from(u8::from(pre))), pad: pdc::Pad::default() }
                 }
             }).collect();
             // Samples already accepted by a compensated send are still owed to its old destination.
@@ -6173,6 +6219,7 @@ impl Engine {
             track.stored.sends = track.routes.iter().map(|r| r.gain).collect();
         }
         for (at, route) in track.routes.iter_mut().enumerate() {
+            route.pre = settings.pre_sends.contains(&(route.dest as u16));
             let gain = settings.send_levels.iter().find(|(d, _)| usize::from(*d) == route.dest)
                 .map_or(1.0, |(_, level)| os_dsp::mixer::send_gain((level * 16000.0).round() as i32));
             if topology || track.stored.sends[at] != gain {
@@ -13613,8 +13660,8 @@ mod tests {
         }
         if mix_workers::available() {assert!(peak.load(Ordering::SeqCst)>1,"independent chains actually overlap");}
         // A feedback routing graph must retain the existing serial processing order.
-        parallel.tracks[1].routes.push(Route{dest:2,gain:0.0,glide:Glide::new(0.0),pad:Default::default()});
-        parallel.tracks[2].routes.push(Route{dest:1,gain:0.0,glide:Glide::new(0.0),pad:Default::default()});
+        parallel.tracks[1].routes.push(Route{dest:2,gain:0.0,glide:Glide::new(0.0),pre:false,tap:Glide::new(0.0),pad:Default::default()});
+        parallel.tracks[2].routes.push(Route{dest:1,gain:0.0,glide:Glide::new(0.0),pre:false,tap:Glide::new(0.0),pad:Default::default()});
         parallel.parallel.plan.prepare(&parallel.tracks, &parallel.order);
         assert!(!parallel.parallel.plan.valid);
     }
@@ -14151,7 +14198,7 @@ mod tests {
     #[test]
     fn a_tracks_inputs_count_in_track_order() {
         let mut tracks: Vec<MixTrack> = (0..5).map(|_| MixTrack::unity()).collect();
-        let route = |dest| Route { dest, gain: 0.0, glide: Glide::new(0.0), pad: pdc::Pad::default() };
+        let route = |dest| Route { dest, gain: 0.0, glide: Glide::new(0.0), pre: false, tap: Glide::new(0.0), pad: pdc::Pad::default() };
         tracks[4].routes = vec![route(1)];
         tracks[2].routes = vec![route(0), route(1)];
         assert_eq!([1, 2, 3].map(|k| input(&tracks, 1, k)), [Some(2), Some(4), Some(4)]);

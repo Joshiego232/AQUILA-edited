@@ -2463,7 +2463,7 @@ fn mixer_live_edits(previous: &mut Project, next: &mut Project) -> Option<Vec<us
             }};
         }
         if old.clip_fx && old.enabled != new.enabled { return None; }
-        if !controls_match!(eq, strip, routes, send_levels, volume, pan, stereo_separation,
+        if !controls_match!(eq, strip, routes, send_levels, pre_sends, volume, pan, stereo_separation,
             mono_input, polarity, swap, enabled, slots_enabled, slot_on, slot_mix, parametric_pre,
             strip_bypassed, tame_hard, deess, tune, tune_enabled, latency_out, latency_in, hardware_output,
             name, color, icon, separator, edit_locked, group_locked, console_drive, console_capture, standard_preamp_tenth_db) { return None; }

@@ -2602,9 +2602,13 @@ fn down_arrow(ui: &mut Ui, s: &State, kx: f32, ay: f32) {
     ui.c.fill_polygon(&a, routing_ink(ui, s));
 }
 
+/// The arc of a send that is taken before the fader.
+const PRE: Color = Color::rgb(0xffb35c);
+
 /// The send knob from the current track into track `n`, with its level arc (none at zero).
 fn send_knob(ui: &mut Ui, s: &State, n: u16, kx: f32, ky: f32, level: f64) {
     let id = KnobId::Send(s.selected_mixer, n);
+    let pre = mx::pre_send(s, s.selected_mixer, n);
     // The pointer and arc must follow the same audible (or held) level.
     let target = os_model::target::Target::MixerSend(s.selected_mixer, n);
     let value = s.params.playback.get(&target).copied().unwrap_or(level).clamp(0., 1.) as f32;
@@ -2617,7 +2621,7 @@ fn send_knob(ui: &mut Ui, s: &State, n: u16, kx: f32, ky: f32, level: f64) {
         os_ui::kit::styled_knob(ui.c, ui.t, kx, ky, 10. * q, value, false, hover,
             os_theme::appearance::Knob::Dial);
         if value > 0. {
-            ui.c.arc(kx, ky, 12. * q, 0.75 * PI, value * 1.5 * PI, 2. * q, ui.t.accent);
+            ui.c.arc(kx, ky, 12. * q, 0.75 * PI, value * 1.5 * PI, 2. * q, if pre { PRE } else { ui.t.accent });
         }
         return;
     }
@@ -2625,7 +2629,7 @@ fn send_knob(ui: &mut Ui, s: &State, n: u16, kx: f32, ky: f32, level: f64) {
     if value > 0.0 && (!matches!(mx::view(s),mx::WIDE|crate::rack_mixer::VIEW) || ui.mixer_finish == Finish::Original) {
         // From the knob's zero to its pointer (the arc takes a sweep, not an end angle).
         let sweep = value * 1.5 * PI;
-        ui.c.arc(kx, ky, 12.5*q, 0.75 * PI, sweep, 2.0, routing_ink(ui, s));
+        ui.c.arc(kx, ky, 12.5*q, 0.75 * PI, sweep, 2.0, if pre { PRE } else { routing_ink(ui, s) });
     }
 }
 
@@ -3285,6 +3289,7 @@ fn attached_sends(ui: &mut Ui, s: &State, r: Rect, open: bool) {
         let knob = Rect::new(row.right()-23., row.y, 23., row.h);
         ui.hit(knob, Action::Knob(id), s.knob_hint(id));
         mixer_knob(ui, id, knob.cx(), knob.cy(), 7., 9., s.knob(id), Some(false));
+        if mx::pre_send(s, n, dst) { ui.c.fill_circle(knob.x - 3., knob.cy(), 2.5, PRE); }
     }
     if list.h > 0. {
         super::scrollbar(ui, Rect::new(list.right()+2., list.y, 8., list.h), true, offset as f32, visible as f32, routes.len() as f32, Scroll::AttachedSends);

@@ -976,6 +976,7 @@ fn load_current(file: &FlpFile) -> Result<Project, ProjectError> {
     read_audio_edits(file,&mut p);
     read_rack_strips(file,&mut p);
     read_hardware_outputs(file, &mut p);
+    read_pre_sends(file, &mut p);
     read_input_delays(file, &mut p);
     read_analog_console(file, &mut p);
     read_console_captures(file, &mut p);
@@ -2555,6 +2556,7 @@ fn load_mixer(events: &[Event], l: &Layout, enc: TextEnc) -> Vec<MixerTrack> {
             slot_mix,
             eq,
             hardware_output: None,
+            pre_sends: Vec::new(),
             latency_out,
             latency_in,
             icon: m.icon.map(|i| int(&events[i]) as u16),
@@ -3883,6 +3885,7 @@ pub fn apply(project: &Project, file: &mut FlpFile) -> Result<(), ProjectError> 
     write_audio_edits(project,file);
     write_rack_strips(project,file);
     write_hardware_outputs(project, file);
+    write_pre_sends(project, file);
     write_input_delays(project, file);
     write_analog_console(project, file);
     write_console_captures(project, file);
@@ -4478,6 +4481,7 @@ pub fn create(project: &Project) -> Result<FlpFile, ProjectError> {
     write_audio_edits(project,&mut file);
     write_rack_strips(project,&mut file);
     write_hardware_outputs(project, &mut file);
+    write_pre_sends(project, &mut file);
     write_input_delays(project, &mut file);
     write_analog_console(project, &mut file);
     write_console_captures(project, &mut file);
@@ -4718,6 +4722,7 @@ fn mixer_is_default(mixer: &[MixerTrack]) -> bool {
             && t.stereo_separation.is_none_or(|v| v == 0.0)
             && t.routes == if t.index == 0 { Vec::<u16>::new() } else { vec![0] }
             && t.hardware_output.is_none()
+            && t.pre_sends.is_empty()
             && t.input_delays.is_empty()
             && t.console_drive.is_none()
             && t.console_capture.is_none() && t.standard_preamp_tenth_db == 0 && !t.mono_input
@@ -8654,6 +8659,35 @@ fn write_hardware_outputs(project: &Project, file: &mut FlpFile) {
     if data.len() > 1 {
         file.chunks.push(Chunk { tag: HARDWARE_OUTPUT_TAG, body: ChunkBody::Raw(data) });
     }
+}
+
+/// The sends that are taken before the fader: source and destination, two bytes each.
+const PRE_SEND_TAG: Tag = Tag(*b"LMPF");
+
+fn read_pre_sends(file: &FlpFile, project: &mut Project) {
+    for chunk in file.chunks.iter().filter(|chunk| chunk.tag == PRE_SEND_TAG) {
+        let ChunkBody::Raw(data) = &chunk.body else { continue };
+        let Some((&1, rows)) = data.split_first() else { continue };
+        for row in rows.chunks_exact(4) {
+            let [from, to] = [[row[0], row[1]], [row[2], row[3]]].map(u16::from_le_bytes);
+            if let Some(track) = project.mixer.iter_mut().find(|t| t.index == from)
+                && track.routes.contains(&to) && !track.pre_sends.contains(&to)
+            {
+                track.pre_sends.push(to);
+            }
+        }
+    }
+}
+
+fn write_pre_sends(project: &Project, file: &mut FlpFile) {
+    file.chunks.retain(|chunk| chunk.tag != PRE_SEND_TAG);
+    let mut data = vec![1];
+    for track in &project.mixer {
+        for to in track.pre_sends.iter().filter(|to| track.routes.contains(to)) {
+            data.extend([track.index.to_le_bytes(), to.to_le_bytes()].concat());
+        }
+    }
+    if data.len() > 1 { file.chunks.push(Chunk { tag: PRE_SEND_TAG, body: ChunkBody::Raw(data) }); }
 }
 
 const INPUT_DELAY_TAG: Tag = Tag(*b"LMID");
