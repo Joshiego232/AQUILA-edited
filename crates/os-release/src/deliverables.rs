@@ -62,7 +62,6 @@ pub const DELIVERABLES: &[Deliverable] = &[
     Deliverable { id: "cd_master", name: "CD master", folder: "Masters", format: "wav", sample_rate: Some(44_100), bit_depth: Some(16), dither: true, description: "44.1 kHz 16-bit stereo with dither for CD" },
     Deliverable { id: "instrumental", name: "Instrumental", folder: "Instrumental", format: "wav", sample_rate: Some(48_000), bit_depth: Some(24), dither: true, description: "Mix without lead and backing vocals" },
     Deliverable { id: "acapella", name: "Acapella", folder: "Acapella", format: "wav", sample_rate: Some(48_000), bit_depth: Some(24), dither: true, description: "All vocal roles only" },
-    Deliverable { id: "clean", name: "Clean version", folder: "Masters", format: "wav", sample_rate: Some(48_000), bit_depth: Some(24), dither: true, description: "Explicit version with user-defined censor regions or approved alternate takes" },
     Deliverable { id: "explicit", name: "Explicit version", folder: "Masters", format: "wav", sample_rate: Some(48_000), bit_depth: Some(24), dither: true, description: "Unedited version" },
     Deliverable { id: "performance", name: "Performance backing track", folder: "Performance", format: "wav", sample_rate: Some(44_100), bit_depth: Some(16), dither: true, description: "Backing instruments and click-free guide for live performance" },
     Deliverable { id: "tv_mix", name: "TV mix", folder: "Performance", format: "wav", sample_rate: Some(48_000), bit_depth: Some(24), dither: true, description: "Mix without the lead vocal" },
@@ -124,7 +123,8 @@ mod tests {
 
     #[test]
     fn deliverable_presets_and_templates_are_safe() {
-        assert_eq!(DELIVERABLES.len(), 12);
+        assert_eq!(DELIVERABLES.len(), 11);
+        assert!(find("clean").is_none(), "no clean-version control without censor regions");
         assert!(find("cd_master").is_some());
         assert_eq!(find("cd_master").unwrap().sample_rate, Some(44_100));
         assert!(validate_selection(&[]).len() == 1);

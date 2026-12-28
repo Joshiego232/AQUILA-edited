@@ -42,7 +42,6 @@ pub enum RelAct {
     ExportLyrics(u8),
     ValidateLyrics,
     FindArtwork,
-    LoadArtwork(String),
     CycleArtworkSize,
     ArtworkQuality(i8),
     ExportArtwork(u8),
@@ -458,13 +457,9 @@ fn build_tasks(app: &mut App) -> Result<Vec<Task>, String> {
     std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
     let base = crate::rack::play_project(s);
     let mut tasks: Vec<Task> = Vec::new();
-    let mut notes: Vec<String> = Vec::new();
     for id in &s.release.selected {
         let Some(d) = os_release::deliverables::find(id) else { continue };
         match d.id {
-            "clean" => {
-                notes.push("Clean version skipped: define censor regions or an approved edit first".into());
-            }
             "stems" => {
                 for role in Role::ALL {
                     let folder = role.folder();
@@ -502,10 +497,7 @@ fn build_tasks(app: &mut App) -> Result<Vec<Task>, String> {
         }
     }
     app.state.release.render_dir = Some(root.display().to_string());
-    if !notes.is_empty() {
-        app.state.message = Some(notes.join("; "));
-    }
-    if tasks.is_empty() && notes.is_empty() {
+    if tasks.is_empty() {
         return Err("Release: select at least one deliverable to render".into());
     }
     Ok(tasks)
@@ -708,10 +700,6 @@ pub fn artwork_chosen(app: &mut App, path: PathBuf) {
         Done::Artwork { source, result }
     });
     app.invalidate();
-}
-
-fn load_artwork(app: &mut App, path: &Path) {
-    artwork_chosen(app, path.to_path_buf());
 }
 
 fn cycle_artwork_size(app: &mut App) {
@@ -1023,10 +1011,6 @@ pub fn act(app: &mut App, a: RelAct) {
             app.invalidate();
         }
         RelAct::FindArtwork => find_artwork(app),
-        RelAct::LoadArtwork(path) => {
-            let p = PathBuf::from(path);
-            load_artwork(app, &p);
-        }
         RelAct::CycleArtworkSize => cycle_artwork_size(app),
         RelAct::ArtworkQuality(delta) => artwork_quality(app, delta),
         RelAct::ExportArtwork(format) => export_artwork(app, format),

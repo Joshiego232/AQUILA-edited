@@ -200,7 +200,7 @@ pub fn paint(ui: &mut Ui, s: &State, _f: &FrameInfo) {
             }
             if rx > x { y += 30.0; }
             line(ui, x, &mut y, content_w, t, t.text_dim, "Roles: Lead vocal, Background vocals, Ad-libs, Drums, Bass, Instruments, Effects, Other.");
-            line(ui, x, &mut y, content_w, t, t.text_dim, "Stems render one file per role group; individual tracks render one file per mixer track. Clean versions need user-defined censor regions or approved edits and are not rendered automatically.");
+            line(ui, x, &mut y, content_w, t, t.text_dim, "Stems render one file per role group; individual tracks render one file per mixer track. Clean versions are not offered: no user-defined censor regions exist in this build.");
         }
         RelTab::Metadata => {
             if button(ui, Rect::new(x, y, 160.0, 25.0), "Read from project", Action::Release(RelAct::ReadProject), false, "Copy title, artist and genre from the project info") {}
@@ -271,7 +271,7 @@ pub fn paint(ui: &mut Ui, s: &State, _f: &FrameInfo) {
                 let bx = x;
                 button(ui, Rect::new(bx, y, 180.0, 26.0), &format!("Export size: {size}×{size}"), Action::Release(RelAct::CycleArtworkSize), false, "Click to change the square export size (3000/2048/1400/1024/600)");
                 button(ui, Rect::new(bx + 186.0, y, 34.0, 26.0), "−", Action::Release(RelAct::ArtworkQuality(-1)), false, "Lower JPEG quality by 5");
-                button(ui, Rect::new(bx + 224.0, y, 90.0, 26.0), &format!("Q {}", r.artwork_quality), Action::Release(RelAct::ArtworkQuality(0)), false, "JPEG quality");
+                ui.c.text_center(fnt(12.0), Rect::new(bx + 224.0, y, 90.0, 26.0), t.text, &format!("Quality {}", r.artwork_quality));
                 button(ui, Rect::new(bx + 318.0, y, 34.0, 26.0), "+", Action::Release(RelAct::ArtworkQuality(1)), false, "Raise JPEG quality by 5");
                 button(ui, Rect::new(bx + 360.0, y, 110.0, 26.0), "Export PNG", Action::Release(RelAct::ExportArtwork(0)), false, "Write a square PNG at the chosen size");
                 button(ui, Rect::new(bx + 476.0, y, 110.0, 26.0), "Export JPEG", Action::Release(RelAct::ExportArtwork(1)), false, "Write a square JPEG at the chosen size and quality");

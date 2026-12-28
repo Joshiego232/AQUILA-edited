@@ -7,17 +7,18 @@ Order of work: **Memory**, **Remote**, **Release**, **Vocal Studio**, **Live**. 
 
 ## Milestones
 
-- Memory: done, `./prova.sh all` green (2884 passed, 0 failed); see commit below.
-- Remote: implemented and security-mended, tests green (`./prova.sh crate os-remote`, `remote_web::tests`).
-- Release: implemented, tests green (`./prova.sh crate os-release`, `release::tests`). Commit pending final `./prova.sh all`.
-- Vocal Studio: implemented in `crates/os-vocal`, `vocal_studio.rs`, `views/vocal_studio.rs`, docs; final full check pending.
-- Live: implemented in `crates/os-live`, `live.rs`, `views/live.rs`, docs; final full check pending.
+- Memory: done, `./prova.sh all` green; see commit below.
+- Remote: implemented and security-mended (commit 5b562cc7); the pairing QR code of `TASKS.md` step 2 is still open, so
+  the milestone line is taken back.
+- Release: features complete and tests green (`./prova.sh crate os-release`, `release::tests`, `./prova.sh all`,
+  2900 passed, 0 failed at commit fba399f9 plus the cleanup commit after it). Remaining `TASKS.md` steps 6 and 7 for its
+  panel (language table lines, final report) are open, so the milestone line is taken back until they are done.
+- Vocal Studio: implemented in `crates/os-vocal`, `vocal_studio.rs`, `views/vocal_studio.rs`, docs; `TASKS.md` step 4
+  (sound changes on the selected clip) is open, so the milestone line is taken back.
+- Live: implemented in `crates/os-live`, `live.rs`, `views/live.rs`, docs; `TASKS.md` steps 1 and 5 (remove untrue
+  commands, connect to the engine) are open, so the milestone line is taken back.
 
 MILESTONE memory: done, commit 77a3955c
-MILESTONE remote: done, commit e4277bb8
-MILESTONE release: done, commit 516bb33b
-MILESTONE vocal: done, commit a77263f5
-MILESTONE live: done, commit a4211b7e
 
 ## Memory — what was built
 
@@ -108,41 +109,62 @@ MILESTONE live: done, commit a4211b7e
   - `lyrics.rs`: line/word timing document, offset, current line; TXT/LRC/Enhanced LRC/SRT/WebVTT/TTML export and
     import; validation for overlaps/invalid durations/missing lyrics. 3 tests.
   - `artwork.rs`: PNG/JPEG header inspection (resolution, aspect, color space, bit depth), warnings, recommended square
-    export sizes. 1 test.
-  - `deliverables.rs`: 12 deliverable presets with format/rate/depth/dither, 8 track/bus roles, filename template
-    sanitizer, recipe selection validation. 1 test.
+    export sizes, centre square crop and bilinear resize, and a pure-Rust baseline JPEG encoder with quality scaling.
+    2 tests.
+  - `deliverables.rs`: 11 deliverable presets with format/rate/depth/dither (no clean version: no censor regions),
+    8 track/bus roles, filename template sanitizer, recipe selection validation. 1 test.
   - `package.rs`: `Artist - Title/` layout with Masters/Instrumental/Acapella/Performance/Stems/Artwork/Lyrics/Metadata/
     Reports/Checksums, SHA-256 checksums, QC report, safe non-overwriting writes and a stored ZIP writer. 2 tests.
 - `crates/os-app/src/release.rs` + `views/release.rs`: Release workspace panel with eight tabs and actions (Read from
-  project, Analyse master, streaming profile/original-normalized/mono/small speaker, deliverable selection, metadata
-  export JSON/CSV/TXT, lyrics validate and export in six formats, Find artwork, Build release package). 3 app tests.
+  project, Analyse song or picked file, streaming profile/original-normalized/mono/small speaker, deliverable rendering
+  queue with cancel and role cycling, inline metadata editing with undo, artwork picker with size/quality and PNG/JPEG
+  export, metadata export JSON/CSV/TXT, lyrics validate and export in six formats, chosen package destination and
+  package writing). 8 app tests.
 - Wiring: `Action::Release`, `State.release`, `mod release`, views paint, menu `TOOLS ▸ Memory ▸ Release...`.
 - `docs/features/release.md` is the user page.
 
+## Release — mending against `TASKS.md` step 3
+
+- `Analyse song` renders the open song as the export does (clone of the project, 48 kHz 24-bit stereo, on the audio
+  thread) and measures that file on a worker; `Choose file...` measures a picked WAV instead. Nothing is read or
+  measured on the interface thread.
+- Deliverables render from the open song through the existing export path (`export.rs`, `pattern_render::job`):
+  distribution, high-res, CD, instrumental, acapella, explicit, performance, TV mix, role stems, individual tracks and
+  preview snippets, with a queue, progress and cancel. Track roles default from names and can be cycled in the panel.
+  The project is cloned per task; tests compare the project before and after rendering and after cancel.
+- `Build release package` writes only files Release rendered from the song into the package (never raw channel
+  samples), on a worker. The destination is chosen by the user; an existing package folder is never overwritten (a
+  numbered name is used).
+- Release date starts empty.
+- Artwork is chosen with the file dialog, read on a worker, centre-cropped to a square, resized to 3000/2048/1400/1024/600
+  and exported as PNG or baseline JPEG with adjustable quality, on a worker.
+- `AddTrackByRole` and the clean-version deliverable are gone: no control without an effect remains. A quality label is a
+  label, not a button.
+- Metadata: all 22 fields and the explicit flag are edited inline; each change is one undo step stored in the project
+  info (`ProjectInfo.release_metadata`, Lemon chunk `MLRM`), saved with the song.
+- Streaming preview: the engine applies normalized gain/ceiling, mono fold-down and small-speaker filtering to live
+  playback through `os_engine::release_preview`; exports ignore the switch and the master is never changed.
+
 ## Release — known gaps / notes
 
-- Metadata fields beyond title/artist/genre are read-only in this panel and validated here; editing them happens in
-  Project info or later UI work.
-- Deliverables tab lists and selects presets/roles; batch rendering through the existing export renderers, sample-rate
-  conversion/dither controls, render queue progress/cancel, clean-version censor regions, TV mix/instrumental/acapella
-  stem routing and preview snippet rendering are not fully wired in this build. Building the package copies existing
-  rendered WAVs and reports missing media instead of rendering them.
-- Streaming preview is an estimate display; actual playback monitoring gain/mono/small-speaker processing is implemented
-  in `os-release::preview::process` but not yet applied to the transport preview in the app. Codec preview is a note
-  only when an encoder such as ffmpeg is present; no fake encoding.
+- Clean versions are not offered: user-defined censor regions do not exist in this build.
+- Custom export recipes beyond the default filename template are not saved by the user; sample-rate conversion and
+  dither follow each deliverable preset.
+- Codec preview is a note only when an encoder such as ffmpeg is present; no fake encoding. Embedded metadata in audio
+  containers and the optional lyric video export are not included.
 - Lyrics editing (tap-to-sync, timing handles, syllable sync, background vocalists/translations editors, import dialogs)
-  reuses the karaoke editor for editing; the Release panel shows the lines and exports/validates them.
-- Artwork import scans the project data folder for PNG/JPEG; square crop and JPEG/PNG re-encoding to target dimensions are
-  not implemented yet (only inspection, checks, recommendations and packaging of the original file).
-- Package ZIP is stored (uncompressed) but standard-compliant; an optional lyric video export and platform-specific
-  metadata embedding in audio containers are not included.
+  reuses the karaoke editor; the Release panel shows the lines and exports/validates them.
+- Panel texts of Release are not yet all in `language_production.tsv` / `language_russian.tsv` (`TASKS.md` step 6), and
+  the final report (`TASKS.md` step 7) is pending.
+- Package ZIP is stored (uncompressed) but standard-compliant. Package Artwork holds the original chosen file; the
+  cropped/exported PNG and JPEG are written under the project's Releases/Artwork folder.
 - No distributor acceptance or certified-compliance claim is made.
 
 ## For HANDOFF.md / README (not edited here)
 
-- Release is TOOLS ▸ Release... with eight sections; analysis follows BS.1770/R128 principles as estimates; packages go
-  under the project's Releases folder with QC report, SHA-256 checksums and ZIP. New crate `os-release` is first-party
-  GPL-3.0-or-later; no new third-party assets, so `CREDITS.md` needs no entry for Release.
+- Release is TOOLS ▸ Release... with eight sections; analysis follows BS.1770/R128 principles as estimates; deliverables
+  render from the song; packages go to a chosen folder with QC report, SHA-256 checksums and ZIP. New crate
+  `os-release` is first-party GPL-3.0-or-later; no new third-party assets, so `CREDITS.md` needs no entry for Release.
 
 ## Vocal Studio — what was built
 
