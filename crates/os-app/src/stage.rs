@@ -29,6 +29,8 @@ pub enum Act {
     Open,
     /// The song to sing.
     Song,
+    /// Sings without one: the music comes from another device.
+    Alone,
     /// Starts to sing, or stops.
     Sing,
     /// Sings it anew: the last take goes.
@@ -41,6 +43,8 @@ pub enum Act {
     Singer(u8),
     Ears(u8),
     Key(i8),
+    /// The key to stay in without a song: the list of them.
+    Keys,
     /// Which microphone: the list, and one of it.
     Microphone,
     Input(u8),
@@ -104,6 +108,11 @@ pub(crate) struct Stage {
     taps: Option<usize>,
     /// The singer is being taken out of the song.
     splitting: bool,
+    /// There is no song: somebody sings to what another device plays.
+    alone: bool,
+    /// What the voice was told to sound like last, and the last note it sang.
+    sounds: Option<Sound>,
+    note: Option<i32>,
     sings: bool,
     /// A take was sung to its end or stopped.
     over: bool,
@@ -142,6 +151,12 @@ pub(crate) fn act(app: &mut App, act: Act) {
             let dialog = FileDlg::new(Mode::Open, NAME, "song file", crate::dialog::Then::StageSong)
                 .filter("Audio", &["wav", "aif", "aiff", "flac", "mp3", "ogg", "m4a"]);
             app.file_dialog(dialog);
+        }
+        Act::Alone => alone(app),
+        Act::Keys => {
+            let at = app.hits.iter().rev().find(|hit| hit.action == Action::Stage(Act::Keys)).map_or((0.0, 0.0), |hit| (hit.rect.x, hit.rect.bottom() + 6.0));
+            let items = crate::harmony::song_key_menu(&app.state);
+            app.state.playlist.popup = Some(Popup { x: at.0, y: at.1, items, sub: None, scroll: [0; 2], cascade: Vec::new() });
         }
         Act::Sing => sing(app),
         Act::Again => again(app),
@@ -248,11 +263,22 @@ fn close(app: &mut App) {
     let _ = app.sync_input_monitor();
 }
 
+/// Only the microphone, with its sound: the music plays somewhere else in the room. Whoever sings so has nothing to hear
+/// but himself, so a loudspeaker is played too, with care for what the microphone hears of it. Over the air the voice
+/// would still come too late.
+fn alone(app: &mut App) {
+    let air = over_air();
+    let Some(stage) = stage(app) else { return };
+    stage.alone = true;
+    if stage.ears == 2 && !air.contains(&stage.output.0) { stage.ears = 1; }
+    open_voice(app);
+}
+
 /// The song that was chosen: its singer is taken out of it.
 pub(crate) fn song(app: &mut App, path: PathBuf) {
     if app.state.stage.is_none() { enter(app); }
     let Some(clip) = crate::new_tracks::import_song(app, &path) else { return };
-    if let Some(stage) = stage(app) { stage.splitting = true; }
+    if let Some(stage) = stage(app) { (stage.splitting, stage.alone) = (true, false); }
     crate::stem_separation::selected(app, clip, crate::stem_separation::practice_options());
     app.invalidate();
 }
@@ -414,7 +440,9 @@ fn listen_to(app: &mut App, input: crate::capture::Input) {
         }
     }
     let _ = app.sync_input_monitor();
-    live_voice::voice().start(&input, output(app).1, sound_of(&app.state));
+    let now = sound_of(&app.state);
+    live_voice::voice().start(&input, output(app).1, now);
+    if let Some(stage) = stage(app) { stage.sounds = Some(now); }
     dress(app);
 }
 
@@ -440,7 +468,9 @@ fn make_track(app: &mut App) {
 fn sound_of(s: &State) -> Sound {
     let Some(stage) = s.stage.as_ref() else { return Sound::default() };
     let (key, scale) = crate::plugin_picker::chains::song_key(s);
-    let key = (i16::from(key) + i16::from(crate::practice::semitones())).rem_euclid(12) as u8;
+    // Only a song of the program's is played higher or lower.
+    let moved = if stage.alone { 0 } else { crate::practice::semitones() };
+    let key = (i16::from(key) + i16::from(moved)).rem_euclid(12) as u8;
     let beat = 60.0 / (s.tempo.max(20.0) * crate::practice::speed().max(0.1));
     Sound {
         tune: TUNES[usize::from(stage.tune)], key, scale: scale as u8, heard: stage.ears != 2, open: stage.ears == 1,
@@ -449,7 +479,9 @@ fn sound_of(s: &State) -> Sound {
 }
 
 fn sound(app: &mut App) {
-    live_voice::voice().set(sound_of(&app.state));
+    let now = sound_of(&app.state);
+    live_voice::voice().set(now);
+    if let Some(stage) = stage(app) { stage.sounds = Some(now); }
     dress(app);
 }
 
@@ -491,7 +523,7 @@ fn singer(app: &mut App) {
 
 fn sing(app: &mut App) {
     if app.transport.state() != Moves::Stopped { return app.act(Action::Stop); }
-    if app.audio_rec.is_some() || app.state.stage.as_ref().is_none_or(|stage| stage.splitting) || crate::new_tracks::empty(&app.state) { return; }
+    if app.audio_rec.is_some() || app.state.stage.as_ref().is_none_or(|stage| stage.splitting || !stage.alone && crate::new_tracks::empty(&app.state)) { return; }
     if app.state.stage.as_ref().is_some_and(|stage| stage.microphone.is_none()) { open_voice(app); }
     make_track(app);
     begin(app, true);
@@ -778,8 +810,12 @@ pub(crate) fn tick(app: &mut App) {
         let long = stage.began.is_some_and(|began| began.elapsed().as_secs() > 2);
         (stage.sings, stage.over, stage.kept) = (false, long, stage.kept || long);
     }
-    let insert = stage.insert;
-    if playing && at >= end && end > 0.0 { app.act(Action::Stop); }
+    if told.sung > 0.0 { stage.note = Some((if told.tuned > 0.0 { told.tuned } else { told.sung }).round() as i32); }
+    let (insert, endless, sounds) = (stage.insert, stage.alone && stage.sings, stage.sounds);
+    // Without a song a take ends when its singer says so.
+    if playing && at >= end && end > 0.0 && !endless { app.act(Action::Stop); }
+    // The song's key was changed under the voice.
+    if sounds.is_some_and(|sounds| sounds != sound_of(&app.state)) { sound(app); }
     if !playing && !busy(app) {
         dress(app);
         // After listening the microphone is open again.
@@ -844,6 +880,7 @@ const LIGHT: Color = Color::rgb(0xffffff);
 const WARM: Color = Color::rgb(0xffc15e);
 const MINT: Color = Color::rgb(0x6fe3b4);
 const PINK: Color = Color::rgb(0xff6fae);
+const RED: Color = Color::rgb(0xff5a50);
 
 pub(crate) fn shown(s: &State) -> bool { s.stage.is_some() && s.native_view.is_none() }
 
@@ -860,13 +897,18 @@ pub(crate) fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) {
     ui.c.fill_rect_gradient(all, DEEP[0], DEEP[1], 0.0);
     head(ui, s, stage, w);
     let at = f.visual_tick;
-    let empty = crate::new_tracks::empty(s);
+    let empty = crate::new_tracks::empty(s) && !stage.alone;
     let feet = h - FOOT;
+    if stage.alone && !stage.splitting && (f.playing || !stage.over) {
+        voice(ui, stage, Rect::new(w * 0.06, 96.0, w * 0.88, feet - 104.0));
+        return foot(ui, s, stage, f, w, h);
+    }
     if empty || stage.splitting {
         let middle = Rect::new(0.0, 96.0, w, feet - 96.0);
         if empty {
             ui.c.text_center(Font::new(34).bold(), Rect::new(0.0, middle.cy() - 84.0, w, 44.0), LIGHT, language.text("Which song do you want to sing?"));
             button(ui, Rect::new(w / 2.0 - 110.0, middle.cy() - 8.0, 220.0, 48.0), Act::Song, language.text("Choose a song"), true);
+            button(ui, Rect::new(w / 2.0 - 110.0, middle.cy() + 52.0, 220.0, 48.0), Act::Alone, language.text("Just sing"), false);
         }
         return foot(ui, s, stage, f, w, h);
     }
@@ -886,14 +928,16 @@ fn head(ui: &mut Ui, s: &State, stage: &Stage, w: f32) {
     let hot = ui.hit(close, Action::Stage(Act::Open), language.text("Close"));
     ui.c.fill_circle(close.cx(), close.cy(), 17.0, LIGHT.with_alpha(if hot { 46 } else { 22 }));
     glyphs::draw(ui, &glyphs::CLOSE, close, 14.0, LIGHT);
-    if crate::new_tracks::empty(s) { return; }
-    let words = Rect::new(66.0, y, 96.0, 34.0);
-    button(ui, words, Act::Words, language.text("Words"), false);
-    if let Some(job) = stage.writing.as_ref().filter(|job| !job.lines.is_empty()) { bar(ui, Rect::new(words.x + 12.0, words.bottom() - 5.0, words.w - 24.0, 3.0), job.done); }
-    let name = title(s);
-    ui.c.push_clip(Rect::new(w * 0.25, 0.0, w * 0.5, 70.0));
-    ui.c.text_center(Font::new(18).bold(), Rect::new(w * 0.25, y, w * 0.5, 34.0), LIGHT.with_alpha(210), &name);
-    ui.c.pop_clip();
+    if crate::new_tracks::empty(s) && !stage.alone { return; }
+    if !stage.alone {
+        let words = Rect::new(66.0, y, 96.0, 34.0);
+        button(ui, words, Act::Words, language.text("Words"), false);
+        if let Some(job) = stage.writing.as_ref().filter(|job| !job.lines.is_empty()) { bar(ui, Rect::new(words.x + 12.0, words.bottom() - 5.0, words.w - 24.0, 3.0), job.done); }
+        let name = title(s);
+        ui.c.push_clip(Rect::new(w * 0.25, 0.0, w * 0.5, 70.0));
+        ui.c.text_center(Font::new(18).bold(), Rect::new(w * 0.25, y, w * 0.5, 34.0), LIGHT.with_alpha(210), &name);
+        ui.c.pop_clip();
+    }
     let Some(input) = &stage.microphone else { return };
     // How late it comes back, measured. What the air adds is not in it: there no number is right.
     let late = stage.now.delay * 1000.0;
@@ -1167,32 +1211,59 @@ fn choices(ui: &mut Ui, x: f32, y: f32, each: f32, name: &str, labels: &[&str], 
     }
 }
 
+/// Without a song: the note that is sung.
+fn voice(ui: &mut Ui, stage: &Stage, place: Rect) {
+    let language = Language::current();
+    let Some(note) = stage.note else {
+        let (font, texts) = rows(ui, language.text("Play the music on another device and sing"), 34, place.w, place.h * 0.5);
+        let tall = ui.c.line_height(font);
+        for (k, text) in texts.iter().enumerate() {
+            ui.c.text_center(font, Rect::new(place.x, place.cy() + (k as f32 - texts.len() as f32 / 2.0) * tall, place.w, tall), LIGHT, text);
+        }
+        return;
+    };
+    let name = crate::misc_page::note_name(note);
+    let sung = stage.now.sung > 0.0;
+    ui.c.text_center(Font::new(148).bold(), Rect::new(place.x, place.cy() - 84.0, place.w, 168.0), if sung { WARM } else { LIGHT.with_alpha(70) }, &name);
+}
+
 fn foot(ui: &mut Ui, s: &State, stage: &Stage, f: &FrameInfo, w: f32, h: f32) {
-    if crate::new_tracks::empty(s) || stage.splitting { return; }
+    if crate::new_tracks::empty(s) && !stage.alone || stage.splitting { return; }
     let language = Language::current();
     let k = (w / 1180.0).clamp(0.72, 1.0);
     let (y, each) = (h - 92.0, 72.0 * k);
     let middle = w / 2.0;
     // The one large key.
     let round = Rect::new(middle - 38.0, h - 112.0, 76.0, 76.0);
-    let hot = ui.hit(round, Action::Stage(Act::Sing), language.text(if f.playing { "Stop" } else { "Sing" }));
-    let face = if f.playing { PINK } else { WARM };
+    let hot = ui.hit(round, Action::Stage(Act::Sing), language.text(if f.playing { "Stop" } else if stage.alone { "Record" } else { "Sing" }));
+    let face = if f.playing { PINK } else if stage.alone { RED } else { WARM };
     ui.c.fill_circle(round.cx(), round.cy() + 3.0, 39.0, Color::rgb(0).with_alpha(90));
     ui.c.fill_circle(round.cx(), round.cy(), 38.0, face.shade(if hot { 0.12 } else { 0.0 }));
-    glyphs::draw(ui, if f.playing { &glyphs::STOP } else { &glyphs::PLAY }, round, 30.0, Color::rgb(0x241a08));
+    let glyph = if f.playing { &glyphs::STOP } else if stage.alone { &glyphs::RECORD } else { &glyphs::PLAY };
+    glyphs::draw(ui, glyph, round, 30.0, Color::rgb(0x241a08));
     let gap = 24.0 * k;
     // The key goes in steps.
     let semitones = crate::practice::semitones();
     let r = Rect::new(middle - 38.0 - gap - 108.0 * k, y, 108.0 * k, 38.0);
     ui.c.text_center(Font::new(13), Rect::new(r.x, r.y - 24.0, r.w, 18.0), LIGHT.with_alpha(150), language.text("Key"));
     ui.c.fill_rrect(r, 19.0, LIGHT.with_alpha(20));
-    for (cell, delta, sign, hint) in [(Rect::new(r.x, r.y, r.w / 3.0, r.h), -1, "–", "Transpose down 1 semitone"), (Rect::new(r.right() - r.w / 3.0, r.y, r.w / 3.0, r.h), 1, "+", "Transpose up 1 semitone")] {
-        let hot = ui.hit(cell, Action::Stage(Act::Key(delta)), language.text(hint));
-        if hot { ui.c.fill_rrect(cell.inset(3.0), 16.0, LIGHT.with_alpha(34)); }
-        ui.c.text_center(Font::new(18).bold(), cell, LIGHT, sign);
+    if stage.alone {
+        // The key of music that comes from elsewhere is the singer's to tell.
+        let hot = ui.hit(r, Action::Stage(Act::Keys), language.text("Key"));
+        if hot { ui.c.fill_rrect(r, 19.0, LIGHT.with_alpha(26)); }
+        let key = crate::harmony::song_key_text(s);
+        let text = key.as_deref().unwrap_or(language.text("All notes"));
+        let size = (10..=14).rev().find(|size| ui.c.text_width(Font::new(*size).bold(), text) <= r.w - 16.0).unwrap_or(10);
+        ui.c.text_center(Font::new(size).bold(), r, if key.is_some() { WARM } else { LIGHT }, text);
+    } else {
+        for (cell, delta, sign, hint) in [(Rect::new(r.x, r.y, r.w / 3.0, r.h), -1, "–", "Transpose down 1 semitone"), (Rect::new(r.right() - r.w / 3.0, r.y, r.w / 3.0, r.h), 1, "+", "Transpose up 1 semitone")] {
+            let hot = ui.hit(cell, Action::Stage(Act::Key(delta)), language.text(hint));
+            if hot { ui.c.fill_rrect(cell.inset(3.0), 16.0, LIGHT.with_alpha(34)); }
+            ui.c.text_center(Font::new(18).bold(), cell, LIGHT, sign);
+        }
+        let number = if semitones > 0 { format!("+{semitones}") } else { semitones.to_string() };
+        ui.c.text_center(Font::new(14).bold(), r, if semitones == 0 { LIGHT } else { WARM }, &number);
     }
-    let number = if semitones > 0 { format!("+{semitones}") } else { semitones.to_string() };
-    ui.c.text_center(Font::new(14).bold(), r, if semitones == 0 { LIGHT } else { WARM }, &number);
     let mut x = r.x - gap - 3.0 * each;
     choices(ui, x, y, each, "Echo", &["Dry", "Room", "Hall"], stage.echo.into(), |k| Act::Echo(k as u8));
     x -= gap + 3.0 * each;

@@ -90,6 +90,73 @@ fn an_empty_song_asks_for_one_and_escape_leaves() {
     assert!(crate::new_tracks::empty(&app.state));
 }
 
+/// Somebody sings to what another device plays: no song is asked for, the microphone is open with its sound, and what
+/// is there to choose is about the voice. A take is as long as its singer wants.
+#[test]
+fn somebody_sings_without_a_song() {
+    let (mut app, mut canvas) = studio();
+    app.act(Action::Stage(Act::Open));
+    app.paint(&mut canvas, None);
+    shot(&canvas, "alone-1");
+    let rect = there(&app, Act::Alone).expect("beside the song to choose");
+    assert!(there(&app, Act::Song).unwrap().bottom() < rect.y);
+    app.mouse_move(rect.cx(), rect.cy());
+    app.mouse_down();
+    app.mouse_up();
+    app.paint(&mut canvas, None);
+    shot(&canvas, "alone-2");
+    assert!(app.on_stage && app.state.stage.as_ref().unwrap().microphone.is_some());
+    for act in [Act::Tune(0), Act::Echo(2), Act::Ears(1), Act::Keys, Act::Sing, Act::Microphone] { assert!(there(&app, act).is_some(), "{act:?}"); }
+    for act in [Act::Song, Act::Alone, Act::Words, Act::Key(1), Act::Singer(0)] { assert!(there(&app, act).is_none(), "{act:?}"); }
+    // The voice keeps to every note until its key is known, and follows it then.
+    let sound = |app: &App| { let sound = sound_of(&app.state); (sound.key, sound.scale) };
+    assert_eq!(sound(&app), (0, 0));
+    app.act(Action::Stage(Act::Keys));
+    assert!(app.state.playlist.popup.take().is_some_and(|popup| popup.items.len() >= 3));
+    app.state.project.harmony = Some((9, 73, 0));
+    tick(&mut app);
+    assert_eq!(app.state.stage.as_ref().unwrap().sounds.map(|sound| (sound.key, sound.scale)), Some((9, 2)), "A minor");
+    // A take: a track for the voice, and no end by itself.
+    app.act(Action::Stage(Act::Sing));
+    let until = Instant::now() + std::time::Duration::from_secs(20);
+    while app.transport.tick() < 4.0 * f64::from(app.state.project.beat_ticks()) {
+        app.tick();
+        assert!(Instant::now() < until, "{:?} {:?}", app.transport.state(), app.state.message);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(app.transport.state() == Moves::Playing && app.state.stage.as_ref().unwrap().sings);
+    app.paint(&mut canvas, None);
+    assert!(there(&app, Act::Sing).is_some());
+    {
+        let stage = app.state.stage.as_mut().unwrap();
+        (stage.note, stage.now.sung, stage.now.level) = (Some(69), 69.1, 0.4);
+    }
+    app.paint(&mut canvas, None);
+    shot(&canvas, "alone-3");
+    app.act(Action::Stage(Act::Open));
+    let until = Instant::now() + std::time::Duration::from_secs(20);
+    while app.state.stage.is_some() {
+        app.tick();
+        assert!(Instant::now() < until, "still on the stage");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!app.on_stage);
+}
+
+/// With no song to hear, a loudspeaker plays the voice, with care; over the air it would come too late.
+#[test]
+fn alone_one_hears_oneself() {
+    let ears_on = |output: &str, before: u8| {
+        let (mut app, _) = studio();
+        app.act(Action::Stage(Act::Open));
+        let stage = app.state.stage.as_mut().unwrap();
+        (stage.output.0, stage.ears) = (output.into(), before);
+        app.act(Action::Stage(Act::Alone));
+        app.state.stage.as_ref().unwrap().ears
+    };
+    assert_eq!([ears_on("MacBook Air Speakers", 2), ears_on("Headphones", 0)], [1, 0]);
+}
+
 /// The question whether to fetch the separation's model, how far the work is and what went wrong stood over the stage
 /// unseen: an empty screen for as long as the singer was being taken out.
 #[test]
