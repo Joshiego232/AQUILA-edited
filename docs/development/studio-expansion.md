@@ -15,7 +15,7 @@ Order of work: **Memory**, **Remote**, **Release**, **Vocal Studio**, **Live**. 
 
 MILESTONE memory: done, commit 77a3955c
 MILESTONE remote: done, commit e4277bb8
-MILESTONE release: done, commit COMMITHASH
+MILESTONE release: done, commit 516bb33b
 
 ## Memory — what was built
 
