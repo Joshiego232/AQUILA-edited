@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub mod assets;
+pub mod qr;
 
 /// Commands a paired device may send. Anything else is rejected before reaching the application.
 pub const COMMANDS: &[&str] = &[

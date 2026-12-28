@@ -13,7 +13,7 @@ use crate::remote_web::{self as rm, WebAct};
 use crate::views::fnt;
 
 const PANEL_W: f32 = 760.0;
-const PANEL_H: f32 = 560.0;
+const PANEL_H: f32 = 600.0;
 const PERMS: [&str; 5] = ["transport", "record", "mixer", "vocals", "lyrics"];
 
 fn button(ui: &mut Ui, r: Rect, label: &str, action: Action, on: bool, hint: &str) -> bool {
@@ -80,26 +80,45 @@ pub fn paint(ui: &mut Ui, s: &State, _f: &FrameInfo) {
     }
     y += 34.0;
 
-    // Pairing code and address.
-    let card = Rect::new(x, y, inner_w, 98.0);
+    // Pairing code, address and QR code.
+    let card = Rect::new(x, y, inner_w, 142.0);
     ui.c.fill_rect(card, t.window_body.shade(-0.22));
     ui.c.stroke_rrect(card, 0.0, 1.0, t.window_border);
-    ui.c.text(fnt(12.0), card.x + 14.0, card.y + 12.0, t.text_dim, "Open this address on the phone or tablet");
-    ui.c.text(fnt(16.0).bold(), card.x + 14.0, card.y + 32.0, t.text, &rm::address(s));
+    let text_w = inner_w - 172.0;
+    ui.c.text(fnt(12.0), card.x + 14.0, card.y + 10.0, t.text_dim, "Open this address on the phone or tablet, or scan the QR code");
+    ui.c.text_clip(fnt(16.0).bold(), card.x + 14.0, card.y + 30.0, text_w, t.text, &rm::address(s));
     if let Some(server) = &r.server {
         let code = server.pairing_code();
         let secs = os_remote::pair_seconds_left(server);
-        ui.c.text(fnt(12.0), card.x + 14.0, card.y + 62.0, t.text_dim, "Pairing code (one use)");
-        ui.c.text(fnt(28.0).bold(), card.x + 150.0, card.y + 54.0, t.accent, &code);
-        ui.c.text(fnt(12.0), card.x + 300.0, card.y + 66.0, t.text_dim, &format!("valid for {}:{:02} · manual pairing: enter this code in the page", secs / 60, secs % 60));
-        let regen = Rect::new(card.right() - 240.0, card.y + 10.0, 112.0, 24.0);
-        button(ui, regen, "New code", Action::RemoteX(WebAct::Regenerate), false, "Regenerate the pairing code; the old code stops working");
-        let revoke = Rect::new(card.right() - 122.0, card.y + 10.0, 110.0, 24.0);
-        button(ui, revoke, "Revoke all", Action::RemoteX(WebAct::RevokeAll), false, "Disconnect every remote device and make a new code");
+        ui.c.text(fnt(12.0), card.x + 14.0, card.y + 60.0, t.text_dim, "Pairing code (one use)");
+        ui.c.text(fnt(28.0).bold(), card.x + 150.0, card.y + 52.0, t.accent, &code);
+        ui.c.text_clip(fnt(12.0), card.x + 102.0, card.y + 60.0, text_w - 102.0, t.text_dim, &format!("valid for {}:{:02} · manual pairing: enter this code in the page", secs / 60, secs % 60));
+        if let Some(qr) = os_remote::qr::encode(&rm::address(s)) {
+            let box_side = 122.0;
+            let bx = card.right() - box_side - 8.0;
+            let by = card.y + 10.0;
+            ui.c.fill_rect(Rect::new(bx, by, box_side, box_side), Color::rgb(0xffffff));
+            let quiet = 4usize;
+            let total = qr.size + quiet * 2;
+            let cell = (box_side / total as f32).floor().max(1.0);
+            let off = ((box_side - cell * total as f32) / 2.0).floor();
+            for py in 0..qr.size {
+                for px in 0..qr.size {
+                    if qr.dark(px, py) {
+                        let rx = bx + off + (px + quiet) as f32 * cell;
+                        let ry = by + off + (py + quiet) as f32 * cell;
+                        ui.c.fill_rect(Rect::new(rx, ry, cell.ceil(), cell.ceil()), Color::rgb(0x000000));
+                    }
+                }
+            }
+            ui.c.text_clip(fnt(10.0), bx, by + box_side + 2.0, box_side, t.text_dim, "Scan to open Remote");
+        }
+        button(ui, Rect::new(card.x + 14.0, card.y + 100.0, 112.0, 24.0), "New code", Action::RemoteX(WebAct::Regenerate), false, "Regenerate the pairing code; the old code stops working");
+        button(ui, Rect::new(card.x + 134.0, card.y + 100.0, 110.0, 24.0), "Revoke all", Action::RemoteX(WebAct::RevokeAll), false, "Disconnect every remote device and make a new code");
     } else {
-        ui.c.text_clip(fnt(13.0), card.x + 14.0, card.y + 58.0, inner_w - 28.0, t.text_dim, "Turn Remote on to get an address and a one-use pairing code for your phone, tablet or another computer.");
+        ui.c.text_clip(fnt(13.0), card.x + 14.0, card.y + 60.0, text_w, t.text_dim, "Turn Remote on to get an address, a QR code and a one-use pairing code for your phone, tablet or another computer.");
     }
-    y += 108.0;
+    y += 152.0;
 
     // Devices waiting for the owner's confirmation.
     if !r.pending.is_empty() {
