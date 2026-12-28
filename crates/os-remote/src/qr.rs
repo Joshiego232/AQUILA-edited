@@ -382,4 +382,123 @@ mod tests {
         // Changing text changes the symbol.
         assert_ne!(qr, encode("http://192.168.1.24:8740").unwrap());
     }
+
+    fn decode_payload(qr: &Qr, version: usize) -> (String, bool) {
+        let spec = &SPECS[version - 1];
+        let size = qr.size;
+        let mut reserved = vec![false; size * size];
+        for &(ox, oy) in &[(0usize, 0usize), (size - 7, 0), (0, size - 7)] {
+            for dy in -1i32..=7 {
+                for dx in -1i32..=7 {
+                    let x = ox as i32 + dx;
+                    let y = oy as i32 + dy;
+                    if x >= 0 && y >= 0 && x < size as i32 && y < size as i32 {
+                        reserved[y as usize * size + x as usize] = true;
+                    }
+                }
+            }
+        }
+        for i in 8..size - 8 {
+            reserved[6 * size + i] = true;
+            reserved[i * size + 6] = true;
+        }
+        for &cy in ALIGN[version] {
+            for &cx in ALIGN[version] {
+                if (cx == 6 && (cy == 6 || cy == size - 7)) || (cy == 6 && cx == size - 7) {
+                    continue;
+                }
+                for dy in -2i32..=2 {
+                    for dx in -2i32..=2 {
+                        reserved[(cy as i32 + dy) as usize * size + (cx as i32 + dx) as usize] = true;
+                    }
+                }
+            }
+        }
+        reserved[(size - 8) * size + 8] = true;
+        for i in 0..9 { reserved[i * size + 8] = true; reserved[8 * size + i] = true; }
+        for i in 0..8 { reserved[8 * size + (size - 1 - i)] = true; reserved[(size - 1 - i) * size + 8] = true; }
+        if version >= 7 {
+            for i in 0..18 {
+                let a = size - 11 + i % 3;
+                let b = i / 3;
+                reserved[b * size + a] = true;
+                reserved[a * size + b] = true;
+            }
+        }
+        let mut bits = Vec::new();
+        let mut upward = true;
+        let mut col = size as i32 - 1;
+        while col > 0 {
+            if col == 6 { col -= 1; }
+            for step in 0..size {
+                let y = if upward { size - 1 - step } else { step };
+                for dx in 0..2 {
+                    let x = (col - dx) as usize;
+                    if reserved[y * size + x] { continue; }
+                    let unmasked = qr.dark(x, y) ^ ((x + y) % 2 == 0);
+                    bits.push(unmasked);
+                }
+            }
+            upward = !upward;
+            col -= 2;
+        }
+        let total_cw = spec.data_total + spec.blocks.iter().map(|(c, _)| c * spec.ec_per_block).sum::<usize>();
+        let stream: Vec<u8> = bits.chunks_exact(8).take(total_cw)
+            .map(|c| c.iter().fold(0u8, |acc, &b| (acc << 1) | u8::from(b))).collect();
+        let mut block_lens = Vec::new();
+        for &(count, len) in spec.blocks {
+            for _ in 0..count { block_lens.push(len); }
+        }
+        let mut blocks: Vec<Vec<u8>> = block_lens.iter().map(|_| Vec::new()).collect();
+        let max_len = block_lens.iter().copied().max().unwrap_or(0);
+        let mut at = 0;
+        for i in 0..max_len {
+            for (bi, &len) in block_lens.iter().enumerate() {
+                if i < len { blocks[bi].push(stream[at]); at += 1; }
+            }
+        }
+        let mut eccs: Vec<Vec<u8>> = block_lens.iter().map(|_| Vec::new()).collect();
+        for _ in 0..spec.ec_per_block {
+            for ecc in &mut eccs { ecc.push(stream[at]); at += 1; }
+        }
+        let rs_ok = blocks.iter().zip(&eccs).all(|(b, e)| rs_remainder(b, spec.ec_per_block) == *e);
+        let data: Vec<u8> = blocks.into_iter().flatten().collect();
+        let mut dbits = Vec::with_capacity(data.len() * 8);
+        for byte in data {
+            for i in (0..8).rev() { dbits.push((byte >> i) & 1 != 0); }
+        }
+        let read = |pos: &mut usize, n: usize| -> usize {
+            let mut v = 0;
+            for _ in 0..n { v = (v << 1) | usize::from(dbits[*pos]); *pos += 1; }
+            v
+        };
+        let mut pos = 0;
+        assert_eq!(read(&mut pos, 4), 0b0100, "byte mode");
+        let len = read(&mut pos, if version < 10 { 8 } else { 16 });
+        let bytes: Vec<u8> = (0..len).map(|_| read(&mut pos, 8) as u8).collect();
+        (String::from_utf8(bytes).unwrap(), rs_ok)
+    }
+
+    #[test]
+    fn encoded_qr_decodes_back_with_valid_ecc_and_version_info() {
+        let url = "http://192.168.1.23:8740";
+        let qr = encode(url).unwrap();
+        assert_eq!(qr.size, 25);
+        let (decoded, rs_ok) = decode_payload(&qr, 2);
+        assert_eq!(decoded, url);
+        assert!(rs_ok, "V2-M Reed-Solomon parity must match");
+
+        let long_url = format!("http://192.168.100.200:8740/{}", "a".repeat(85));
+        assert_eq!(long_url.len(), 113);
+        let qr7 = encode(&long_url).unwrap();
+        assert_eq!(qr7.size, 45);
+        let (decoded7, rs7_ok) = decode_payload(&qr7, 7);
+        assert_eq!(decoded7, long_url);
+        assert!(rs7_ok, "V7-M interleaved Reed-Solomon parity must match");
+        let mut vbits = 0u32;
+        for i in 0..18 {
+            vbits |= u32::from(qr7.dark(qr7.size - 11 + i % 3, i / 3)) << i;
+        }
+        assert_eq!(vbits, version_bits(7));
+    }
 }

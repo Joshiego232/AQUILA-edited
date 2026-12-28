@@ -178,7 +178,9 @@ pub fn act(app: &mut App, a: WebAct) {
                 crate::settings_file::write(HOST_KEY, &host);
                 app.state.remote.selected = i;
                 if app.state.remote.server.is_some() {
-                    let _ = start_server(app);
+                    if !start_server(app) {
+                        crate::settings_file::set_flag(ON_KEY, false);
+                    }
                 }
             }
             app.invalidate();
@@ -387,6 +389,10 @@ fn handle(app: &mut App, cmd: os_remote::Command) {
         }
         "record.arm" => {
             if let Some(i) = cmd.track.map(usize::from).filter(|i| *i > 0 && *i < app.state.project.mixer.len()) {
+                if crate::mixer::locked(&app.state, i as u16) {
+                    say(app, crate::mixer::LOCK_MESSAGE);
+                    return;
+                }
                 let s = &mut app.state;
                 s.playlist.track = i.saturating_sub(1) as u16;
                 s.selected_mixer = i as u16;
@@ -397,6 +403,7 @@ fn handle(app: &mut App, cmd: os_remote::Command) {
                     s.mixer.recording.armed.insert(i as u16);
                 }
                 s.rec.armed = true;
+                crate::mixer::changed(s);
                 say(app, format!("Armed track {}", i));
             }
         }
@@ -417,40 +424,51 @@ fn handle(app: &mut App, cmd: os_remote::Command) {
         }
         "mixer.volume" => {
             if let Some(i) = track_index(&app.state, &cmd) {
+                if crate::mixer::locked(&app.state, i as u16) { return; }
                 if let Some(t) = crate::mixer::track_mut(&mut app.state, i as u16) {
                     t.volume = Some(value.clamp(0.0, 1.5));
+                    crate::mixer::changed(&mut app.state);
                 }
             }
         }
         "mixer.pan" => {
             if let Some(i) = track_index(&app.state, &cmd) {
+                if crate::mixer::locked(&app.state, i as u16) { return; }
                 if let Some(t) = crate::mixer::track_mut(&mut app.state, i as u16) {
                     t.pan = Some(value.clamp(-1.0, 1.0));
+                    crate::mixer::changed(&mut app.state);
                 }
             }
         }
         "mixer.mute" => {
             if let Some(i) = track_index(&app.state, &cmd) {
+                if crate::mixer::locked(&app.state, i as u16) { return; }
                 if let Some(t) = crate::mixer::track_mut(&mut app.state, i as u16) {
                     t.enabled = !t.enabled;
+                    crate::mixer::changed(&mut app.state);
                 }
             }
         }
         "mixer.solo" => {
             if let Some(i) = track_index(&app.state, &cmd) {
+                if crate::mixer::locked(&app.state, i as u16) { return; }
                 crate::mixer::solo(&mut app.state, i as u16);
             }
         }
         "mixer.arm" => {
             if let Some(i) = track_index(&app.state, &cmd) {
+                if crate::mixer::locked(&app.state, i as u16) { return; }
                 if let Some(t) = crate::mixer::track_mut(&mut app.state, i as u16) {
                     t.armed = !t.armed;
+                    crate::mixer::changed(&mut app.state);
                 }
             }
         }
         "mixer.master" => {
+            if crate::mixer::locked(&app.state, 0) { return; }
             if let Some(t) = app.state.project.mixer.first_mut() {
                 t.volume = Some(value.clamp(0.0, 1.5));
+                crate::mixer::changed(&mut app.state);
             }
         }
         "select_track" => {
@@ -465,6 +483,7 @@ fn handle(app: &mut App, cmd: os_remote::Command) {
         "vocal.tune" | "vocal.retune" | "vocal.humanize" | "vocal.compress" | "vocal.denoise" | "vocal.reverb" | "vocal.delay" => {
             let raw = ((value.clamp(0.0, 100.0) / 100.0) * 65535.0).round() as u16;
             let row = app.state.selected_mixer;
+            if crate::mixer::locked(&app.state, row) { return; }
             if let Some(t) = crate::mixer::track_mut(&mut app.state, row) {
                 match name {
                     "vocal.tune" => { t.tune[0] = raw; t.tune_enabled = raw > 0; }
@@ -476,24 +495,30 @@ fn handle(app: &mut App, cmd: os_remote::Command) {
                     "vocal.delay" => t.strip[5] = raw,
                     _ => {}
                 }
+                crate::mixer::changed(&mut app.state);
             }
         }
         "vocal.key" => {
             let row = app.state.selected_mixer;
+            if crate::mixer::locked(&app.state, row) { return; }
             if let Some(t) = crate::mixer::track_mut(&mut app.state, row) {
                 t.tune[1] = value.clamp(0.0, 11.0) as u16;
+                crate::mixer::changed(&mut app.state);
             }
         }
         "vocal.scale" => {
             let row = app.state.selected_mixer;
+            if crate::mixer::locked(&app.state, row) { return; }
             if let Some(t) = crate::mixer::track_mut(&mut app.state, row) {
                 t.tune[2] = value.clamp(0.0, 255.0) as u16;
+                crate::mixer::changed(&mut app.state);
             }
         }
         "lyrics.size" => app.state.remote.lyrics_size = value.clamp(0.0, 2.0) as u8,
         _ => return,
     }
     app.state.remote.commands_run = app.state.remote.commands_run.wrapping_add(1);
+    app.invalidate();
 }
 
 /// Called from `App::tick` on the application thread: drains remote commands and publishes state at a throttled rate.
@@ -594,6 +619,19 @@ mod tests {
         let tempo = app.state.tempo;
         handle(&mut app, os_remote::Command { id: "4".into(), cmd: "shell".into(), track: None, value: Some(1.0), text: None });
         assert_eq!(app.state.tempo, tempo);
+        // Locked mixer tracks reject remote edits.
+        app.state.project.mixer[1].edit_locked = true;
+        let vol_locked = app.state.project.mixer[1].volume;
+        let en_locked = app.state.project.mixer[1].enabled;
+        app.state.selected_mixer = 1;
+        handle(&mut app, os_remote::Command { id: "5".into(), cmd: "mixer.volume".into(), track: Some(1), value: Some(0.1), text: None });
+        handle(&mut app, os_remote::Command { id: "6".into(), cmd: "mixer.mute".into(), track: Some(1), value: None, text: None });
+        handle(&mut app, os_remote::Command { id: "7".into(), cmd: "record.arm".into(), track: Some(1), value: None, text: None });
+        handle(&mut app, os_remote::Command { id: "8".into(), cmd: "vocal.tune".into(), track: None, value: Some(50.0), text: None });
+        assert_eq!(app.state.project.mixer[1].volume, vol_locked);
+        assert_eq!(app.state.project.mixer[1].enabled, en_locked);
+        assert!(!app.state.project.mixer[1].armed);
+        assert_eq!(app.state.project.mixer[1].tune[0], 0);
     }
     #[test]
     fn pending_device_waits_for_owner_and_starts_with_transport_and_lyrics() {
@@ -637,6 +675,7 @@ mod tests {
         assert!(app.state.remote.server.is_none());
         assert!(app.state.remote.pending.is_empty());
         assert!(!enabled());
+        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err(), "server port must close when Remote turns off");
     }
 
 }

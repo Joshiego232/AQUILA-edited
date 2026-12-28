@@ -75,6 +75,7 @@ pub const INDEX: &str = r##"<!doctype html>
     </section>
     <section id="tab-vocals" class="tab" hidden>
       <div id="vocals" class="vocals"></div>
+      <div id="vocalkey" class="vocal" hidden></div>
     </section>
     <section id="tab-live" class="tab" hidden>
       <p id="live-empty">Ask the operator to allow Live controls for this device.</p>
@@ -351,8 +352,9 @@ function update(s){
     const f = d.querySelector('input');
     if(document.activeElement !== f) f.value = v;
   });
-  if(voc.key || voc.scale){ const line=document.createElement('div'); line.className='vocal'; line.textContent='Key: ' + (voc.key||'C') + '  Scale: ' + (voc.scale||'Major') + '  (change in AQUILA Vocal Studio)'; if(els.vocals.dataset.ks !== (voc.key+vocal_scale())){ els.vocals.dataset.ks = voc.key+vocal_scale(); els.vocals.appendChild(line); } }
-  function vocal_scale(){ return state.vocals?.scale || 'Major'; }
+  const vkey = document.getElementById('vocalkey');
+  if(voc.key || voc.scale){ vkey.hidden = false; vkey.textContent = 'Key: ' + (voc.key||'C') + '  Scale: ' + (voc.scale||'Major') + '  (change in AQUILA Vocal Studio)'; }
+  else { vkey.hidden = true; }
   // Lyrics
   const lines = state.lyrics || [];
   const cur = state.lyric_line ?? -1;

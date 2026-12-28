@@ -392,7 +392,7 @@ pub fn required_permission(cmd: &str) -> Option<&'static str> {
 }
 
 fn cleanup_pending(inner: &mut Inner, now: Instant) {
-    inner.pending.retain(|p| p.expires > now || (p.token.is_some() && !p.delivered));
+    inner.pending.retain(|p| p.expires > now);
 }
 
 fn execute(req: &Request, inner: &mut Inner) -> Vec<u8> {
@@ -487,16 +487,22 @@ fn execute(req: &Request, inner: &mut Inner) -> Vec<u8> {
             s.device.last_seen = now;
             let permissions = s.device.permissions.clone();
             let mut state: serde_json::Value = serde_json::from_str(&inner.state).unwrap_or_else(|_| serde_json::json!({}));
-            if inner.live && state.is_object() {
-                state["live_permissions"] = serde_json::json!(permissions);
-                if !permissions.iter().any(|p| p == "live.lyrics") {
+            if state.is_object() {
+                let lyric_perm = if inner.live { "live.lyrics" } else { "lyrics" };
+                if !permissions.iter().any(|p| p == lyric_perm) {
                     state["lyrics"] = serde_json::json!([]);
                     state["lyric_line"] = serde_json::Value::Null;
+                }
+                if inner.live {
+                    state["live_permissions"] = serde_json::json!(permissions);
                 }
             }
             json_response("200 OK", state)
         }
         ("POST", "/api/command") => {
+            if find_session(inner, req).is_none() {
+                return json_response("401 Unauthorized", serde_json::json!({"error": "pair first"}));
+            }
             let Ok(v) = serde_json::from_slice::<serde_json::Value>(&req.body) else {
                 return json_response("400 Bad Request", serde_json::json!({"error": "bad json"}));
             };
@@ -697,6 +703,7 @@ impl RemoteServer {
         let token = random_hex(32)?;
         let name = i.pending[idx].name.clone();
         i.pending[idx].token = Some(token.clone());
+        i.pending[idx].expires = now + PAIR_TTL;
         i.sessions.push(Session {
             device: Device {
                 name,
@@ -875,6 +882,15 @@ mod tests {
         // State without a session token is refused.
         let (status, _) = request(port, "GET", "/api/state", &[], "");
         assert_eq!(status, 401);
+        // Commands and QR without a session token reveal nothing about Live mode or allowlist.
+        let (status, _) = request(port, "POST", "/api/command", &[], "{\"id\":\"u1\",\"cmd\":\"live.play\"}");
+        assert_eq!(status, 401);
+        let (status, _) = request(port, "POST", "/api/command", &[], "{\"id\":\"u2\",\"cmd\":\"not.real\"}");
+        assert_eq!(status, 401);
+        let (status, _) = request(port, "POST", "/api/disconnect", &[], "{}");
+        assert_eq!(status, 401);
+        let (status, _) = request(port, "GET", "/api/qr", &[], "");
+        assert_eq!(status, 404);
         // The pairing code is single use even while the device waits.
         let (status, _) = pair_start(port, &code, "Again");
         assert_eq!(status, 401);
@@ -1171,6 +1187,15 @@ mod tests {
         let port = server.port();
         let token = paired(&server, "Phone");
         let auth = format!("Bearer {token}");
+        // Revoking lyrics in normal mode hides lyrics from /api/state too.
+        server.set_permission(&token, "lyrics", false);
+        let d = server.devices();
+        assert!(!d[0].permissions.iter().any(|p| p == "lyrics"));
+        server.set_state(serde_json::json!({"lyrics":[{"text":"Secret line"}],"lyric_line":0}).to_string());
+        let (status, body) = request(port, "GET", "/api/state", &[("Authorization", &auth)], "");
+        assert_eq!(status, 200);
+        assert!(!body.contains("Secret line"), "revoked lyrics must not leak: {body}");
+        assert!(body.contains("\"lyric_line\":null"), "{body}");
         let mut limited = false;
         for i in 0..(RATE_LIMIT + 5) {
             let (status, _) = request(port, "POST", "/api/command", &[("Authorization", &auth)], &format!("{{\"id\":\"r{i}\",\"cmd\":\"play\"}}"));
@@ -1180,9 +1205,20 @@ mod tests {
             }
         }
         assert!(limited, "bursts are throttled");
-        server.set_permission(&token, "lyrics", false);
-        let d = server.devices();
-        assert!(!d[0].permissions.iter().any(|p| p == "lyrics"));
+    }
+
+    #[test]
+    fn abandoned_confirmed_pair_token_expires() {
+        let server = start("127.0.0.1", 0).unwrap();
+        let (_, body) = pair_start(server.port(), &server.pairing_code(), "Closed Tab");
+        let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["request"].as_str().unwrap().to_owned();
+        server.confirm_device(&id).unwrap();
+        {
+            let mut inner = server.inner.lock().unwrap();
+            inner.pending[0].expires = Instant::now() - Duration::from_secs(1);
+            cleanup_pending(&mut inner, Instant::now());
+            assert!(inner.pending.is_empty());
+        }
     }
 
     #[test]
