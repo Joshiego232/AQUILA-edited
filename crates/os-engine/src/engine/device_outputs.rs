@@ -17,6 +17,10 @@ pub(super) struct DeviceOutputs {
 }
 
 impl DeviceOutputs {
+    pub(super) fn width(&self) -> usize {
+        self.pairs.len() * 2
+    }
+
     pub(super) fn configure(&mut self, device: String, pairs: usize, tracks: &[MixerTrack]) {
         self.rendered = false;
         self.device = device;

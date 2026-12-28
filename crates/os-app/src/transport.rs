@@ -603,6 +603,7 @@ enum Cmd {
     Update(u64),
     Preview(Box<Project>),
     StopPreview,
+    LivePad(os_engine::live_pads::Command),
     VocalStart(Box<Project>,Arc<os_engine::Sample>,usize,usize,f32,f32),
     VocalTune(f32,f32),
     VocalStop,
@@ -1018,6 +1019,10 @@ impl Transport {
 
     /// Play pattern 1 of `project` once (a one-note preview project), on its own stream.
     pub fn audition(&self,project:Project){let _=self.tx.send(Cmd::Audition(Box::new(project)));}
+    pub fn live_pad(&self,cmd:os_engine::live_pads::Command)->Result<(),String> {
+        self.tx.send(Cmd::LivePad(cmd)).map_err(|_|"Audio transport unavailable".to_string())
+    }
+
     pub fn vocal_start(&self,p:Project,s:Arc<os_engine::Sample>,a:usize,b:usize,cents:f32,gain:f32){let _=self.tx.send(Cmd::VocalStart(Box::new(p),s,a,b,cents,gain));}
     pub fn vocal_tune(&self,cents:f32,gain:f32){let _=self.tx.send(Cmd::VocalTune(cents,gain));}
     pub fn vocal_stop(&self){let _=self.tx.send(Cmd::VocalStop);}
@@ -2641,7 +2646,7 @@ fn audio_thread(rx: Receiver<Cmd>, shared: Arc<Shared>, latest: Arc<Mutex<Pendin
         if shared.shutdown.load(Ordering::Acquire) { return; }
         // Stop the previous owner before a new feeder can advance the same plug-ins.
         let takes_hosts = matches!(&command, Ok(Cmd::Play(..) | Cmd::Resume | Cmd::Live(_) |
-            Cmd::Audition(..) | Cmd::Preview(..) | Cmd::BrowserPreview(..) | Cmd::VocalStart(..) |
+            Cmd::LivePad(..) | Cmd::Audition(..) | Cmd::Preview(..) | Cmd::BrowserPreview(..) | Cmd::VocalStart(..) |
             Cmd::Reopen | Cmd::PlaybackSettings | Cmd::Export(..) | Cmd::Instruments));
         if takes_hosts || matches!(&command, Ok(Cmd::ArrangerPreview(..))) {
             stop_pattern(&mut picker_previews, &mut closing);
@@ -2766,6 +2771,23 @@ fn audio_thread(rx: Receiver<Cmd>, shared: Arc<Shared>, latest: Arc<Mutex<Pendin
                     if let Ok(mut e) = s.engine.lock() {
                         e.note_off(ch, key);
                     }
+                    s.feed.wake();
+                }
+            }
+            Ok(Cmd::LivePad(cmd)) => {
+                let running=session.as_ref().is_some_and(|s|!s.paused());
+                if !running && live.is_none() && matches!(cmd,os_engine::live_pads::Command::Play{..}) {
+                    let fallback=crate::app::empty_project();
+                    let p=live_project.as_ref().unwrap_or(&fallback);
+                    match open_live(p,listen,&mut library,&mut device){
+                        Ok(s)=>live=Some(s),
+                        Err(e)=>report(&shared,e),
+                    }
+                }
+                if !running { release_paused(&session); }
+                let target=if running {session.as_ref()} else {live.as_ref()};
+                if let Some(s)=target {
+                    if let Ok(mut e)=s.engine.lock(){e.live_pad(cmd)}
                     s.feed.wake();
                 }
             }
@@ -3635,6 +3657,8 @@ impl Session {
             e.set_half_speed(crate::tempo_menu::half_flag());
             e.set_practice(crate::practice::switch());
         }
+        e.set_live_safety(crate::live_safety::switch());
+        e.set_release_preview(crate::release::preview_switch());
         let done = Arc::new(AtomicBool::new(false));
         let ctl = Arc::new(Ctl { consumed: AtomicU64::new(0), paused: AtomicBool::new(at.paused), held: AtomicBool::new(false), report: AtomicBool::new(song) });
         // An Arranger audition borrows the live inserts and streaming sends.

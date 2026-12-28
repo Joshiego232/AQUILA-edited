@@ -1221,6 +1221,8 @@ impl ApplicationHandler<ShellEvent> for Shell {
     /// they do when `run_app` returns.
     fn exiting(&mut self, _el: &ActiveEventLoop) {
         studio_helper::shutdown();
+        crate::memory::shutdown_app(&mut self.app);
+        crate::remote_web::shutdown(&mut self.app);
         if !os_host::guard::tripped() { self.app.transport.shutdown(); }
         self.detached.save();
         // An update to install: the updater waits for this process to end (`update`).

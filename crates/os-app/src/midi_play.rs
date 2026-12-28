@@ -322,6 +322,13 @@ impl App {
             .and_then(|v|v["fields"]["chop-document"].as_str().and_then(|s|serde_json::from_str::<lemon_chop::params::Document>(s).ok())).is_some_and(|d|d.slab);
         use crate::controller::Role;
         for mut ev in evs {
+            if crate::memory::enabled() {
+                if let Some(kind) = crate::memory::midi_kind(ev.msg) {
+                    if !matches!(kind, os_memory::MidiEventKind::NoteOn { .. } | os_memory::MidiEventKind::NoteOff { .. }) {
+                        self.memory_midi_control(kind);
+                    }
+                }
+            }
             if matches!(ev.msg, Msg::On { vel: 1.., .. }) {
                 let now = Instant::now();
                 if let Some(t)=self.midi_play.received.get_mut(ev.dev.as_ref()){*t=now;}

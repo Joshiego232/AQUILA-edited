@@ -4367,15 +4367,20 @@ dependencies = [
  "os-host",
  "os-hostlink",
  "os-immersive",
+ "os-live",
+ "os-memory",
  "os-model",
  "os-native",
  "os-paths",
  "os-plugkit",
+ "os-release",
+ "os-remote",
  "os-session",
  "os-smf",
  "os-stems",
  "os-theme",
  "os-ui",
+ "os-vocal",
  "os-vst2",
  "os-vst3",
  "os-words",
@@ -4512,6 +4517,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "os-live"
+version = "0.1.0"
+
+[[package]]
+name = "os-memory"
+version = "0.0.1"
+
+[[package]]
 name = "os-model"
 version = "0.0.1"
 dependencies = [
@@ -4577,6 +4590,24 @@ dependencies = [
  "os-ui",
  "windows-sys 0.61.2",
  "x11rb",
+]
+
+[[package]]
+name = "os-release"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "os-remote"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "libc",
+ "serde_json",
 ]
 
 [[package]]
@@ -4680,6 +4711,7 @@ dependencies = [
  "os-flp",
  "os-host",
  "os-hostlink",
+ "os-memory",
  "os-model",
  "os-native",
  "os-paths",
@@ -4734,6 +4766,10 @@ dependencies = [
  "tiny-skia",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "os-vocal"
+version = "0.1.0"
 
 [[package]]
 name = "os-vst2"

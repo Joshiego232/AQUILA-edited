@@ -1,0 +1,8 @@
+[package]
+name = "os-memory"
+description = "AQUILA Memory: bounded retrospective audio and MIDI history for the last minutes of a session"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

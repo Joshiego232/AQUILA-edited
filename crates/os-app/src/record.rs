@@ -1005,6 +1005,7 @@ impl App {
     pub(crate) fn record_down_with(&mut self, src: Src, key: u16, velocity: u8, extra: Extra) {
         let target = extra.channel.or_else(|| crate::piano::channel(&self.state));
         if let Some(channel) = target {
+            self.memory_midi_down(src, key, velocity, channel);
             self.state.rec.log.down(Self::log_src(src), key, velocity, channel, std::time::Instant::now());
         }
         self.start_on_input(Opt::Notes);
@@ -1048,6 +1049,7 @@ impl App {
 
     /// A note went up: written when it was being recorded.
     pub(crate) fn record_up_with(&mut self, src: Src, release: Option<u8>) {
+        self.memory_midi_up(src, release);
         self.state.rec.log.up(Self::log_src(src), std::time::Instant::now());
         self.update_count_in();
         let r = &mut self.state.rec;

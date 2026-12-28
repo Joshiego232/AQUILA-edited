@@ -351,7 +351,7 @@ const BANDS: [[&str; 5]; 7] = [
     ["Band 7 type", "Band 7 freq", "Band 7 level", "Band 7 width", "Band 7 order"],
 ];
 
-fn eq(bands: &[Band]) -> Vec<(&'static str, f64)> {
+pub(crate) fn eq(bands: &[Band]) -> Vec<(&'static str, f64)> {
     let mut knobs = Vec::new();
     for (i, band) in bands.iter().enumerate() {
         // The last band stays the high shelf it is, so that the display reads from left to right.

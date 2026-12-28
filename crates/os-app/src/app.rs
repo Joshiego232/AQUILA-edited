@@ -364,6 +364,16 @@ pub enum Action {
     NewTracks,
     NewTrack(crate::new_tracks::Kind),
     NewTrackNone,
+    /// AQUILA Memory panel actions (`crate::memory`).
+    Memory(crate::memory::MemAct),
+    /// AQUILA Remote panel actions (`crate::remote`).
+    RemoteX(crate::remote_web::WebAct),
+    /// AQUILA Release workspace actions (`crate::release`).
+    Release(crate::release::RelAct),
+    /// AQUILA Vocal Studio actions (`crate::vocal`).
+    VocalStudio(crate::vocal_studio::VAct),
+    /// AQUILA Live actions (`crate::live`).
+    Live(crate::live::LAct),
     /// Karaoke (`crate::stage`).
     Stage(crate::stage::Act),
     /// Another track with the selected one's instrument and settings.
@@ -1444,6 +1454,8 @@ pub enum Drag {
     PickWheel(Rect),
     PickValue(Rect),
     SwatchColor { rect: Rect, brightness: bool },
+    /// AQUILA Memory: dragging a selection handle over the waveform (`which` 0 start, 1 end).
+    MemoryHandle { which: u8, x0: f32, w: f32 },
 }
 
 pub struct State {
@@ -1492,6 +1504,16 @@ pub struct State {
     pub cpu: crate::cpu::Cpu,
     /// The Plugin performance monitor's readings and options (read with the CPU panel while it is shown).
     pub perf: crate::perf::Perf,
+    /// AQUILA Memory: retrospective audio and MIDI capture (`crate::memory`).
+    pub memory: crate::memory::MemoryUi,
+    /// AQUILA Remote: embedded local-network control (`crate::remote`).
+    pub remote: crate::remote_web::WebUi,
+    /// AQUILA Release workspace (`crate::release`).
+    pub release: crate::release::ReleaseUi,
+    /// AQUILA Vocal Studio (`crate::vocal`).
+    pub vocal_studio: crate::vocal_studio::VocalUi,
+    /// AQUILA Live performance mode (`crate::live`).
+    pub live: crate::live::LiveUi,
     /// The Tempo tapper: where it is, the count of taps, the pad's flash.
     pub tapper: crate::tapper::TapperUi,
     /// The container's window: where it is, which container it shows, the levels its chain plays.
@@ -2124,6 +2146,10 @@ pub struct App {
     /// What waits for the running take to be placed in its song: another project, or closing (`ask_discard`).
     pub(crate) after_take: Option<(String, crate::dialog::Next)>,
     pub(crate) input_monitor: crate::input_monitor::Runtime,
+    /// AQUILA Memory's open microphone stream while it is on (`crate::memory`).
+    pub(crate) pads: crate::live_pads::Pads,
+    pub(crate) vocal_render_job: Option<crate::vocal_render::Job>,
+    pub(crate) memory_mic: crate::memory::MemoryMic,
     /// The microphone goes straight to the output (`crate::stage`).
     pub(crate) on_stage: bool,
     /// Disk recording into the armed mixer tracks under way (spec: audio/track-io.md §2.5).
@@ -2263,6 +2289,11 @@ pub struct App {
     pub(crate) pattern_render: Option<crate::pattern_render::Pending>,
     /// The playlist's Consolidate or Export all playlist tracks, running as an export (`playlist::Render`).
     pub(crate) playlist_render: Option<crate::playlist::Render>,
+    /// The Release workspace's render queue and the export that is running (`crate::release`).
+    pub(crate) release_queue: Vec<crate::release::Task>,
+    pub(crate) release_active: Option<crate::release::Task>,
+    /// Release background workers (analysis or package writing).
+    pub(crate) release_workers: Vec<std::sync::mpsc::Receiver<crate::release::Done>>,
     /// `device::opens` when the hosted plugins last followed the output device's rate (`follow_device`).
     device_opens: u64,
     /// The project, tempo, hosted-plugin edit revision, Lemon Studio's own saved state (`lemon_state::saved_form`) and
@@ -2451,6 +2482,11 @@ impl App {
                 midi_activity: Default::default(),
                 cpu: crate::cpu::Cpu::saved(),
                 perf: crate::perf::Perf::default(),
+                memory: crate::memory::MemoryUi::default(),
+                remote: crate::remote_web::WebUi::default(),
+                release: crate::release::ReleaseUi::default(),
+                vocal_studio: crate::vocal_studio::VocalUi::default(),
+                live: crate::live::LiveUi::default(),
                 tapper: Default::default(),
                 container: Default::default(),
                 palette: Default::default(),
@@ -2578,6 +2614,9 @@ impl App {
             audio_rec: None,
             after_take: None,
             input_monitor: crate::input_monitor::Runtime::default(),
+            pads: Default::default(),
+            vocal_render_job: None,
+            memory_mic: crate::memory::MemoryMic::default(),
             on_stage: false,
             track_rec: None,
             audio_log: Default::default(),
@@ -2660,6 +2699,9 @@ impl App {
             consolidation: None,
             channel_bounce: None,
             playlist_render: None,
+            release_queue: Vec::new(),
+            release_active: None,
+            release_workers: Vec::new(),
             mixer_ara: None,
             signal_job: None,
             hard_clip_job: None,
@@ -2986,6 +3028,9 @@ impl App {
                 }
                 if let Some(p) = self.playlist_render.take() {
                     return self.playlist_render_done(p, r);
+                }
+                if let Some(task) = self.release_active.take() {
+                    return self.release_render_done(task, r);
                 }
                 self.state.message = Some(match r {
                     Ok((secs, files)) => {
@@ -3609,6 +3654,24 @@ impl App {
                     self.state.message = Some(crate::group_export::export_over(self, dir));
                 }
             }
+            Then::LiveFile(slot) => {
+                if let Some(p) = file { crate::live_pads::load(self,slot,p); }
+            }
+            Then::LiveSetlistSave => {
+                if let Some(p) = file { crate::live::save_setlist(self, p); }
+            }
+            Then::LiveSetlistLoad => {
+                if let Some(p) = file { crate::live::load_setlist(self, p); }
+            }
+            Then::ReleaseAnalysisFile => {
+                if let Some(p) = file { crate::release::analyze_file(self, p); }
+            }
+            Then::ReleasePackageDir => {
+                if let Some(p) = file { crate::release::set_package_parent(self, p); }
+            }
+            Then::ReleaseArtwork => {
+                if let Some(p) = file { crate::release::artwork_chosen(self, p); }
+            }
             Then::FactoryFolder => {
                 if let Some(p) = file {
                     self.set_factory_folder(Some(p));
@@ -4042,7 +4105,7 @@ impl App {
         self.state.sample_drop.clear();self.state.playlist_motion.borrow_mut().clear();
         self.import_report=Default::default();
         crate::vocal::audition::stop(self);self.vocal_audition=Default::default();self.vocal_audio=None;
-        self.vocal_job=None;self.state.playlist.vocal=Default::default();
+        self.vocal_render_job=None;self.state.vocal_studio=Default::default();self.vocal_job=None;self.state.playlist.vocal=Default::default();
         self.state.playlist.warp=None;self.state.playlist.warp_loading=None;
         self.midi_release_all();
         self.state.midi_activity = Default::default();
@@ -6442,6 +6505,10 @@ impl App {
         }
         crate::tips::tick(self);
         crate::collaboration::tick(self);
+        crate::release::tick(self);
+        if self.pads.busy() { crate::live_pads::tick(self); }
+        crate::vocal_comp::tick(self);
+        crate::vocal_studio::tick(self);
         // Note properties close when the piano roll shows another pattern (spec: ui/piano-note-properties.md §1).
         if crate::note_props::follow(&mut self.state) {
             self.invalidate();
@@ -6565,7 +6632,12 @@ impl App {
             self.invalidate();
         }
         self.record_tick();
+        if self.state.live.files.is_some() { crate::live_mics::tick(self); }
+        crate::remote_web::tick(self);
         self.audio_log.tick();
+        let mem_playing = self.transport.playing() && !self.transport.paused();
+        let mem_tick = self.transport.tick().max(0.0) as u32;
+        crate::memory::tick_app(self, mem_playing, mem_tick);
         self.update_tick();
         // CPU panel (spec: ui/main-window.md §13) and the Plugin performance monitor: a reading at the panel's refresh
         // rate.
@@ -9997,6 +10069,11 @@ impl App {
                 Drag::SongPosHold { .. } => {}
                 Drag::PlaylistBrightness { x, w } => self.preview_playlist_brightness(x, w),
                 Drag::PrefSlider { label, x: x0, w } => self.pref_slider_drag(label, x0, w),
+                Drag::MemoryHandle { which, x0, w } => {
+                    let f = if w > 0.0 { (x - x0) / w } else { 0.0 };
+                    crate::memory::set_handle(&mut self.state.memory, which, f);
+                    self.invalidate();
+                }
                 Drag::Ppi { x0, n0 } => self.ppi_set(crate::ppi::dragged(n0, x - x0, self.px_scale)),
                 Drag::ThemeAmount {index,x,w} => self.theme_amount(index,x,w),
                 Drag::ThemeKnob { i, y0, p0 } => self.theme_knob_drag(i, y0, p0, y),
@@ -10579,6 +10656,14 @@ impl App {
         // Any press takes the Song info box away at once; one outside it goes on to what it is over.
         if action != Some(Action::SongInfo) {
             self.close_song_info();
+        }
+        if let Some(Action::Memory(crate::memory::MemAct::Handle(which))) = action.as_ref() {
+            let wave = self.state.memory.wave.get();
+            if wave.w > 0.0 {
+                self.drag = Some(Drag::MemoryHandle { which: *which, x0: wave.x, w: wave.w });
+                self.pressed = action.clone();
+                return;
+            }
         }
         self.pressed = action.clone();
         self.armed = None;
@@ -12232,6 +12317,7 @@ impl App {
         }
     }
     pub fn mouse_up(&mut self) {
+        if self.state.live.open { crate::live_pads::release(self); }
         if self.routing.is_some(){self.routing_release();return;}
         if matches!(self.drag, Some(Drag::MidiWarp { .. })) {
             self.drag = None;
@@ -14079,7 +14165,7 @@ impl App {
             }
             return;
         }
-        if self.name_key(key, ctrl, alt) || self.theme_editor_key(key, ctrl, alt) || self.info_key(key, ctrl, alt) || self.folder_cell_key(key, ctrl, alt) {
+        if self.release_key(key, ctrl, alt) || self.name_key(key, ctrl, alt) || self.theme_editor_key(key, ctrl, alt) || self.info_key(key, ctrl, alt) || self.folder_cell_key(key, ctrl, alt) {
             return;
         }
         if self.plugin_find_key(key, ctrl, alt) || (self.state.perf.finding && self.perf_key(key, ctrl, alt)) {
@@ -14396,6 +14482,8 @@ impl App {
             Key::Character(c) if ctrl && !alt && c.eq_ignore_ascii_case("e") => self.toggle_step_edit(),
             // Record (spec: ui/recording.md §2): R, when the typing keyboard has not taken it as a note.
             Key::Character(c) if !ctrl && !alt && !self.shift && c.eq_ignore_ascii_case("r") => self.act(Action::Record),
+            // AQUILA Memory (Shift+R): the retrospective capture panel.
+            Key::Character(c) if !ctrl && !alt && self.shift && c.eq_ignore_ascii_case("r") => crate::memory::open(self),
             // Piano-roll tools and selection editing (spec: ui/piano-roll.md §9). Letters switch tools; with Shift too,
             // which the typing keyboard leaves alone (Shift+C and Shift+D were taken above; spec: ui/piano-keys.md §4
             // rule 16).
@@ -14631,7 +14719,7 @@ impl App {
         let settings = &s.settings;
         self.modal_open() || (self.arranger_focused() && matches!(s.dialogs.last().map(|m| &m.body),
             Some(crate::dialog::Body::Arranger(f)) if f.styles_open() || f.rhythm_search_open() || f.rename.is_some()))
-            || s.playlist.edit.is_some() || s.pat_ui.name_box.is_some()
+            || s.playlist.edit.is_some() || s.pat_ui.name_box.is_some() || s.release.editing.is_some()
             || crate::harmony::typed::active(s) || self.browser_has_focus() || s.perf.finding || s.plugdb.finding
             || (s.plugin_picker.open && !s.plugin_picker.minimized)
             || self.info_editing() || self.folder_cell_editing() || self.name_editing() || self.theme_editor_focused()
@@ -15624,6 +15712,11 @@ impl App {
                 }
             }
             Action::Perf(p) => self.perf_act(p),
+            Action::Memory(a) => crate::memory::act(self, a),
+            Action::RemoteX(a) => crate::remote_web::act(self, a),
+            Action::Release(a) => crate::release::act(self, a),
+            Action::VocalStudio(a) => crate::vocal_studio::act(self, a),
+            Action::Live(a) => crate::live::act(self, a),
             Action::Tapper(a) => self.tapper_act(a),
             Action::Touch(a) => self.touch_act(a),
             Action::Strum(a) => self.strum_act(a),
@@ -16978,6 +17071,11 @@ impl App {
             MenuCmd::Typing => self.toggle_typing(),
             MenuCmd::Metronome => self.toggle_metronome(),
             MenuCmd::AudioLog => self.toggle_audio_log(),
+            MenuCmd::Memory => crate::memory::open(self),
+            MenuCmd::Remote => crate::remote_web::open(self),
+            MenuCmd::Release => crate::release::open(self),
+            MenuCmd::VocalStudio => crate::vocal_studio::open(self),
+            MenuCmd::Live => crate::live::open(self),
             MenuCmd::DumpAudioLog => {
                 let m = self.dump_audio_log();
                 self.state.message = Some(m);

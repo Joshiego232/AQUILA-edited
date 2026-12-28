@@ -113,3 +113,9 @@ pub mod live_voice;
 pub mod recording_pickup;
 
 pub mod recording_wave;
+
+/// AQUILA Memory: the input callback's block goes into the retrospective ring (`os-memory`). Lock-free and silent
+/// unless memory capture is enabled.
+pub(crate) fn memory_push(asio: bool, frames: usize, at: impl Fn(usize, usize) -> f32) {
+    os_memory::push(asio, frames, &at);
+}

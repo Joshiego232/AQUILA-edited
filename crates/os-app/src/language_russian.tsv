@@ -489,3 +489,244 @@ Click the squares to make a rhythm, then press Space	Щёлкайте по кл�
 Voice output	Выход голоса
 With the song	Вместе с песней
 Pre-fader send	Посыл до фейдера
+Accept	Принять
+Bass	Бас
+Confirm	Подтвердить
+Delay	Дилей
+Hold	Удержание
+Interface	Интерфейс
+Keep	Хранить
+Memory	Память
+Mid	Средние
+Mono	Моно
+New track	Новая дорожка
+Next	Далее
+Original	Оригинал
+Pads	Пэды
+Previous	Назад
+Restore	Восстановить
+Reverb	Реверберация
+Selected track	Выбранная дорожка
+Title	Название
+Untitled	Без названия
+Vocals	Вокал
+Artist	Исполнитель
+Lyrics	Текст
+Remote	Удалённое управление
+Live	Лайв
+Vocal Studio	Вокальная студия
+Validate	Проверить
+Bypassed	В обход
+Arm	Готовность к записи
+15 s	15 с
+30 s	30 с
+1 min	1 мин
+2 min	2 мин
+5 min	5 мин
+Capturing: on	Захват: вкл.
+Capturing: off	Захват: выкл.
+Keep recent audio input and MIDI in memory (off by default)	Хранить недавний аудио- и MIDI-вход в памяти (выключено по умолчанию)
+Nothing is written to disk.	На диск ничего не записывается.
+How much history Memory keeps	Сколько истории хранит память
+Clear everything remembered now	Очистить всё сохранённое сейчас
+No audio input device is available	Нет доступного устройства аудиовхода
+The device Memory listens to	Устройство, которое слушает память
+Capture this input	Захватывать этот вход
+Waiting for input	Ожидание входа
+Memory is off: turn it on to keep the last minutes	Память выключена: включите, чтобы сохранять последние минуты
+Drag to select the part to recover	Перетащите для выбора фрагмента
+oldest	начало
+No MIDI in memory	В памяти нет MIDI
+Place on	Поместить на
+A new audio track	Новая аудиодорожка
+The selected track	Выбранная дорожка
+Original position	Исходная позиция
+Where it was played in the song	Место, где это было сыграно
+Trim silence	Обрезать тишину
+Remove silence at either end	Удалить тишину по краям
+Recover the last 15 seconds	Восстановить последние 15 секунд
+Recover the last 30 seconds	Восстановить последние 30 секунд
+Recover the last minute	Восстановить последнюю минуту
+Recover everything in memory	Восстановить всё из памяти
+Recover the selected range	Восстановить выбранный фрагмент
+MIDI to pattern	MIDI в паттерн
+Write the selected MIDI as pattern notes	Записать выбранный MIDI как ноты паттерна
+Audition	Прослушать
+Play the selected range	Воспроизвести выбранный фрагмент
+Shift+R opens Memory. Recovered audio becomes an ordinary clip; one undo takes it back.	Shift+R открывает Память. Восстановленное аудио становится обычным клипом; одна отмена возвращает всё назад.
+Remote: on	Удалённое: вкл.
+Remote: off	Удалённое: выкл.
+Let a phone or tablet on this local network control AQUILA (off by default)	Разрешить телефону или планшету в локальной сети управлять AQUILA (выключено по умолчанию)
+Off by default. Turn on to choose the local interface and show the pairing code.	Выключено по умолчанию. Включите, чтобы выбрать интерфейс и показать код сопряжения.
+No network interface found	Сетевой интерфейс не найден
+The local network interface Remote listens on	Локальный сетевой интерфейс для удалённого управления
+Open this address on the phone or tablet, or scan the QR code	Откройте этот адрес на телефоне или планшете или отсканируйте QR-код
+Pairing code (one use)	Код сопряжения (одноразовый)
+Scan to open Remote	Сканируйте для входа
+New code	Новый код
+Regenerate the pairing code; the old code stops working	Обновить код сопряжения; старый перестанет работать
+Revoke all	Отозвать все
+Disconnect every remote device and make a new code	Отключить все устройства и создать новый код
+Turn Remote on to get an address, a QR code and a one-use pairing code for your phone, tablet or another computer.	Включите удалённое управление, чтобы получить адрес, QR-код и одноразовый код.
+entered the pairing code; no session yet	код введён; сеанс ещё не создан
+Confirm this device: transport and lyrics only until you allow more	Подтвердить устройство: сначала только транспорт и текст
+Deny	Отклонить
+Refuse this device	Отклонить это устройство
+No device is paired. Pairing needs the one-time code shown above.	Нет сопряжённых устройств. Нужен одноразовый код выше.
+Connected	Подключено
+Idle	Ожидание
+Allow this device to use this part of AQUILA	Разрешить устройству использовать этот раздел AQUILA
+Disconnect	Отключить
+End this device's session	Завершить сеанс этого устройства
+Scanned pages are served from inside AQUILA itself. No files, shell, plugins or operating-system control are exposed.	Страницы отдаёт сам AQUILA. Файлы, консоль, плагины и управление системой недоступны.
+Full screen	Полный экран
+Windowed	В окне
+Toggle full-screen performance interface	Переключить полноэкранный режим выступления
+Mute microphones	Выключить микрофоны
+Mute backing	Выключить подложку
+Mute master	Выключить мастер
+Setlist & pads	Сет-лист и пэды
+Microphones	Микрофоны
+Feedback	Обратная связь
+Save setlist	Сохранить сет-лист
+Load setlist	Загрузить сет-лист
+Previous line	Предыдущая строка
+Next line	Следующая строка
+No lyrics in this entry	В этой позиции нет текста
+No song selected	Песня не выбрана
+Add song…	Добавить песню…
+Stop all	Остановить всё
+One shot	Однократно
+Toggle	Переключатель
+Input…	Вход…
+Output…	Выход…
+Sends…	Посылы…
+HP + EQ	ФВЧ + EQ
+Gate	Гейт
+Denoise	Шумоподавление
+Compressor	Компрессор
+De-esser	Деэссер
+Tune	Коррекция
+Manual feedback cuts	Ручное подавление обратной связи
+Select a microphone insert	Выберите микрофонный инсерт
+Cut −6 dB	Срез −6 дБ
+Bypass cuts	Обойти срезы
+Enable cuts	Включить срезы
+Remove cuts	Удалить срезы
+Pair a device in Remote before opening Live.	Перед открытием лайв-режима сопрягите устройство в удалённом управлении.
+Next device	Следующее устройство
+Setlist	Сет-лист
+Playback	Воспроизведение
+Mic levels	Уровни микрофонов
+Live access ends when Live closes.	Доступ лайв-режима завершается при его закрытии.
+Audio analysis	Анализ аудио
+Streaming preview	Превью стриминга
+Deliverables	Материалы
+Metadata	Метаданные
+Artwork	Обложка
+Export package	Экспорт пакета
+Release workspace section	Раздел рабочей области релиза
+(not set)	(не задано)
+none loaded	не загружено
+run Audio analysis to measure the master	запустите анализ аудио для измерения мастера
+Read from project	Прочитать из проекта
+Copy title, artist and genre from the project info	Скопировать название, исполнителя и жанр из проекта
+Analyse song	Анализировать песню
+Render the song as the export does and measure it	Отрендерить песню как при экспорте и измерить
+Choose file...	Выбрать файл...
+Measure a WAV file you pick instead	Измерить выбранный файл WAV
+Analysing on a worker thread...	Анализ в фоновом потоке...
+Sub	Саб
+L-Mid	Н-сред.
+H-Mid	В-сред.
+Pres	Презенс
+Air	Воздух
+No warnings.	Предупреждений нет.
+Hear the original	Слушать оригинал
+Normalized (estimate)	Нормализация (оценка)
+Hear the loudness-normalized preview	Слушать нормализованное превью
+Mono fold-down check	Проверка моносовместимости
+Small speaker	Малый динамик
+Band-limited small speaker simulation	Имитация малого динамика
+Render selected	Рендер выбранных
+Render the selected deliverables from the open song	Отрендерить выбранные материалы из песни
+Cancel render	Отменить рендер
+Stop the render queue; the song is not changed	Остановить очередь рендера; песня не меняется
+Click to change this track's role	Нажмите, чтобы изменить роль дорожки
+Toggle the explicit content flag	Переключить отметку ненормативного контента
+Export JSON	Экспорт JSON
+Export CSV	Экспорт CSV
+Export TXT	Экспорт TXT
+Write metadata.json	Записать metadata.json
+Write metadata.csv	Записать metadata.csv
+Write metadata.txt	Записать metadata.txt
+Check overlaps, invalid durations and missing lyrics	Проверить наложения, неверные длительности и отсутствие текста
+Export lyrics in this format	Экспортировать текст в этом формате
+not run	не запускалось
+Choose artwork...	Выбрать обложку...
+Pick a PNG or JPEG artwork file	Выберите файл PNG или JPEG
+Artwork job running on a worker thread...	Обработка обложки в фоновом потоке...
+Click to change the square export size (3000/2048/1400/1024/600)	Нажмите для смены квадратного размера (3000/2048/1400/1024/600)
+Lower JPEG quality by 5	Снизить качество JPEG на 5
+Raise JPEG quality by 5	Повысить качество JPEG на 5
+Export PNG	Экспорт PNG
+Export JPEG	Экспорт JPEG
+Write a square PNG at the chosen size	Сохранить квадратный PNG выбранного размера
+Write a square JPEG at the chosen size and quality	Сохранить квадратный JPEG выбранного размера и качества
+Resolution, aspect ratio and color space look suitable.	Разрешение, пропорции и цветовое пространство подходят.
+Choose destination...	Выбрать папку...
+Pick the folder the release package goes into	Выберите папку для пакета релиза
+Build release package	Собрать пакет релиза
+Write Artist - Title folders from rendered files, checksums, QC report and ZIP	Создать папки, контрольные суммы, отчёт QC и ZIP
+(choose a folder)	(выберите папку)
+Writing the package on a worker thread...	Запись пакета в фоновом потоке...
+Release: prepare analysis, preview, metadata, lyrics, artwork and deliverables without leaving AQUILA.	Релиз: анализ, превью, метаданные, текст, обложка и материалы внутри AQUILA.
+Format validation: OK. Identifiers are never generated automatically.	Проверка формата: ОК. Идентификаторы никогда не создаются автоматически.
+Run Audio analysis first to get the estimated gain adjustment.	Сначала запустите анализ аудио для расчёта усиления.
+Non-destructive monitoring of the analysed master. The project is never modified by preview settings.	Неразрушающее прослушивание мастера. Проект не изменяется.
+Measurements follow ITU-R BS.1770 / EBU R128 principles and are estimates, not certified compliance.	Измерения основаны на ITU-R BS.1770 / EBU R128 и являются оценкой, не сертификацией.
+Offline estimates following ITU-R BS.1770 / EBU R128 principles; not certified compliance.	Офлайн-оценки по ITU-R BS.1770 / EBU R128; не сертифицировано.
+Streaming profiles are estimates; verify current platform documentation before relying on exact behavior.	Профили стриминга ориентировочны; сверяйтесь с документацией платформ.
+Platform names are estimates from commonly published targets; verify current official documentation. No guarantee of exact platform behavior.	Оценки по открытым целям; точное поведение площадок не гарантируется.
+Menu: Overview, Audio analysis, Streaming preview, Deliverables, Metadata, Lyrics, Artwork and Export package.	Меню: Обзор, Анализ, Превью, Материалы, Метаданные, Текст, Обложка и Экспорт пакета.
+Select deliverables, then render them from the open song with the existing export renderers. Missing media is reported, never faked.	Выберите материалы и отрендерите их из песни. Пропавшие файлы отмечаются.
+Roles: Lead vocal, Background vocals, Ad-libs, Drums, Bass, Instruments, Effects, Other.	Роли: Основной вокал, Бэк-вокал, Эдлибы, Ударные, Бас, Инструменты, Эффекты, Другое.
+Stems render one file per role group; individual tracks render one file per mixer track. Clean versions are not offered: no user-defined censor regions exist in this build.	Стемы — по файлу на роль; отдельные дорожки — по каналу. Цензурированная версия не поддерживается.
+Click a field to edit it: Enter accepts, Escape cancels. Every field is saved with the song and is one undo step. Identifiers are never generated.	Нажмите поле для правки: Enter — принять, Esc — отмена. Сохраняется с песней одним шагом отмены.
+Frequency distribution (sub / bass / low-mid / mid / high-mid / presence / air)	Распределение частот (саб / бас / н-сред. / сред. / в-сред. / презенс / воздух)
+Analyse song renders the open song as the export does (48 kHz 24-bit stereo), then measures it on a worker thread.	Анализ рендерит песню (48 кГц 24 бит стерео) и измеряет её в фоновом потоке.
+Or press Choose file... to measure a WAV you pick. Integrated, short-term and momentary LUFS, LRA, true/sample peak, RMS, crest, DC, stereo correlation/balance, mono compatibility, clipping, silence, rate, bit depth, bands.	Или нажмите «Выбрать файл...» для измерения WAV: LUFS, LRA, истинный пик, RMS, крест, DC, корреляция, моно, клиппинг, тишина, полосы.
+Supports plain lyrics, line-level and word-level sync, background vocals/vocalists, translations, offset, undo via the project's history.	Поддерживает обычный текст, синхронизацию строк и слов, бэк-вокал, переводы, сдвиг и отмену.
+TXT, LRC, Enhanced LRC, SRT, WebVTT and TTML import/export. Acceptance by distributors is not guaranteed.	Импорт/экспорт TXT, LRC, eLRC, SRT, WebVTT и TTML. Приёмка дистрибьюторами не гарантируется.
+Choose a PNG or JPEG cover file. The panel inspects resolution, aspect ratio and color space and checks release requirements.	Выберите обложку PNG или JPEG для проверки разрешения, пропорций и цвета.
+Square centre crop and bilinear resize; PNG and JPEG export on a worker thread.	Квадратная обрезка по центру и билинейное масштабирование; экспорт в фоне.
+Square centre crop, configurable export dimensions (3000/2048/1400/1024/600), JPEG quality, PNG/JPEG export and preview alongside release metadata.	Квадратная обрезка, размеры 3000/2048/1400/1024/600, качество JPEG и превью.
+Choose where the package goes, then build it. An existing package folder is never overwritten: a numbered name is used.	Выберите папку и соберите пакет. Существующая папка никогда не перезаписывается.
+Folders: Masters, Instrumental, Acapella, Performance, Stems, Artwork, Lyrics, Metadata, Reports, Checksums.	Папки: Masters, Instrumental, Acapella, Performance, Stems, Artwork, Lyrics, Metadata, Reports, Checksums.
+Includes SHA-256 checksums (SHA256SUMS.txt), quality-control report and a ZIP archive beside the folder.	Включает контрольные суммы SHA-256 (SHA256SUMS.txt), отчёт QC и ZIP рядом с папкой.
+Artist - Title/ with Masters, Instrumental, Acapella, Performance, Stems, Artwork, Lyrics, Metadata, Reports and Checksums.	Исполнитель - Название/ со всеми папками релиза.
+ZIP packaging with SHA-256 checksums and a human-readable QC report, written on a worker thread. Basic lyric video export is not included in this build.	ZIP с SHA-256 и отчётом QC пишется в фоне. Экспорт лирик-видео не включён.
+Smart Comp	Умный комп
+Breath	Дыхание
+De-click	Удаление щелчков
+Auto Gain	Автоусиление
+Harmony	Гармония
+Sibilance	Сибилянты
+Diagnostics	Диагностика
+Vocal Studio section	Раздел вокальной студии
+(no WAV analysed yet)	(WAV ещё не анализировался)
+Analyse clip	Анализировать клип
+Score selected clip	Оценить выбранный клип
+Technical recording diagnostics	Техническая диагностика записи
+Score takes	Оценить дубли
+Alternative	Другой вариант
+Reduce breaths 6 dB	Ослабить дыхание на 6 дБ
+Repair clicks to new WAV	Убрать щелчки в новый WAV
+Level to −18 dBFS	Выровнять до −18 dBFS
+Reduce sibilance 6 dB	Ослабить сибилянты на 6 дБ
+Render to new tracks	Отрендерить на новые дорожки
+Run diagnostics on the selected clip	Запустить диагностику выбранного клипа
+Technical recording diagnostics — heuristic audio-quality labels only. This is not a medical or vocal-health diagnosis.	Только эвристическая техническая оценка, не медицинский диагноз.
+Input clipping, excessive noise, low recording level, plosives, excessive sibilance, possible microphone handling noise and dropouts.	Клиппинг, шум, низкий уровень, взрывные согласные, сибилянты, стук микрофона и выпадения.
+Append effects to the selected mixer insert	Добавить эффекты на выбранный инсерт микшера
+Select one audio clip in the Playlist.	Выберите один аудиоклип в плейлисте.
