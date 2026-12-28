@@ -4367,6 +4367,7 @@ dependencies = [
  "os-host",
  "os-hostlink",
  "os-immersive",
+ "os-live",
  "os-memory",
  "os-model",
  "os-native",
@@ -4379,6 +4380,7 @@ dependencies = [
  "os-stems",
  "os-theme",
  "os-ui",
+ "os-vocal",
  "os-vst2",
  "os-vst3",
  "press",
@@ -4512,6 +4514,10 @@ dependencies = [
  "quick-xml",
  "serde",
 ]
+
+[[package]]
+name = "os-live"
+version = "0.1.0"
 
 [[package]]
 name = "os-memory"
@@ -4755,6 +4761,10 @@ dependencies = [
  "tiny-skia",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "os-vocal"
+version = "0.1.0"
 
 [[package]]
 name = "os-vst2"

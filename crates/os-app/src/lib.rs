@@ -244,6 +244,8 @@ mod rack_step_colors;
 mod remote;
 mod release;
 mod remote_web;
+mod vocal_studio;
+mod live;
 mod peak_link;
 mod render;
 mod pattern_render;

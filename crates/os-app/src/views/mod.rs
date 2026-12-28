@@ -30,6 +30,8 @@ pub mod remote_box;
 pub mod export_form;
 pub mod memory;
 pub mod release;
+pub mod vocal_studio;
+pub mod live;
 pub mod remote;
 pub mod save_form;
 pub mod arpeggiate;
@@ -426,6 +428,8 @@ pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) -> usize {
     memory::paint(ui, s, f);
     remote::paint(ui, s, f);
     release::paint(ui, s, f);
+    vocal_studio::paint(ui, s, f);
+    live::paint(ui, s, f);
     if let Some(m) = s.menu_open {
         ui.scaled(popup_scale(ui.c.scale), |ui, k| menus::paint_dropdown(ui, s, m, k));
     }

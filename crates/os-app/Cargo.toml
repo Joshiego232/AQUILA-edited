@@ -26,6 +26,8 @@ os-session.workspace = true
 os-memory = { path = "../os-memory" }
 os-remote = { path = "../os-remote" }
 os-release = { path = "../os-release" }
+os-vocal = { path = "../os-vocal" }
+os-live = { path = "../os-live" }
 os-model.workspace = true
 os-dsp.workspace = true
 os-flp.workspace = true

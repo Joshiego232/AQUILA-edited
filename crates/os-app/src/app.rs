@@ -370,6 +370,10 @@ pub enum Action {
     RemoteX(crate::remote_web::WebAct),
     /// AQUILA Release workspace actions (`crate::release`).
     Release(crate::release::RelAct),
+    /// AQUILA Vocal Studio actions (`crate::vocal`).
+    VocalStudio(crate::vocal_studio::VAct),
+    /// AQUILA Live actions (`crate::live`).
+    Live(crate::live::LAct),
     /// Karaoke (`crate::stage`).
     Stage(crate::stage::Act),
     /// Another track with the selected one's instrument and settings.
@@ -1506,6 +1510,10 @@ pub struct State {
     pub remote: crate::remote_web::WebUi,
     /// AQUILA Release workspace (`crate::release`).
     pub release: crate::release::ReleaseUi,
+    /// AQUILA Vocal Studio (`crate::vocal`).
+    pub vocal_studio: crate::vocal_studio::VocalUi,
+    /// AQUILA Live performance mode (`crate::live`).
+    pub live: crate::live::LiveUi,
     /// The Tempo tapper: where it is, the count of taps, the pad's flash.
     pub tapper: crate::tapper::TapperUi,
     /// The container's window: where it is, which container it shows, the levels its chain plays.
@@ -2466,6 +2474,8 @@ impl App {
                 memory: crate::memory::MemoryUi::default(),
                 remote: crate::remote_web::WebUi::default(),
                 release: crate::release::ReleaseUi::default(),
+                vocal_studio: crate::vocal_studio::VocalUi::default(),
+                live: crate::live::LiveUi::default(),
                 tapper: Default::default(),
                 container: Default::default(),
                 palette: Default::default(),
@@ -15632,6 +15642,8 @@ impl App {
             Action::Memory(a) => crate::memory::act(self, a),
             Action::RemoteX(a) => crate::remote_web::act(self, a),
             Action::Release(a) => crate::release::act(self, a),
+            Action::VocalStudio(a) => crate::vocal_studio::act(self, a),
+            Action::Live(a) => crate::live::act(self, a),
             Action::Tapper(a) => self.tapper_act(a),
             Action::Touch(a) => self.touch_act(a),
             Action::Strum(a) => self.strum_act(a),
@@ -16985,6 +16997,8 @@ impl App {
             MenuCmd::Memory => crate::memory::open(self),
             MenuCmd::Remote => crate::remote_web::open(self),
             MenuCmd::Release => crate::release::open(self),
+            MenuCmd::VocalStudio => crate::vocal_studio::open(self),
+            MenuCmd::Live => crate::live::open(self),
             MenuCmd::DumpAudioLog => {
                 let m = self.dump_audio_log();
                 self.state.message = Some(m);

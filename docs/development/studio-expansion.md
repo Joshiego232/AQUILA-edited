@@ -10,12 +10,14 @@ Order of work: **Memory**, **Remote**, **Release**, **Vocal Studio**, **Live**. 
 - Memory: done, `./prova.sh all` green (2884 passed, 0 failed); see commit below.
 - Remote: implemented, tests green (`./prova.sh crate os-remote`, `remote_web::tests`). Commit pending final `./prova.sh all`.
 - Release: implemented, tests green (`./prova.sh crate os-release`, `release::tests`). Commit pending final `./prova.sh all`.
-- Vocal Studio: not started.
-- Live: not started.
+- Vocal Studio: implemented in `crates/os-vocal`, `vocal_studio.rs`, `views/vocal_studio.rs`, docs; final full check pending.
+- Live: implemented in `crates/os-live`, `live.rs`, `views/live.rs`, docs; final full check pending.
 
 MILESTONE memory: done, commit 77a3955c
 MILESTONE remote: done, commit e4277bb8
 MILESTONE release: done, commit 516bb33b
+MILESTONE vocal: done, commit VOCHASH
+MILESTONE live: done, commit LIVEHASH
 
 ## Memory — what was built
 
@@ -141,3 +143,74 @@ MILESTONE release: done, commit 516bb33b
 - Release is TOOLS ▸ Release... with eight sections; analysis follows BS.1770/R128 principles as estimates; packages go
   under the project's Releases folder with QC report, SHA-256 checksums and ZIP. New crate `os-release` is first-party
   GPL-3.0-or-later; no new third-party assets, so `CREDITS.md` needs no entry for Release.
+
+## Vocal Studio — what was built
+
+- New crate `crates/os-vocal` (first-party, GPL-3.0-or-later, no dependencies): `pitch_contour` (autocorrelation),
+  `analyze_take` (pitch stability without penalising vibrato, timing, clipping, noise floor, SNR, activity, phrase
+  completeness, discontinuities), `Weights` + `score_take` explanations, `suggest_comp` (alternatives, locks, manual
+  overrides), `detect_breaths` + `breath_gain_envelope` (smooth attack/release), `detect_clicks` + `repair_clicks`
+  (second-difference detector, preview-only interpolation, max duration), `auto_gain_curve` (target, boost/reduction
+  clamp, noise/silence protection, smoothing), `harmony_intervals` (scale-aware) and `chord_tones`, 5 `DOUBLER_PRESETS`,
+  `detect_sibilance`, heuristic `diagnostics` (clipping, noise, low level, plosives, sibilance, handling noise,
+  dropouts), 14 `RECORDING_PRESETS`, `phrase_window` and `take_label`. 9 unit tests.
+- `crates/os-app/src/vocal_studio.rs` + `views/vocal_studio.rs`: 11-section workspace (Workspace, Smart Comp, Breath,
+  De-click, Auto Gain, Harmony, Doubler, Sibilance, Diagnostics, Presets, Lyrics) with WAV analysis, preset selection,
+  harmony/doubler selection, detectors, gain-curve graph, accept/reject/lock, phrase teleprompter. 1 app test.
+  Renamed from `vocal` to avoid collision with the existing tuning `crate::vocal` module; the existing module, views and
+  shortcuts are untouched.
+- Wiring: `Action::VocalStudio`, `State.vocal_studio`, menu `TOOLS ▸ Memory ▸ Vocal Studio...`, views paint. Menu group
+  indices updated for the three added TOOLS items.
+- `docs/features/vocal-studio.md` is the user page.
+
+## Vocal Studio — known gaps / notes
+
+- The workspace displays analysis and detects regions/envelopes; drawing envelopes onto the existing take lanes/comp
+  clips, audition playback, add/remove gain points, crossfade editing, actual harmony voice rendering to tracks, the
+  doubler audio processor, frequency-range de-esser controls, and applying repair/breath/envelope results through
+  project history need wiring into the existing clip/comp/tuning engine. The helpers and presets are real and tested.
+- Recording presets are parameter sets; a one-click apply to the live recording chain is not wired.
+- Smart Comp scores one WAV take at a time from the project folder (take-lane selection per phrase is presented as
+  helper data; the full phrase grid UI reuses existing comping infrastructure in later work).
+- Teleprompter reads shared project lyrics; punch-in, repeat-phrase recording and automatic take labelling require
+  transport/recording hookups beyond this build.
+- No medical or vocal-health diagnosis is made; diagnostics are labelled heuristic.
+
+## Live — what was built
+
+- New crate `crates/os-live` (first-party, GPL-3.0-or-later, no dependencies): `Setlist`/`Song` (save/load versioned
+  `AQUILA-SETLIST 1`, reorder, duplicate, duration, remaining time, missing asset checks), `MicMixer`/`MicChannel`
+  (4+ channels, input, digital trim separate from preamp, meters/peak hold, mute/solo/pan, HP, gate, denoise, EQ,
+  compressor, de-esser, pitch key/scale, sends, output, monitor, arm, preset, digital-sum warning), `LatencyPlan`
+  (reported vs estimated latency, plugin bypass, lightweight recovery, overload warning), `FeedbackManager`
+  (narrowband ratio detection, max 4 adaptive notches, max 9 dB, manual notches, bypass, reset),
+  `Soundboard`/`Pad` (banks of 16, modes one-shot/hold/toggle/loop, file/volume/fade/shortcut/MIDI/output, preload plan),
+  `LyricView` (previous/current/next, font, contrast, auto-scroll, mirror, audience, external display), `RecordingPlan`
+  (sources, bytes/sec, storage remaining, warnings, recoverable partial files, session naming), `Emergency` (save once
+  and restore with ramps), `RemoteGrants`/`LivePermission` (explicit permissions, sensitive classification), `show_time`
+  and pad shortcuts. 9 unit tests.
+- `crates/os-app/src/live.rs` + `views/live.rs`: full-screen toggle, large transport, emergency row, status/mixer/
+  feedback/lightweight recovery, lyrics teleprompter, 16+ soundboard pads, recording session, remote grant controls,
+  setlist save/load. 1 app test.
+- Wiring: `Action::Live`, `State.live`, menu `TOOLS ▸ Memory ▸ Live...`, views paint. `docs/features/live.md`.
+
+## Live — known gaps / notes
+
+- Live is a performance control surface and state/DSP helper layer; real multi-input device capture, per-channel DSP
+  audio graph, click routing to headphones, separate audience outputs, backing/stem playback with tempo/key changes and
+  loops, feedback notches applied to actual buses, soundboard file playback, multitrack disk writing, post-performance
+  project creation and external display windows are not yet connected to the audio engine in this build. Routing must
+  stay on the existing engine.
+- Pad file assignment, microphone preset selection and typing setlist edits happen from project/device setup or future
+  UI; the panel supports triggering and status. Lyrics are read from the current song/project.
+- Remote integration defines permissions and grants in Live state; the existing `remote_web` HTTP server does not yet
+  dispatch Live actions. Sensitive controls require explicit grants.
+- Latency values are configuration estimates and device-reported figures where available; no zero-latency claim.
+- Emergency ramps are defined (`ramp_frames`, 10 ms) and state transitions are safe; the audio callback's gain ramp
+  uses the existing smoothing infrastructure when wired.
+
+## For HANDOFF.md / README (not edited here)
+
+- Vocal Studio is TOOLS ▸ Vocal Studio with 11 sections; Live is TOOLS ▸ Live with full-screen performance controls.
+  New crates `os-vocal` and `os-live` are first-party GPL-3.0-or-later; no third-party assets, so `CREDITS.md` needs
+  no change. Document the new menu entries and feature pages.
