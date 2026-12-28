@@ -1196,6 +1196,9 @@ mod tests {
         assert_eq!(status, 200);
         assert!(!body.contains("Secret line"), "revoked lyrics must not leak: {body}");
         assert!(body.contains("\"lyric_line\":null"), "{body}");
+        // One window for the whole burst: on a slow computer thirty requests take longer than a second, and each second is a new window.
+        let window = |at: Instant| server.inner.lock().unwrap().sessions.iter_mut().for_each(|s| (s.window_at, s.window_count) = (at, 0));
+        window(Instant::now() + Duration::from_secs(600));
         let mut limited = false;
         for i in 0..(RATE_LIMIT + 5) {
             let (status, _) = request(port, "POST", "/api/command", &[("Authorization", &auth)], &format!("{{\"id\":\"r{i}\",\"cmd\":\"play\"}}"));
@@ -1205,6 +1208,10 @@ mod tests {
             }
         }
         assert!(limited, "bursts are throttled");
+        // The next window lets it in again.
+        server.inner.lock().unwrap().sessions.iter_mut().for_each(|s| s.window_at = Instant::now() - RATE_WINDOW);
+        let (status, _) = request(port, "POST", "/api/command", &[("Authorization", &auth)], "{\"id\":\"later\",\"cmd\":\"play\"}");
+        assert_eq!(status, 200, "a burst does not lock the device out");
     }
 
     #[test]
