@@ -1,0 +1,183 @@
+// Copyright (C) 2026 AQUILA contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+// This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
+
+//! Headless helpers for Karaoke own files, stem classification and setlists.
+//! Contains no UI code so mobile or CLI front-ends can reuse it directly.
+
+use std::path::{Path, PathBuf};
+
+pub const AUDIO_EXTS: [&str; 7] = ["wav", "aif", "aiff", "flac", "mp3", "ogg", "m4a"];
+pub const LYRIC_EXTS: [&str; 2] = ["lrc", "txt"];
+
+fn ext_lower(path: &Path) -> String {
+    path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase()
+}
+
+pub fn is_audio_path(path: &Path) -> bool {
+    AUDIO_EXTS.contains(&ext_lower(path).as_str())
+}
+
+pub fn is_lyric_path(path: &Path) -> bool {
+    LYRIC_EXTS.contains(&ext_lower(path).as_str())
+}
+
+/// Only `.lmn` project files belong in a setlist (opening a `.zip` unpacks a new folder every time).
+pub fn is_project_path(path: &Path) -> bool {
+    ext_lower(path) == "lmn"
+}
+
+/// What a selection or folder of the user's own karaoke files contains.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OwnFiles {
+    Backing { audio: PathBuf, lyrics: Option<PathBuf> },
+    Stems { audio: Vec<PathBuf>, lyrics: Option<PathBuf> },
+    Empty,
+}
+
+/// Expands folders one level deep, skipping hidden files and subdirectories.
+pub fn expand_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for path in paths {
+        if path.is_dir() {
+            if let Ok(read) = std::fs::read_dir(path) {
+                let mut children: Vec<PathBuf> = read
+                    .filter_map(Result::ok)
+                    .map(|e| e.path())
+                    .filter(|p| p.is_file() && !p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.')))
+                    .collect();
+                children.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default());
+                out.extend(children);
+            }
+        } else if path.is_file() || !path.exists() {
+            out.push(path.clone());
+        }
+    }
+    out
+}
+
+/// Classifies dropped or selected files/folders into a single backing track, multiple stems, or empty.
+/// Ignores unrelated files (images, documents, etc.). Prefers `.lrc` over `.txt` and matching stem names.
+pub fn classify(paths: &[PathBuf]) -> OwnFiles {
+    let expanded = expand_paths(paths);
+    let mut audio: Vec<PathBuf> = expanded.iter().filter(|p| is_audio_path(p)).cloned().collect();
+    audio.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default());
+    let lyrics_all: Vec<PathBuf> = expanded.iter().filter(|p| is_lyric_path(p)).cloned().collect();
+    if audio.is_empty() {
+        return OwnFiles::Empty;
+    }
+    let pick_lyrics = |prefer_stem: Option<&str>| {
+        let score = |p: &Path| {
+            let is_lrc = ext_lower(p) == "lrc";
+            let matches_stem = prefer_stem.is_some_and(|stem| {
+                p.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case(stem))
+            });
+            (matches_stem, is_lrc)
+        };
+        lyrics_all.iter().max_by_key(|p| score(p)).cloned()
+    };
+    if audio.len() == 1 {
+        let stem = audio[0].file_stem().and_then(|s| s.to_str()).map(str::to_owned);
+        let lyrics = pick_lyrics(stem.as_deref());
+        OwnFiles::Backing { audio: audio.remove(0), lyrics }
+    } else {
+        let lyrics = pick_lyrics(None);
+        OwnFiles::Stems { audio, lyrics }
+    }
+}
+
+/// Leading silence frames that `os_engine::sample` keeps at the front of an MP3 with a Xing/Info + LAME header
+/// (`info_frame + encoder_delay`). Used to keep MP3 stems aligned when placed next to WAV/FLAC stems.
+pub fn mp3_leading_delay_frames(bytes: &[u8]) -> usize {
+    let mut pos = 0usize;
+    if bytes.len() >= 10 && &bytes[..3] == b"ID3" {
+        let size = bytes[6..10].iter().fold(0usize, |n, &x| (n << 7) | usize::from(x & 0x7f));
+        pos = 10 + size + if bytes[5] & 0x10 != 0 { 10 } else { 0 };
+    }
+    let Some(h) = bytes.get(pos..pos + 4) else { return 0 };
+    let version = (h[1] >> 3) & 3;
+    if h[0] != 0xff || h[1] & 0xe0 != 0xe0 || version == 1 || (h[1] >> 1) & 3 != 1 || h[2] >> 4 == 0xf || (h[2] >> 2) & 3 == 3 {
+        return 0;
+    }
+    let (mpeg1, mono) = (version == 3, h[3] >> 6 == 3);
+    let side = match (mpeg1, mono) {
+        (true, true) => 17,
+        (true, false) => 32,
+        (false, true) => 9,
+        (false, false) => 17,
+    };
+    let xing = pos + 4 + side;
+    if !matches!(bytes.get(xing..xing + 4), Some(b"Xing" | b"Info")) {
+        return 0;
+    }
+    let info_frame = if mpeg1 { 1152 } else { 576 };
+    let Some(flags_bytes) = bytes.get(xing + 4..xing + 8) else { return info_frame };
+    let flags = u32::from_be_bytes([flags_bytes[0], flags_bytes[1], flags_bytes[2], flags_bytes[3]]);
+    let mut off = xing + 8;
+    if flags & 0x1 != 0 { off += 4; }
+    if flags & 0x2 != 0 { off += 4; }
+    if flags & 0x4 != 0 { off += 100; }
+    if flags & 0x8 != 0 { off += 4; }
+    // LAME tag: 21 bytes before the packed 12-bit encoder delay + 12-bit encoder padding.
+    let enc_delay = bytes.get(off + 21..off + 24)
+        .filter(|_| bytes.get(off..off + 4).is_some_and(|tag| tag == b"LAME" || tag == b"Lavc" || tag == b"Lavf"))
+        .map(|b| (usize::from(b[0]) << 4) | (usize::from(b[1]) >> 4))
+        .unwrap_or(0);
+    info_frame + enc_delay
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_backing_stems_and_mixed_folder() {
+        let dir = std::env::temp_dir().join(format!("aquila-karaoke-classify-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let touch = |name: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, b"").unwrap();
+            p
+        };
+
+        // Single backing + .lrc + .txt + cover image: chooses matching .lrc.
+        let song = touch("Café.wav");
+        let lrc = touch("Café.lrc");
+        let _txt = touch("notes.txt");
+        let _jpg = touch("cover.jpg");
+        assert_eq!(classify(&[dir.clone()]), OwnFiles::Backing { audio: song.clone(), lyrics: Some(lrc.clone()) });
+
+        // Multiple stems in mixed folder ignore cover.jpg and notes.txt.
+        let drums = touch("Drums.wav");
+        let bass = touch("Bass.flac");
+        let vox = touch("Lead Vox.mp3");
+        match classify(&[dir.clone()]) {
+            OwnFiles::Stems { audio, lyrics } => {
+                assert_eq!(audio, vec![bass, song, drums, vox]);
+                assert_eq!(lyrics, Some(lrc));
+            }
+            other => panic!("expected stems, got {other:?}"),
+        }
+
+        // Only non-audio files -> Empty.
+        assert_eq!(classify(&[dir.join("cover.jpg"), dir.join("notes.txt")]), OwnFiles::Empty);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn project_filter_accepts_lmn_only() {
+        assert!(is_project_path(Path::new("Show.lmn")));
+        assert!(!is_project_path(Path::new("Show.zip")));
+        assert!(!is_project_path(Path::new("Show.wav")));
+    }
+
+    #[test]
+    fn reads_mp3_leading_delay_from_real_file() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../os-engine/tests/data/click_sine.mp3");
+        let bytes = std::fs::read(path).expect("fixture mp3");
+        let delay = mp3_leading_delay_frames(&bytes);
+        // 1152 info frame + 576 LAME encoder delay.
+        assert_eq!(delay, 1728);
+    }
+}

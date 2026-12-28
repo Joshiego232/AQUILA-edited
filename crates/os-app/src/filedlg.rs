@@ -115,6 +115,8 @@ pub struct FileDlg {
     pub preview:bool,
     pub preview_last:Option<PathBuf>,
     pub mode: Mode,
+    /// Allows choosing several files (or a folder) at once.
+    pub multi: bool,
     pub title: String,
     /// The last folder used is remembered per purpose for the session ("project", "audio", ...).
     purpose: &'static str,
@@ -189,6 +191,7 @@ impl FileDlg {
             native: None,
             preview:true,preview_last:None,
             mode,
+            multi: false,
             title: title.into(),
             purpose,
             filters: Vec::new(),
@@ -263,6 +266,11 @@ impl FileDlg {
     /// Adds a file type (the first one is chosen).
     pub fn filter(mut self, name: &str, exts: &[&str]) -> FileDlg {
         self.filters.push(Filter::new(name, exts));
+        self
+    }
+
+    pub fn multi(mut self) -> FileDlg {
+        self.multi = true;
         self
     }
 
@@ -634,7 +642,7 @@ impl FileDlg {
             };
         }
         if typed.is_empty() {
-            return Outcome::Stay;
+            return if self.multi && self.mode == Mode::Open { Outcome::Done(self.dir.clone()) } else { Outcome::Stay };
         }
         let mut p = clean(&self.dir.join(expand(&typed)));
         // A folder typed (or "..") is opened.

@@ -3435,7 +3435,13 @@ impl App {
         use crate::dialog::{Answer, Reply, Then};
         let file = match &reply {
             Reply::File(p) => p.clone(),
+            Reply::Files(v) => v.first().cloned(),
             Reply::Button(_) => None,
+        };
+        let files = match &reply {
+            Reply::Files(v) => v.clone(),
+            Reply::File(Some(p)) => vec![p.clone()],
+            _ => Vec::new(),
         };
         match then {
             Then::SplitPattern(pattern) => {
@@ -3555,6 +3561,7 @@ impl App {
                 if let Some(path) = file { crate::new_tracks::split_song(self, path); }
             }
             Then::StageSong => { if let Some(path) = file { crate::stage::song(self, path); } }
+            Then::StageOwnFiles => { if !files.is_empty() { crate::stage::own_files(self, &files); } }
             Then::StageWords => { if let Some(path) = file { crate::stage::words_file(self, &path); } }
             Then::StageWordsSave => { if let Some(path) = file { crate::stage::save_words(self, path); } }
             Then::LoadTheme => {

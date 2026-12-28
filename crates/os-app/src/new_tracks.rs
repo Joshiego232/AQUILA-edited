@@ -141,11 +141,15 @@ pub(crate) struct SongFacts {
 }
 
 pub(crate) fn detect_song_facts(sample: &os_engine::Sample) -> SongFacts {
-    let beats = os_dsp::transients::find_beats(&sample.left, &sample.right, sample.rate);
-    let chroma = os_dsp::snaptune::chroma_profile(&sample.left, &sample.right, sample.rate);
+    detect_song_facts_lr(&sample.left, &sample.right, sample.rate)
+}
+
+fn detect_song_facts_lr(left: &[f32], right: &[f32], rate: u32) -> SongFacts {
+    let beats = os_dsp::transients::find_beats(left, right, rate);
+    let chroma = os_dsp::snaptune::chroma_profile(left, right, rate);
     SongFacts {
         bpm: beats.map(|b| (b.bpm * 10.0).round() / 10.0),
-        first_beat_s: beats.map(|b| b.first as f64 / f64::from(sample.rate.max(1))),
+        first_beat_s: beats.map(|b| b.first as f64 / f64::from(rate.max(1))),
         key: os_dsp::snaptune::estimate_key_with_confidence(chroma),
     }
 }
@@ -167,6 +171,117 @@ pub(crate) fn split_song(app: &mut App, path: std::path::PathBuf) {
 
 /// The same without the sheet: its clip.
 pub(crate) fn import_song(app: &mut App, path: &std::path::Path) -> Option<usize> { import(app, path).map(|(clip, _)| clip) }
+
+/// Imports multiple user-supplied stems at bar 1 on tracks of their own, detects tempo and key without heavy models,
+/// aligns MP3 encoder priming silence when mixed with non-MP3 stems, and returns `(channel_index, path)` for each stem.
+pub(crate) fn import_own_stems(app: &mut App, paths: &[std::path::PathBuf]) -> Vec<(u16, std::path::PathBuf)> {
+    if paths.is_empty() { return Vec::new(); }
+    app.state.song_mode = true;
+    let before = app.state.history.begin_sequence();
+    let old_tempo = app.state.tempo;
+    let old_harmony = app.state.project.harmony;
+    crate::practice::switch().reset();
+
+    let has_non_mp3 = paths.iter().any(|p| !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp3")));
+    struct Imported {
+        clip_idx: usize,
+        channel: u16,
+        path: std::path::PathBuf,
+        delay_ms: f64,
+        total_ms: f64,
+        effective_secs: f64,
+    }
+    let mut imported: Vec<Imported> = Vec::new();
+    let mut mix_rate = 0u32;
+    let mut mix_l: Vec<f32> = Vec::new();
+    let mut mix_r: Vec<f32> = Vec::new();
+
+    for path in paths {
+        let Some(row) = next_row(app) else { break };
+        let Ok(clip_idx) = pl::drop_audio_clip(&mut app.state, &path.to_string_lossy(), row, 0) else { continue };
+        let Some(ClipSource::Channel(ch_id)) = pl::clips(&app.state).get(clip_idx).map(|c| c.source) else { continue };
+        if let Some(stem_name) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) {
+            if let Some(ch) = app.state.project.channels.iter_mut().find(|c| c.index == ch_id) {
+                ch.name = Some(stem_name.clone());
+            }
+            if let Some(track) = pl::arr_mut(&mut app.state).tracks.get_mut(usize::from(row)) {
+                track.name = Some(stem_name);
+            }
+        }
+        let mut delay_ms = 0.0;
+        let mut total_ms = 0.0;
+        let mut effective_secs = 0.0;
+        if std::fs::metadata(path).is_ok_and(|m| m.len() <= 256 * 1024 * 1024)
+            && let Ok(sample) = os_engine::sample::load_shared(path)
+        {
+            let rate = sample.rate.max(1);
+            let total_frames = sample.frames();
+            let mut delay_frames = 0usize;
+            if has_non_mp3 && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp3"))
+                && let Ok(bytes) = std::fs::read(path)
+            {
+                delay_frames = os_live::karaoke::mp3_leading_delay_frames(&bytes).min(total_frames.saturating_sub(1));
+            }
+            delay_ms = delay_frames as f64 * 1000.0 / f64::from(rate);
+            total_ms = total_frames as f64 * 1000.0 / f64::from(rate);
+            effective_secs = (total_frames.saturating_sub(delay_frames)) as f64 / f64::from(rate);
+            if delay_frames > 0
+                && let Some(clip) = pl::arr_mut(&mut app.state).clips.get_mut(clip_idx)
+            {
+                clip.window = Some((delay_ms, total_ms));
+            }
+            // Accumulate up to 90 s into a lightweight mix for BPM and key detection (nearest-rate resampling).
+            if mix_rate == 0 { mix_rate = rate; }
+            let cap = (u64::from(mix_rate) * 90) as usize;
+            let src_len = total_frames.saturating_sub(delay_frames);
+            let mapped_len = ((src_len as f64 * f64::from(mix_rate) / f64::from(rate)) as usize).min(cap);
+            if mix_l.len() < mapped_len {
+                mix_l.resize(mapped_len, 0.0);
+                mix_r.resize(mapped_len, 0.0);
+            }
+            let ratio = f64::from(rate) / f64::from(mix_rate);
+            for i in 0..mapped_len {
+                let src_i = delay_frames + ((i as f64 * ratio) as usize).min(src_len.saturating_sub(1));
+                mix_l[i] += sample.left[src_i];
+                mix_r[i] += sample.right[src_i];
+            }
+        }
+        imported.push(Imported { clip_idx, channel: ch_id, path: path.clone(), delay_ms, total_ms, effective_secs });
+    }
+
+    if mix_rate > 0 && !mix_l.is_empty() {
+        let facts = detect_song_facts_lr(&mix_l, &mix_r, mix_rate);
+        if let Some(bpm) = facts.bpm.filter(|b| b.is_finite() && (30.0..=300.0).contains(b)) {
+            let s = &mut app.state;
+            crate::history::record(s, "Tempo", crate::history::Snap::Tempo(old_tempo));
+            s.tempo = bpm;
+            s.project.tempo = Some(bpm);
+            s.playlist.pos = 0;
+        }
+        if let Some((root, mode, _)) = facts.key {
+            let scale = if mode == 2 { 73u8 } else { 67u8 };
+            let s = &mut app.state;
+            crate::history::record(s, "Key", crate::history::Snap::Harmony(old_harmony));
+            s.project.harmony = Some((root, scale, 0));
+            crate::harmony::restore(s);
+        }
+    }
+    let bpm = app.state.tempo.max(20.0);
+    let ppq = f64::from(app.state.project.ppq.max(1));
+    for item in &imported {
+        if item.effective_secs > 0.0
+            && let Some(clip) = pl::arr_mut(&mut app.state).clips.get_mut(item.clip_idx)
+        {
+            clip.position = 0;
+            clip.length = (item.effective_secs * bpm / 60.0 * ppq).round().max(1.0) as u32;
+            if item.delay_ms > 0.0 {
+                clip.window = Some((item.delay_ms, item.total_ms));
+            }
+        }
+    }
+    crate::history::end_sequence(&mut app.state, before, "Import stems");
+    imported.into_iter().map(|i| (i.channel, i.path)).collect()
+}
 
 /// The clip of a song at bar 1, and what was found out about it.
 fn import(app: &mut App, path: &std::path::Path) -> Option<(usize, Vec<String>)> {

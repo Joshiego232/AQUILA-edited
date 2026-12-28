@@ -116,6 +116,7 @@ pub enum Then {
     SplitSongFile,
     /// The song to sing, its words, and where to put them (`crate::stage`).
     StageSong,
+    StageOwnFiles,
     StageWords,
     StageWordsSave,
     ExportTheme,
@@ -274,6 +275,8 @@ pub enum Reply {
     Button(Answer),
     /// The file or folder chosen; None: cancelled.
     File(Option<PathBuf>),
+    /// Several files or folders chosen; empty: cancelled.
+    Files(Vec<PathBuf>),
 }
 
 /// A message box (spec §3).
@@ -676,22 +679,28 @@ impl App {
         })?;
         f.native = Some(true);
         let kinds = f.filters.iter().filter(|kind| !kind.exts.is_empty()).map(|kind| (language.text(&kind.name).to_owned(), kind.exts.clone())).collect();
-        Some(crate::macos::Ask { mode: f.mode, title: language.text(&f.title).to_owned(), dir: f.dir.clone(), name: f.name.text.clone(), kinds, kind: f.filter })
+        Some(crate::macos::Ask { mode: f.mode, multi: f.multi, title: language.text(&f.title).to_owned(), dir: f.dir.clone(), name: f.name.text.clone(), kinds, kind: f.filter })
     }
 
-    /// The system's panel closed with `path`; without a panel (`None` when it could not open) the dialog is drawn here.
+    /// The system's panel closed with `paths`; without a panel (`None` when it could not open) the dialog is drawn here.
     #[cfg(target_os = "macos")]
-    pub(crate) fn file_chosen(&mut self, path: Option<Option<PathBuf>>) {
+    pub(crate) fn files_chosen(&mut self, paths: Option<Option<Vec<PathBuf>>>) {
         let shown = self.state.dialogs.iter().position(|m| matches!(&m.body, Body::File(f) if f.native == Some(true)));
         let Some(at) = shown else { return };
-        let Some(path) = path else {
+        let Some(paths) = paths else {
             if let Body::File(f) = &mut self.state.dialogs[at].body { f.native = None; }
             return self.invalidate();
         };
+        let multi = matches!(&self.state.dialogs[at].body, Body::File(f) if f.multi);
         // Whatever opened over it meanwhile stays.
         let modal = self.state.dialogs.remove(at);
         self.state.dialogs.push(modal);
-        self.answer(Reply::File(path));
+        let reply = if multi {
+            Reply::Files(paths.unwrap_or_default())
+        } else {
+            Reply::File(paths.and_then(|mut v| v.pop()))
+        };
+        self.answer(reply);
         self.invalidate();
     }
 

@@ -30,6 +30,8 @@ pub enum Act {
     Open,
     /// The song to sing.
     Song,
+    /// Picks one or more own audio/lyrics files (or a folder) without running heavy models.
+    OwnFiles,
     /// Sings without one: the music comes from another device.
     Alone,
     /// Starts to sing, or stops.
@@ -120,6 +122,8 @@ pub(crate) struct Stage {
     taps: Option<usize>,
     /// The singer is being taken out of the song.
     splitting: bool,
+    /// Loaded from the user's own files: never auto-split, transcribe, or download models.
+    own: bool,
     /// There is no song: somebody sings to what another device plays.
     alone: bool,
     /// What the voice was told to sound like last, and the last note it sang.
@@ -203,6 +207,13 @@ pub(crate) fn act(app: &mut App, act: Act) {
             use crate::filedlg::{FileDlg, Mode};
             let dialog = FileDlg::new(Mode::Open, NAME, "song file", crate::dialog::Then::StageSong)
                 .filter("Audio", &["wav", "aif", "aiff", "flac", "mp3", "ogg", "m4a"]);
+            app.file_dialog(dialog);
+        }
+        Act::OwnFiles => {
+            use crate::filedlg::{FileDlg, Mode};
+            let dialog = FileDlg::new(Mode::Open, "My own files", "own files", crate::dialog::Then::StageOwnFiles)
+                .filter("Audio and words", &["wav", "aif", "aiff", "flac", "mp3", "ogg", "m4a", "lrc", "txt"])
+                .multi();
             app.file_dialog(dialog);
         }
         Act::Alone => alone(app),
@@ -357,12 +368,51 @@ pub(crate) fn song(app: &mut App, path: PathBuf) {
 /// Something was dropped on the stage: a song, or its words. `false`: neither.
 pub(crate) fn dropped(app: &mut App, path: &std::path::Path) -> bool {
     if app.state.stage.is_none() { return false; }
+    if path.is_dir() && crate::new_tracks::empty(&app.state) {
+        own_files(app, &[path.to_owned()]);
+        return true;
+    }
     match path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
         "lrc" | "txt" => words_file(app, path),
         "wav" | "aif" | "aiff" | "flac" | "mp3" | "ogg" | "m4a" if crate::new_tracks::empty(&app.state) => song(app, path.to_owned()),
         _ => return false,
     }
     true
+}
+
+/// Multiple files or a folder dropped onto an empty stage are classified together as own files.
+pub(crate) fn dropped_many(app: &mut App, paths: &[PathBuf]) -> bool {
+    if app.state.stage.is_none() || !crate::new_tracks::empty(&app.state) { return false; }
+    if paths.len() == 1 && paths[0].is_file() { return dropped(app, &paths[0]); }
+    if paths.is_empty() { return false; }
+    own_files(app, paths);
+    true
+}
+
+/// Loads user-supplied backing track (+ optional lyrics) or stems without ever splitting, transcribing, or downloading.
+pub(crate) fn own_files(app: &mut App, paths: &[PathBuf]) {
+    use os_live::karaoke::{OwnFiles, classify};
+    let classified = classify(paths);
+    if classified == OwnFiles::Empty {
+        return say(app, "No audio files found");
+    }
+    if app.state.stage.is_none() { enter(app); }
+    if let Some(stage) = stage(app) { (stage.splitting, stage.alone, stage.own, stage.writing, stage.wanted) = (false, false, true, None, None); }
+    let lyrics = match classified {
+        OwnFiles::Backing { audio, lyrics } => {
+            if crate::new_tracks::import_song(app, &audio).is_none() { return; }
+            lyrics
+        }
+        OwnFiles::Stems { audio, lyrics } => {
+            if crate::new_tracks::import_own_stems(app, &audio).is_empty() { return; }
+            lyrics
+        }
+        OwnFiles::Empty => return,
+    };
+    arrive(app);
+    // Load lyrics AFTER tempo detection so ticks match the song's tempo.
+    if let Some(path) = lyrics { words_file(app, &path); }
+    app.invalidate();
 }
 
 /// The clip of the song's own singer: the longest whose sample is a separated voice.
@@ -850,15 +900,22 @@ pub(crate) fn save_words(app: &mut App, path: PathBuf) {
     if let Err(reason) = std::fs::write(&path, lyrics::write(&lines)) { say(app, format!("{}: {reason}", path.display())); }
 }
 
-/// Words that were pasted or opened. Without times they look for their place by themselves.
+/// Words that were pasted or opened. Without times they look for their place by themselves when a singer track exists.
 fn take_words(app: &mut App, text: &str) {
     let read = lyrics::read(text);
     if read.is_empty() { return say(app, "Copy the words of the song first: one line for each line that is sung"); }
     let timed = read.iter().any(|line| line.start.is_some());
+    let has_singer = app.state.stage.as_ref().is_some_and(|stage| stage.original.is_some());
     let lines = in_ticks(&app.state, &read);
     let before = app.state.history.begin_sequence();
     edit_words(app, lines);
-    if !timed { place(app); }
+    if !timed {
+        if has_singer {
+            place(app);
+        } else {
+            say(app, "No singer track to place the words — use Words > Time them by hand");
+        }
+    }
     crate::history::end_sequence(&mut app.state, before, "Words");
 }
 
@@ -1033,9 +1090,9 @@ fn listened(app: &mut App, heard: Heard) {
     (stage.notes, stage.heard, stage.listening) = (notes, heard, None);
     // Words that came before what the singer sings was known.
     if words(&app.state).iter().any(|line| line.start.is_none()) { place(app); }
-    // None came: they are written by ear, unless that needs a download that nobody asked for.
-    let wanted = app.state.stage.as_ref().and_then(|stage| stage.wanted);
-    if wanted.is_some() || words(&app.state).is_empty() && heard_words::installed() { write(app, wanted.unwrap_or(0)); }
+    // None came: they are written by ear, unless that needs a download or the user brought their own files.
+    let (wanted, own) = app.state.stage.as_ref().map_or((None, false), |stage| (stage.wanted, stage.own));
+    if !own && (wanted.is_some() || words(&app.state).is_empty() && heard_words::installed()) { write(app, wanted.unwrap_or(0)); }
     app.invalidate();
 }
 
@@ -1125,6 +1182,7 @@ pub(crate) fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) {
             ui.c.text_center(Font::new(34).bold(), Rect::new(0.0, middle.cy() - 84.0, w, 44.0), LIGHT, language.text("Which song do you want to sing?"));
             button(ui, Rect::new(w / 2.0 - 110.0, middle.cy() - 8.0, 220.0, 48.0), Act::Song, language.text("Choose a song"), true);
             button(ui, Rect::new(w / 2.0 - 110.0, middle.cy() + 52.0, 220.0, 48.0), Act::Alone, language.text("Just sing"), false);
+            button(ui, Rect::new(w / 2.0 - 110.0, middle.cy() + 112.0, 220.0, 48.0), Act::OwnFiles, language.text("My own files"), false);
         }
         return foot(ui, s, stage, f, w, h);
     }

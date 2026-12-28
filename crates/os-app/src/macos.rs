@@ -215,6 +215,7 @@ pub fn set_maximized(window: &Window, on: bool) {
 /// What a file panel asks for: the title, where it opens, the name it proposes and the kinds of files, by name.
 pub struct Ask {
     pub mode: crate::filedlg::Mode,
+    pub multi: bool,
     pub title: String,
     pub dir: PathBuf,
     pub name: String,
@@ -225,8 +226,8 @@ pub struct Ask {
 thread_local! {
     /// The panel in sight, with what its list of kinds chooses from.
     static PANEL: RefCell<Option<(Retained<NSSavePanel>, Vec<Vec<String>>, Retained<Kinds>)>> = const { RefCell::new(None) };
-    /// What the last panel was closed with (`take_file`).
-    static CHOSEN: RefCell<Option<Option<PathBuf>>> = const { RefCell::new(None) };
+    /// What the last panel was closed with (`take_files`).
+    static CHOSEN: RefCell<Option<Option<Vec<PathBuf>>>> = const { RefCell::new(None) };
 }
 
 define_class!(
@@ -265,8 +266,8 @@ pub fn ask_file(window: &Window, ask: Ask) -> bool {
     let panel: Retained<NSSavePanel> = if ask.mode == Mode::Save { NSSavePanel::savePanel(mtm) } else {
         let open = NSOpenPanel::openPanel(mtm);
         open.setCanChooseFiles(ask.mode == Mode::Open);
-        open.setCanChooseDirectories(ask.mode == Mode::Folder);
-        open.setAllowsMultipleSelection(false);
+        open.setCanChooseDirectories(ask.mode == Mode::Folder || ask.multi);
+        open.setAllowsMultipleSelection(ask.multi);
         Retained::into_super(open)
     };
     panel.setTitle(Some(&NSString::from_str(&ask.title)));
@@ -302,12 +303,22 @@ pub fn ask_file(window: &Window, ask: Ask) -> bool {
         Mode::Open if ends.iter().take(1).all(|e| !e.is_empty()) => allow(&panel, &ends.concat()),
         _ => {}
     }
+    let multi = ask.multi;
     let done = RcBlock::new(move |response: NSModalResponse| {
         let Some((panel, ends, _)) = PANEL.with(|p| p.borrow_mut().take()) else { return };
         // NSModalResponseOK.
-        let path = (response == 1).then(|| panel.URL()).flatten().and_then(|url| url.path()).map(|p| PathBuf::from(p.to_string()));
+        let paths = (response == 1).then(|| {
+            if multi {
+                // SAFETY: `panel` was constructed as an `NSOpenPanel` when `multi` is true.
+                let open: &NSOpenPanel = unsafe { &*Retained::as_ptr(&panel).cast::<NSOpenPanel>() };
+                let urls = open.URLs();
+                (0..urls.count()).filter_map(|i| urls.objectAtIndex(i).path().map(|p| PathBuf::from(p.to_string()))).collect()
+            } else {
+                panel.URL().and_then(|url| url.path()).map(|p| vec![PathBuf::from(p.to_string())]).unwrap_or_default()
+            }
+        });
         let _ = ends;
-        CHOSEN.with(|c| *c.borrow_mut() = Some(path));
+        CHOSEN.with(|c| *c.borrow_mut() = Some(paths));
         crate::wake_ui();
     });
     PANEL.with(|p| *p.borrow_mut() = Some((panel.clone(), ends, target)));
@@ -315,7 +326,7 @@ pub fn ask_file(window: &Window, ask: Ask) -> bool {
     true
 }
 
-/// What the file panel was closed with since the last call: a file, or nothing.
-pub fn take_file() -> Option<Option<PathBuf>> {
+/// What the file panel was closed with since the last call: chosen paths, or cancelled.
+pub fn take_files() -> Option<Option<Vec<PathBuf>>> {
     CHOSEN.with(|c| c.borrow_mut().take())
 }

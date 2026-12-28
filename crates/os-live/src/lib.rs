@@ -8,6 +8,8 @@
 
 use std::collections::BTreeMap;
 
+pub mod karaoke;
+
 // ---------- Setlist ----------
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Song {

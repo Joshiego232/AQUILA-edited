@@ -640,3 +640,26 @@ fn karaoke_keeps_the_screen_awake_until_closed() {
     tick(&mut app);
     assert!(!crate::keep_awake::source_active(crate::keep_awake::Source::Karaoke));
 }
+
+#[test]
+fn own_files_backing_and_lrc_never_split_or_transcribe() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, mut canvas) = studio();
+    app.act(Action::Stage(Act::Open));
+    app.paint(&mut canvas, None);
+    assert!(there(&app, Act::OwnFiles).is_some());
+    assert!(there(&app, Act::Alone).unwrap().bottom() < there(&app, Act::OwnFiles).unwrap().y);
+    let dir = tempfile::tempdir().unwrap();
+    let wav = dir.path().join("Backing.wav");
+    singer_in(&wav);
+    let lrc = dir.path().join("Backing.lrc");
+    std::fs::write(&lrc, "[00:01.00]First line\n[00:04.00]Second line\n").unwrap();
+    assert!(dropped_many(&mut app, &[wav, lrc]));
+    assert!(app.stem_job.is_none());
+    let stage = app.state.stage.as_ref().unwrap();
+    assert!(!stage.splitting && stage.writing.is_none() && stage.wanted.is_none() && stage.own);
+    assert_eq!(words(&app.state).iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["First line", "Second line"]);
+    // Untimed words without a singer track say so instead of failing silently.
+    take_words(&mut app, "Untimed one\nUntimed two");
+    assert!(app.state.message.as_deref().is_some_and(|m| m.contains("Time them by hand")));
+}

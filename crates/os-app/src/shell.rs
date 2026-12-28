@@ -932,11 +932,11 @@ impl Shell {
             }
             // The system's file panels, a sheet of the window.
             if let (Some(window), Some(ask)) = (self.window.clone(), self.app.wanted_file()) {
-                if !macos::ask_file(&window, ask) { self.app.file_chosen(None); }
+                if !macos::ask_file(&window, ask) { self.app.files_chosen(None); }
                 self.pending = true;
             }
-            if let Some(path) = macos::take_file() {
-                self.app.file_chosen(Some(path));
+            if let Some(paths) = macos::take_files() {
+                self.app.files_chosen(Some(paths));
                 self.pending = true;
             }
             for choice in menu_bar::take_choices() {
@@ -1199,7 +1199,9 @@ impl ApplicationHandler<ShellEvent> for Shell {
         self.detached.flush_stems(&mut self.app);
         let files=std::mem::take(&mut self.dropped_files);
         let anchor=self.stem_anchor.take();
-        if !self.app.modal_open() && files.len()>1 && files.iter().all(|p|crate::views::browser::file_icon(&p.to_string_lossy())==crate::icons::Icon::FileAudio)
+        if !self.app.modal_open() && crate::stage::dropped_many(&mut self.app, &files) {
+            // Handled by the karaoke stage as a batch (own files / stems / folder).
+        } else if !self.app.modal_open() && files.len()>1 && files.iter().all(|p|crate::views::browser::file_icon(&p.to_string_lossy())==crate::icons::Icon::FileAudio)
             && let Some(row)=crate::playlist_tracks::drops::header_at(&self.app){
             crate::playlist_tracks::drops::samples(&mut self.app,files.into_iter().map(|p|p.to_string_lossy().into_owned()).collect(),row);
         }else if files.len()>1 && files.iter().all(|p|crate::views::browser::file_icon(&p.to_string_lossy())==crate::icons::Icon::FileAudio)
