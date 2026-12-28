@@ -55,7 +55,7 @@ pub struct Told {
 }
 
 #[derive(Default)]
-struct Shown { sung: AtomicU32, tuned: AtomicU32, level: AtomicU32, delay: AtomicU32, howls: AtomicU32 }
+struct Shown { sung: AtomicU32, tuned: AtomicU32, level: AtomicU32, delay: AtomicU32, howls: AtomicU32, holes: std::sync::atomic::AtomicU64, margin: AtomicU32 }
 
 pub struct LiveVoice {
     on: AtomicBool,
@@ -115,7 +115,9 @@ impl LiveVoice {
         self.measured.store(0, Relaxed);
         self.come.store(0, Relaxed);
         for shown in [&self.shown.sung, &self.shown.tuned, &self.shown.level, &self.shown.delay, &self.shown.howls] { shown.store(0, Relaxed); }
+        self.shown.holes.store(0, Relaxed);
         let built = Chain::new(rate.max(8_000), sound);
+        self.shown.margin.store(built.read.margin as u32, Relaxed);
         self.software_frames.store(built.tune.latency() + built.read.margin as u32, Relaxed);
         *chain = Some(Box::new(built));
         self.on.store(true, Release);
@@ -192,6 +194,17 @@ impl LiveVoice {
     /// How many howls were cut since it began.
     pub fn howls(&self) -> u32 { self.shown.howls.load(Relaxed) }
 
+    /// How many holes (`Reader::take` starvation or device `Xrun`) happened since it began.
+    pub fn holes(&self) -> u64 { self.shown.holes.load(Relaxed) }
+
+    /// Current `Reader` reserve margin in frames (grows automatically after a hole).
+    pub fn margin(&self) -> u32 { self.shown.margin.load(Relaxed) }
+
+    /// Counts a device `Xrun` reported by an input or output callback while the live voice is running.
+    pub fn record_xrun(&self) {
+        if self.on() { self.shown.holes.fetch_add(1, Relaxed); }
+    }
+
     /// A block of the input device: `at(channel, frame)`, its first frame heard at `heard_at`. The device's callback
     /// calls it; it neither waits nor allocates.
     pub fn push(&self, asio: bool, rate: u32, frames: usize, heard_at: Option<Instant>, at: impl Fn(usize, usize) -> f32) {
@@ -246,7 +259,10 @@ impl LiveVoice {
         chain.sound.open &= !self.aside.load(Relaxed);
         let from = self.rate.load(Relaxed);
         if from == 0 { return; }
-        for part in stereo.chunks_mut(2 * MOST) { chain.play(part, &self.ring, from); }
+        let mut holes = 0u64;
+        for part in stereo.chunks_mut(2 * MOST) { holes += chain.play(part, &self.ring, from); }
+        if holes > 0 { self.shown.holes.fetch_add(holes, Relaxed); }
+        self.shown.margin.store(chain.read.margin as u32, Relaxed);
         self.software_frames.store(chain.tune.latency() + chain.read.margin as u32, Relaxed);
         let show = |shown: &AtomicU32, v: f32| shown.store(v.to_bits(), Relaxed);
         show(&self.shown.sung, chain.pitch[0]);
@@ -305,10 +321,10 @@ impl Chain {
         }
     }
 
-    fn play(&mut self, stereo: &mut [f32], ring: &Ring, from: u32) {
+    fn play(&mut self, stereo: &mut [f32], ring: &Ring, from: u32) -> u64 {
         let frames = stereo.len() / 2;
         let mono = &mut self.mono[..frames];
-        self.read.take(mono, ring, f64::from(from) / f64::from(self.rate));
+        let hole = u64::from(self.read.take(mono, ring, f64::from(from) / f64::from(self.rate)));
         if self.sound.open { self.room.hear(mono); }
         self.peak = mono.iter().fold(self.peak * (-(frames as f32) / (0.15 * self.rate)).exp(), |peak, x| peak.max(x.abs()));
         for x in mono.iter_mut() { *x = self.low.high(&self.low_cut, f64::from(*x)) as f32; }
@@ -341,6 +357,7 @@ impl Chain {
             for k in 0..2 { out[k] = soft(out[k] + voice[k]); }
         }
         if self.sound.open { self.room.send(stereo, own); }
+        hole
     }
 }
 
@@ -369,15 +386,17 @@ impl Default for Reader {
 }
 
 impl Reader {
-    fn take(&mut self, out: &mut [f32], ring: &Ring, ratio: f64) {
+    fn take(&mut self, out: &mut [f32], ring: &Ring, ratio: f64) -> bool {
         let need = (out.len() as f64 * ratio * 1.005 + self.at).ceil() as usize + 1;
         let waiting = ring.waiting_frames();
+        let mut hole = false;
         if !self.runs && waiting >= need + self.margin {
             // What is older is of no use to anybody.
             ring.keep_latest_frames(need + self.margin);
             (self.runs, self.lowest, self.blocks, self.lean) = (true, usize::MAX, 0, 0.0);
         } else if self.runs && waiting < need {
             self.runs = false;
+            hole = true;
             self.margin = (self.margin + out.len() / 4 + 8).min(2 * out.len() + 64);
         }
         let step = ratio * (1.0 + self.lean);
@@ -394,7 +413,7 @@ impl Reader {
             let bend = [0.5 * (d - a) + 1.5 * (b - c), a - 2.5 * b + 2.0 * c - 0.5 * d, 0.5 * (c - a)];
             *x = (((bend[0] * t + bend[1]) * t + bend[2]) * t + b) * self.fade;
         }
-        if !self.runs { return; }
+        if !self.runs { return hole; }
         self.lowest = self.lowest.min(ring.waiting_frames());
         self.blocks += 1;
         if self.blocks == 64 {
@@ -404,6 +423,7 @@ impl Reader {
             self.lean = (spare / (64.0 * out.len() as f64 * ratio)).clamp(-0.003, 0.003);
             (self.lowest, self.blocks) = (usize::MAX, 0);
         }
+        hole
     }
 }
 
@@ -842,6 +862,27 @@ mod tests {
         }
         assert!(sweep_peak > 0.02 && sweep_peak < 0.04, "sweep played at -30 dBFS, got {sweep_peak}");
         voice.stop();
+    }
+
+    #[test]
+    fn holes_and_xruns_are_counted_when_the_reader_starves() {
+        let voice = LiveVoice::new();
+        voice.record_xrun();
+        assert_eq!(voice.holes(), 0, "ignored while off");
+        voice.start(&input(), RATE, Sound { tune: 0.0, echo: 0.0, ..Sound::default() });
+        let initial_margin = voice.margin();
+        let mut stereo = [0.0f32; 64]; // 32 frames
+        for _ in 0..3 {
+            // Fill enough frames so Reader starts running, then drain without refilling to trigger a hole.
+            voice.push(false, RATE, 256, None, |_, _| 0.1);
+            voice.add(&mut stereo, None);
+            for _ in 0..16 { voice.add(&mut stereo, None); }
+        }
+        assert!(voice.holes() >= 3, "expected >= 3 holes, got {}", voice.holes());
+        assert!(voice.margin() > initial_margin, "margin grew from {initial_margin} to {}", voice.margin());
+        let before = voice.holes();
+        voice.record_xrun();
+        assert_eq!(voice.holes(), before + 1);
     }
 
     #[test]

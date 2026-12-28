@@ -485,7 +485,10 @@ where
                     .and_then(|delay| now.checked_sub(delay));
                 take_in(data, channels, rate, captured_at);
             },
-            |e| eprintln!("audio input stream: {e}"),
+            |e| {
+                if e.kind() == cpal::ErrorKind::Xrun { crate::live_voice::voice().record_xrun(); }
+                eprintln!("audio input stream: {e}");
+            },
             None,
         )
         .map_err(|e| e.to_string())

@@ -600,3 +600,31 @@ fn super_low_latency_toggles_32_frame_target_and_persists() {
     tick(&mut app);
     set_low_latency_pref(false);
 }
+
+#[test]
+fn three_holes_in_ten_seconds_raise_the_buffer_and_never_drop_back() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    set_low_latency_pref(true);
+    let mut stage = Stage::default();
+    let t0 = Instant::now();
+    // Spread across > 10 s: does not step up.
+    assert_eq!(stage.watch_holes(1, 24, t0), None);
+    assert_eq!(stage.watch_holes(2, 24, t0 + std::time::Duration::from_secs(4)), None);
+    assert_eq!(stage.watch_holes(3, 24, t0 + std::time::Duration::from_secs(12)), None);
+    assert_eq!(effective_block(Some(&stage)), 32);
+    // Three within 10 s (including a silent margin rise): 32 -> 64.
+    assert_eq!(stage.watch_holes(4, 24, t0 + std::time::Duration::from_secs(25)), None);
+    assert_eq!(stage.watch_holes(5, 24, t0 + std::time::Duration::from_secs(26)), None);
+    assert_eq!(stage.watch_holes(5, 40, t0 + std::time::Duration::from_secs(27)), Some(64));
+    assert_eq!(effective_block(Some(&stage)), 64);
+    // Three more: 64 -> 128, then stays at 128.
+    assert_eq!(stage.watch_holes(8, 40, t0 + std::time::Duration::from_secs(28)), Some(128));
+    assert_eq!(stage.watch_holes(11, 40, t0 + std::time::Duration::from_secs(29)), None);
+    assert_eq!(effective_block(Some(&stage)), 128);
+    // Toggling off and back on does not drop back down during the evening.
+    set_low_latency_pref(false);
+    assert_eq!(effective_block(Some(&stage)), 128);
+    set_low_latency_pref(true);
+    assert_eq!(effective_block(Some(&stage)), 128);
+    set_low_latency_pref(false);
+}

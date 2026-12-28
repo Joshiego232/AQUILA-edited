@@ -142,6 +142,13 @@ pub(crate) struct Stage {
     measured: Option<(MeasureKey, f32)>,
     /// Calculated delay in ms captured when measurement began (to report loudspeaker share).
     calculated_ms: Option<f64>,
+    /// Minimum karaoke buffer floor after automatic step-ups during this evening (never drops back down).
+    floor_block: u32,
+    /// Last seen hole count and Reader margin from `LiveVoice`.
+    last_holes: u64,
+    last_margin: u32,
+    /// Recent hole timestamps within the 10-second crackle window.
+    hole_times: VecDeque<Instant>,
 }
 
 const TUNES: [f32; 3] = [0.0, 0.55, 1.0];
@@ -159,9 +166,21 @@ const OUT: &str = "karaoke_voice_output";
 /// Whether the karaoke requests 32-frame buffers.
 const LOW_LATENCY: &str = "karaoke_low_latency";
 
+const HOLE_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+const HOLE_LIMIT: usize = 3;
+
 fn low_latency_pref() -> bool { crate::prefs::text(LOW_LATENCY).is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")) }
 fn set_low_latency_pref(on: bool) { crate::prefs::set_text(LOW_LATENCY, if on { "1" } else { "0" }); }
 fn wanted_block() -> u32 { if low_latency_pref() { SUPER_LOW_BLOCK } else { BLOCK } }
+fn effective_block(stage: Option<&Stage>) -> u32 { wanted_block().max(stage.map_or(0, |stage| stage.floor_block)) }
+
+fn next_block(current: u32) -> Option<u32> {
+    match current {
+        ..=32 => Some(64),
+        33..=64 => Some(128),
+        _ => None,
+    }
+}
 
 /// `OPEN`'s name everywhere: the card of a new song, the function search.
 pub(crate) const NAME: &str = "Karaoke with Autotune";
@@ -462,7 +481,7 @@ fn listen_to(app: &mut App, input: crate::capture::Input) {
     if app.audio_rec.is_some() { return; }
     crate::capture::set_last_input(&input);
     app.on_stage = true;
-    if crate::audio_cfg::short(Some(wanted_block())) { app.transport.reopen(); }
+    if crate::audio_cfg::short(Some(effective_block(app.state.stage.as_deref()))) { app.transport.reopen(); }
     if let Some(stage) = stage(app) { (stage.microphone, stage.stream) = (Some(input.clone()), None); }
     if let Some(insert) = app.state.stage.as_ref().and_then(|stage| stage.insert) {
         arm(app, insert, &input);
@@ -496,6 +515,8 @@ fn let_out(app: &mut App, input: &crate::capture::Input) {
     if let Some(stage) = stage(app) {
         stage.air = air.contains(&input.device) || air.contains(out.as_ref().map_or(&song, |out| &out.place.device));
         (stage.sounds, stage.out) = (Some(now), out);
+        stage.last_holes = live_voice::voice().holes();
+        stage.last_margin = live_voice::voice().margin();
     }
 }
 
@@ -641,7 +662,11 @@ fn toggle_low_latency(app: &mut App) {
     let on = !low_latency_pref();
     set_low_latency_pref(on);
     if !app.on_stage { return; }
-    let target = wanted_block();
+    reopen_stage_block(app);
+}
+
+fn reopen_stage_block(app: &mut App) {
+    let target = effective_block(app.state.stage.as_deref());
     if crate::audio_cfg::short(Some(target)) { app.transport.reopen(); }
     if let Some(input) = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone()) {
         if app.state.stage.as_ref().is_some_and(|stage| stage.insert.is_none()) && !input.asio && !crate::transport::is_headless() {
@@ -659,7 +684,8 @@ fn measure_key(s: &State) -> Option<MeasureKey> {
     let stage = s.stage.as_ref()?;
     let mic = stage.microphone.as_ref()?.device.clone();
     let out_place = stage.out.as_ref().map(|out| out.place.clone());
-    let block = crate::audio_cfg::AudioCfg::current().buffer.unwrap_or(wanted_block());
+    let eff = effective_block(Some(stage));
+    let block = crate::audio_cfg::AudioCfg::current().buffer.unwrap_or(eff).max(eff);
     Some((stage.output.0.clone(), out_place, mic, block))
 }
 
@@ -906,6 +932,16 @@ pub(crate) fn tick(app: &mut App) {
     // The voice's own output was pulled out: it goes with the song again.
     if app.state.stage.as_ref().and_then(|stage| stage.out.as_ref()).is_some_and(voice_out::Playing::failed)
         && let Some(input) = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone()) { let_out(app, &input); }
+    let raised = if app.on_stage {
+        let (holes, margin) = (live_voice::voice().holes(), live_voice::voice().margin());
+        stage(app).and_then(|stage| stage.watch_holes(holes, margin, Instant::now()))
+    } else {
+        None
+    };
+    if let Some(next) = raised {
+        reopen_stage_block(app);
+        say(app, format!("Buffer raised to {next} frames"));
+    }
     let current_key = measure_key(&app.state);
     let mut expired = false;
     if let Some(stage) = stage(app)
@@ -967,7 +1003,7 @@ pub(crate) fn tick(app: &mut App) {
             app.state.rec.armed = false;
         }
     }
-    if shown || stopped || expired || finished_probe { app.invalidate(); }
+    if shown || stopped || expired || finished_probe || raised.is_some() { app.invalidate(); }
 }
 
 fn listened(app: &mut App, heard: Heard) {
@@ -1014,6 +1050,29 @@ impl Stage {
 
     /// Out of a hundred. Nobody meets every start of every note: nine tenths are all of it.
     fn points(&self) -> Option<u32> { (self.asked > 2.0).then(|| (self.met / self.asked / 0.9 * 100.0).round().clamp(0.0, 100.0) as u32) }
+
+    /// Counts holes (and any silent growth of `Reader::margin`). Three within 10 seconds raise the karaoke buffer
+    /// from 32 to 64, then to 128, and never back down during the evening.
+    fn watch_holes(&mut self, holes: u64, margin: u32, now: Instant) -> Option<u32> {
+        if holes < self.last_holes { self.last_holes = holes; }
+        let mut added = holes.saturating_sub(self.last_holes);
+        if added == 0 && margin > self.last_margin { added = 1; }
+        self.last_holes = holes;
+        self.last_margin = margin;
+        if !low_latency_pref() {
+            self.hole_times.clear();
+            return None;
+        }
+        while self.hole_times.front().is_some_and(|&t| now.saturating_duration_since(t) > HOLE_WINDOW) {
+            self.hole_times.pop_front();
+        }
+        for _ in 0..added.min(HOLE_LIMIT as u64) { self.hole_times.push_back(now); }
+        if self.hole_times.len() < HOLE_LIMIT { return None; }
+        let next = next_block(effective_block(Some(self)))?;
+        self.floor_block = next;
+        self.hole_times.clear();
+        Some(next)
+    }
 }
 
 // What it looks like.

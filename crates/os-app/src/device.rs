@@ -982,6 +982,7 @@ impl Errors {
     /// The device lost a block.
     fn xrun(&self) {
         self.xruns.fetch_add(1, Ordering::Relaxed);
+        os_session::live_voice::voice().record_xrun();
     }
 }
 

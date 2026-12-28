@@ -108,6 +108,7 @@ fn build<T: SizedSample + FromSample<f32>>(device: &cpal::Device, config: &Strea
         }
     }, move |e| {
         use cpal::ErrorKind::*;
+        if e.kind() == Xrun { os_session::live_voice::voice().record_xrun(); }
         // It plays on after these.
         if !matches!(e.kind(), Xrun | DeviceChanged | RealtimeDenied) { failed.store(true, Ordering::Release); }
     }, None).map_err(|e| e.to_string())
