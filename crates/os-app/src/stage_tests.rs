@@ -698,3 +698,38 @@ fn lead_vox_stem_is_recognized_cached_and_ambiguous_stems_ask_once() {
     assert_eq!(app2.state.project.karaoke_vocal.as_ref().and_then(|kv| kv.channel), None);
     assert!(app2.state.stage.as_ref().unwrap().original.is_none());
 }
+
+#[test]
+fn single_backing_song_or_sibling_lrc_skips_separation_and_use_as_is_cancels() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let inst = dir.path().join("Evening Instrumental.wav");
+    singer_in(&inst);
+    let (mut app, _) = studio();
+    app.act(Action::Stage(Act::Open));
+    song(&mut app, inst);
+    assert!(app.stem_job.is_none());
+    assert!(app.state.stage.as_ref().unwrap().own && !app.state.stage.as_ref().unwrap().splitting);
+
+    let paired = dir.path().join("Night.wav");
+    singer_in(&paired);
+    std::fs::write(dir.path().join("Night.lrc"), "[00:01.00]Hello\n").unwrap();
+    let (mut app2, _) = studio();
+    app2.act(Action::Stage(Act::Open));
+    song(&mut app2, paired);
+    assert!(app2.stem_job.is_none() && app2.state.stage.as_ref().unwrap().own);
+    assert_eq!(words(&app2.state).iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["Hello"]);
+
+    // While splitting, Use it as it is stops splitting and keeps the song without starting transcription.
+    let (mut app3, mut canvas) = studio();
+    app3.act(Action::Stage(Act::Open));
+    let plain = dir.path().join("Plain.wav");
+    singer_in(&plain);
+    crate::new_tracks::import_song(&mut app3, &plain);
+    if let Some(stage) = stage(&mut app3) { stage.splitting = true; stage.wanted = Some(0); }
+    app3.paint(&mut canvas, None);
+    assert!(there(&app3, Act::UseAsIs).is_some());
+    app3.act(Action::Stage(Act::UseAsIs));
+    let stage = app3.state.stage.as_ref().unwrap();
+    assert!(!stage.splitting && stage.own && stage.wanted.is_none());
+}

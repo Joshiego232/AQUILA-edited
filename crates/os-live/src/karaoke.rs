@@ -10,6 +10,35 @@ use std::path::{Path, PathBuf};
 pub const AUDIO_EXTS: [&str; 7] = ["wav", "aif", "aiff", "flac", "mp3", "ogg", "m4a"];
 pub const LYRIC_EXTS: [&str; 2] = ["lrc", "txt"];
 pub const VOCAL_WORDS: [&str; 8] = ["vocals", "vocal", "voice", "vox", "voce", "voci", "lead", "acapella"];
+pub const BACKING_WORDS: [&str; 4] = ["instrumental", "karaoke", "backing", "base"];
+
+/// Finds a sibling `.lrc` file with the same stem name as `audio`.
+pub fn sibling_lrc(audio: &Path) -> Option<PathBuf> {
+    let exact = audio.with_extension("lrc");
+    if exact.is_file() { return Some(exact); }
+    let stem = audio.file_stem()?.to_str()?;
+    let parent = audio.parent()?;
+    std::fs::read_dir(parent).ok()?.filter_map(Result::ok).map(|e| e.path()).find(|p| {
+        p.is_file()
+            && ext_lower(p) == "lrc"
+            && p.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case(stem))
+    })
+}
+
+/// Whether a single song filename clearly says it is already an instrumental/karaoke backing track.
+pub fn is_backing_name(path: &Path) -> bool {
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { return false };
+    let lower = stem.to_lowercase();
+    let spaced: String = lower.chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
+    let tokens: Vec<&str> = spaced.split_whitespace().collect();
+    if tokens.iter().any(|w| BACKING_WORDS.contains(w)) { return true; }
+    tokens.windows(2).any(|pair| pair == ["minus", "one"])
+}
+
+/// Whether dropping this single audio file onto the karaoke stage should skip stem separation.
+pub fn should_skip_separation(audio: &Path) -> bool {
+    sibling_lrc(audio).is_some() || is_backing_name(audio)
+}
 
 /// Whether `path`'s filename stem contains one of the vocal stem keywords as a word.
 pub fn is_vocal_stem(path: &Path) -> bool {
@@ -209,5 +238,24 @@ mod tests {
         }
         let multi: Vec<PathBuf> = ["Lead Vocal.wav", "Backing Vocals.wav", "Drums.wav"].into_iter().map(PathBuf::from).collect();
         assert_eq!(vocal_stem_indices(&multi), [0, 1]);
+    }
+
+    #[test]
+    fn skips_separation_for_backing_names_or_sibling_lrc() {
+        for name in ["Song instrumental.wav", "Track_Karaoke.mp3", "My Backing.flac", "Hit minus one.wav", "Hit-minus-one.mp3", "Canzone base.wav"] {
+            assert!(is_backing_name(Path::new(name)), "{name}");
+        }
+        for name in ["Song.wav", "Basement.wav", "Database.mp3", "Hit minus two.wav"] {
+            assert!(!is_backing_name(Path::new(name)), "{name}");
+        }
+        let dir = std::env::temp_dir().join(format!("aquila-karaoke-lrc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let audio = dir.join("Tonight.wav");
+        std::fs::write(&audio, b"").unwrap();
+        assert!(!should_skip_separation(&audio));
+        std::fs::write(dir.join("Tonight.lrc"), b"[00:01.00]Hello\n").unwrap();
+        assert!(should_skip_separation(&audio));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

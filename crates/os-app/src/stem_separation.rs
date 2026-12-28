@@ -500,13 +500,17 @@ pub fn start(app: &mut App, i: usize, install: bool, options: Options) {
         shown: Default::default(),
         options,
     });
-    app.show_msg(Msg::new(
+    let mut msg = Msg::new(
         Kind::Info,
         "Stem separation",
         spans(&["Preparing stem separation..."]),
         &[Answer::Cancel],
         Then::StemCancel,
-    ));
+    );
+    if app.state.stage.is_some() {
+        msg = msg.labelled(&["Use it as it is"]);
+    }
+    app.show_msg(msg);
     show(app);
     std::thread::spawn(move || {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

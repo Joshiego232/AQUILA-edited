@@ -30,6 +30,8 @@ pub enum Act {
     Open,
     /// The song to sing.
     Song,
+    /// Stops stem separation and keeps the song as it is.
+    UseAsIs,
     /// Picks one or more own audio/lyrics files (or a folder) without running heavy models.
     OwnFiles,
     /// Chooses which stem is the original singer (`None`: no singer stem).
@@ -213,6 +215,7 @@ pub(crate) fn act(app: &mut App, act: Act) {
                 .filter("Audio", &["wav", "aif", "aiff", "flac", "mp3", "ogg", "m4a"]);
             app.file_dialog(dialog);
         }
+        Act::UseAsIs => use_as_is(app),
         Act::OwnFiles => {
             use crate::filedlg::{FileDlg, Mode};
             let dialog = FileDlg::new(Mode::Open, "My own files", "own files", crate::dialog::Then::StageOwnFiles)
@@ -366,11 +369,34 @@ fn alone(app: &mut App) {
     open_voice(app);
 }
 
-/// The song that was chosen: its singer is taken out of it.
+/// Stops separation if running and keeps the loaded song as it is (never starts transcription or downloads).
+fn use_as_is(app: &mut App) {
+    if app.stem_job.is_some() { crate::stem_separation::cancel(app); }
+    if let Some(stage) = stage(app) {
+        (stage.splitting, stage.own, stage.wanted) = (false, true, None);
+    }
+    arrive(app);
+    app.invalidate();
+}
+
+/// Marks a splitting stage as "use as it is" when the separation dialog's button is pressed.
+pub(crate) fn use_as_is_if_splitting(app: &mut App) {
+    if app.state.stage.as_ref().is_some_and(|stage| stage.splitting) {
+        if let Some(stage) = stage(app) { (stage.own, stage.wanted) = (true, None); }
+    }
+}
+
+/// The song that was chosen: its singer is taken out of it unless its name or a sibling `.lrc` says it is already a backing track.
 pub(crate) fn song(app: &mut App, path: PathBuf) {
     if app.state.stage.is_none() { enter(app); }
+    if os_live::karaoke::should_skip_separation(&path) {
+        let lrc = os_live::karaoke::sibling_lrc(&path);
+        let mut files = vec![path];
+        if let Some(lrc) = lrc { files.push(lrc); }
+        return own_files(app, &files);
+    }
     let Some(clip) = crate::new_tracks::import_song(app, &path) else { return };
-    if let Some(stage) = stage(app) { (stage.splitting, stage.alone) = (true, false); }
+    if let Some(stage) = stage(app) { (stage.splitting, stage.alone, stage.own) = (true, false, false); }
     crate::stem_separation::selected(app, clip, crate::stem_separation::practice_options());
     app.invalidate();
 }
@@ -1248,6 +1274,8 @@ pub(crate) fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) {
             button(ui, Rect::new(w / 2.0 - 110.0, middle.cy() - 8.0, 220.0, 48.0), Act::Song, language.text("Choose a song"), true);
             button(ui, Rect::new(w / 2.0 - 110.0, middle.cy() + 52.0, 220.0, 48.0), Act::Alone, language.text("Just sing"), false);
             button(ui, Rect::new(w / 2.0 - 110.0, middle.cy() + 112.0, 220.0, 48.0), Act::OwnFiles, language.text("My own files"), false);
+        } else {
+            button(ui, Rect::new(w / 2.0 - 110.0, middle.cy() + 52.0, 220.0, 48.0), Act::UseAsIs, language.text("Use it as it is"), false);
         }
         return foot(ui, s, stage, f, w, h);
     }
