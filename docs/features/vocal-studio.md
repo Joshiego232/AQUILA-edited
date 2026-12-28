@@ -1,72 +1,63 @@
 # AQUILA Vocal Studio
 
-Open **TOOLS ▸ Vocal Studio...** for a non-destructive vocal production workspace. All processing previews leave the
-recorded take untouched; apply accepted results later through the project's history.
+Open **TOOLS ▸ Vocal Studio...** for non-destructive vocal tools that act on the selected audio clip (or take lane) in
+the Playlist. All editing runs on a worker thread, respects locked/frozen tracks and undo history, and leaves the
+original recorded WAV file untouched.
 
 ## Workspace
 
-The Workspace section shows the analysed take, a take score with explanations, and the layout for main vocal waveform,
-pitch contour, musical note grid, lyrics timeline, take lanes, vocal comp, processing chain, analysis panel and
-before/after monitoring. **Analyse WAV** measures the longest WAV in the project folder or its `Recorded` folder.
+Shows the selected clip's analysis source, duration, and sample rate. Press **Analyse clip** to compute take metrics
+(pitch stability, timing consistency, clipping-free percentage, noise floor, SNR estimate, vocal activity, phrase
+completeness, discontinuity score) and the reasons behind the take score. Press **Diagnostics** to jump to the
+technical recording diagnostics tab.
 
 ## Smart Comp
 
-Assisted take selection scores each phrase using pitch stability, timing consistency, clipping, noise floor, SNR
-estimate, vocal activity, phrase completeness and transient discontinuities. The eight scoring weights are visible and
-**Reset weights** returns to the balanced defaults. Suggestions keep alternatives, explanations, manual overrides and
-locked selections. Intentional vibrato, expressive timing and pitch movement are not flattened — only abrupt jumps and
-drift are penalised. **Accept suggestion**, **Reject / regenerate** and **Lock** control the current phrase.
+Select one audio clip covered by at least two aligned take lanes (up to 32 takes, up to 120 seconds) and press **Score
+takes**. Vocal Studio finds shared pauses, splits the region into phrases, ranks each take per phrase, and shows a
+summary. Use **Previous** / **Next** to step between phrases, **Alternative** to cycle to another ranked take, and
+**Accept** to write the chosen take into the leader lane through AQUILA's comping system. Weight sliders, manual phrase
+locking UI, and custom crossfade editors are not yet in this panel.
 
-## Breath Control
+## Breath, De-click, Auto Gain, and Sibilance
 
-Breath detection uses soft level plus a noisy high zero-crossing rate over 20 ms frames, with a 40 ms minimum region.
-The section builds a smooth gain envelope (attack 12 ms, release 40 ms, 3–20 dB reduction) that reduces detected breaths
-while preserving natural breaths; regions remain editable.
+Each tab acts on the single selected unlocked, forward audio clip (WAV files up to 96 MiB, up to 2 minutes selected):
 
-## Mouth De-click
+- **Breath** (**Reduce breaths 6 dB**): detects quiet noisy breath regions and adds editable clip gain regions reducing
+  them by 6 dB. One undo step restores the clip.
+- **De-click** (**Repair clicks to new WAV**): detects short mouth clicks (second-difference test, up to 2 ms) and
+  interpolates across them into a new `Vocal-<timestamp>.wav` beside the original file, switching the clip to the new
+  file in one undo step. The original WAV is never overwritten.
+- **Auto Gain** (**Level to −18 dBFS**): computes a smoothed gain curve (clamped ±9 dB, never boosting below −55 dBFS)
+  and applies it as editable clip gain regions in one undo step.
+- **Sibilance** (**Reduce sibilance 6 dB**): detects high-frequency sibilant regions and adds editable clip gain regions
+  reducing them by 6 dB. One undo step restores the clip.
 
-Short mouth noises are detected with a second-difference transient test (sensitivity 0.55, maximum 2 ms) so long
-consonant and drum transients are excluded. Repair is a preview-only interpolation across the marked region; the
-original stays intact.
+## Harmony
 
-## Vocal Auto Gain
+Choose one of the fixed-interval harmony sets (**thirds**, **fifths**, **octaves**, **thirds_octave**, **fifths_octave**,
+**high**, **low**) to render each harmony voice with `os_dsp::stretch::whole_formant` (formants preserved) to a new
+`Vocal-<timestamp>.wav` on its own new track in one undo step. Harmony uses fixed C-major scale intervals from the
+helper (`[0, 2, 4, 5, 7, 9, 11]`) rather than following chord tracks or per-voice MIDI.
 
-**Compute gain curve** levels phrases to -18 dBFS with maximum +9 dB boost and -9 dB reduction, 120 ms smoothing, and
-silence/noise-floor protection (blocks quieter than -55 dBFS are never boosted). The curve is drawn as bars in the
-panel; gain is meant to sit before the compressor.
+## Diagnostics
 
-## Harmony Generator
+Shows heuristic technical recording labels computed by **Analyse clip**: input clipping, excessive noise, low recording
+level, possible plosives, excessive sibilance, possible microphone handling noise, and dropouts. These are heuristic
+audio-quality indicators only, **not** a medical or vocal-health diagnosis.
 
-Intervals: thirds, fifths, octaves, combined thirds/fifths with octave, high and low sets. `harmony_intervals` is
-scale-aware (filters intervals to scale tones when a scale is supplied) and `chord_tones` picks the nearest chord tone.
-Harmony voices are intended for the existing pitch-shifting infrastructure, with pan, level, formant preservation,
-humanization, timing variation, MIDI control and per-voice editing; render voices to individual tracks.
+## Presets
 
-## Vocal Doubler
+Fourteen starter recording presets (**Pop lead**, **Modern rap**, **Trap**, **Drill**, **R&B**, **Dance**, **Nu-disco**,
+**House**, **Acoustic**, **Spoken word**, **Podcast**, **Backing vocals**, **Ad-libs**, **Live performance**). Clicking
+a preset appends a real chain of built-in effects (`ML Vocal Tune` when enabled, `ML EQ` low cut, `ML Limiter`,
+`ML De-Esser`, optional `ML Delay`, and `ML Reverb`) to the selected mixer insert in one undo step, leaving existing
+slots untouched. If a slot is missing or the strip is full, no partial chain is added.
 
-Presets: Subtle, Modern pop, Wide chorus, Rap doubles, Backing vocal. Each defines voices, micro detune (cents), delay,
-slow modulation rate/depth, stereo spread, formant shift and wet/dry. Monitor mono compatibility when widening.
+## Not in this build
 
-## Sibilance Editor
-
-Detects sibilant regions by high-frequency energy share on 15 ms frames. Regions can be auditioned and reduced
-individually or with dynamic de-essing; frequency range, manual selection and non-destructive rendering use the
-project's native processing.
-
-## Vocal Recording Diagnostics
-
-Heuristic technical labels only — an audio quality tool, **not** a medical or vocal-health diagnosis: input clipping,
-excessive noise, insufficient recording level, possible plosives, excessive sibilance, possible microphone handling
-noise and dropouts. Each result is labelled heuristic.
-
-## Recording Presets
-
-Fourteen starter presets with real native-processor parameters (high-pass, compressor, de-esser, pitch correction,
-reverb/delay sends, trim): Pop lead, Modern rap, Trap, Drill, R&B, Dance, Nu-disco, House, Acoustic, Spoken word,
-Podcast, Backing vocals, Ad-libs and Live performance.
-
-## Lyrics Recording
-
-The Lyrics section is a teleprompter with the current phrase, next phrase, phrase navigation, punch-in by lyric line,
-repeat selected phrase and automatic take labels (`Phrase 03 - take 1`). It shares the project's lyric data with
-AQUILA Remote, Release and Live.
+- Dedicated **Doubler** and **Lyrics** teleprompter tabs (removed from the panel until wired).
+- Key/scale-aware harmony following a project harmony track, per-voice pan/level/humanization editors, or audition
+  before applying.
+- Manual per-region editing inside the Vocal Studio panel (clip gain regions can be edited on the clip itself in the
+  Playlist).

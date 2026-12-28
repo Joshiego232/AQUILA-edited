@@ -33,9 +33,12 @@ mod tests {
         act(&mut app, Mute(1));
         let m = mixer::track(&app.state, 1).unwrap();
         assert!(m.pan.unwrap() > 0. && m.standard_preamp_tenth_db < 0 && !m.enabled);
-        act(&mut app, Point(1));
-        assert_eq!(mixer::track(&app.state, 1).unwrap().recording.point, os_model::RecordingPoint::Track);
-        act(&mut app, Level(0, -1));
+    act(&mut app, Point(1));
+    assert_eq!(mixer::track(&app.state, 1).unwrap().recording.point, os_model::RecordingPoint::Track);
+    act(&mut app, Sends(1));
+    assert!(app.state.playlist.popup.is_some());
+    app.state.playlist.popup = None;
+    act(&mut app, Level(0, -1));
         act(&mut app, Level(u16::MAX, 1));
         assert_eq!(mixer::volume(&app.state, 0), master);
     }
@@ -104,7 +107,7 @@ use os_model::{InputMonitoring, RecordingPoint};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MicAct {
-    Select(u16), Input(u16), Output(u16), Arm(u16), Monitor(u16), Point(u16),
+    Select(u16), Input(u16), Output(u16), Sends(u16), Arm(u16), Monitor(u16), Point(u16),
     Level(u16, i8), Pan(u16, i8), Trim(u16, i8), Mute(u16), Solo(u16), Fx(u16),
     Effect(u16, u8), Wet(u16, u8, i8), Record, Stop,
 }
@@ -191,7 +194,7 @@ pub fn act(app: &mut App, action: MicAct) {
     let t = match action {
         Record => { if let Some(msg) = record(app) { app.state.live.message = msg; } return; }
         Stop => { app.act(Action::Stop); return; }
-        Select(t)|Input(t)|Output(t)|Arm(t)|Monitor(t)|Point(t)|Level(t,_)|Pan(t,_)|Trim(t,_)|
+        Select(t)|Input(t)|Output(t)|Sends(t)|Arm(t)|Monitor(t)|Point(t)|Level(t,_)|Pan(t,_)|Trim(t,_)|
         Mute(t)|Solo(t)|Fx(t)|Effect(t,_)|Wet(t,_,_) => t,
     };
     let s = &mut app.state;
@@ -205,6 +208,7 @@ pub fn act(app: &mut App, action: MicAct) {
         Select(_) => { mixer::select(s,t,false); None }
         Input(_) => mixer::hit(app, MHit::Input(t)),
         Output(_) => mixer::hit(app, MHit::HardwareOutput(t)),
+        Sends(_) => mixer::hit(app, MHit::TrackSends(t)),
         Arm(_) => app.arm_mixer_disk(t),
         Monitor(_) => {
             let mode = match settings.monitor {

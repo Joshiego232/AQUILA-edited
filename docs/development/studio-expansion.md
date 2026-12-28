@@ -7,18 +7,17 @@ Order of work: **Memory**, **Remote**, **Release**, **Vocal Studio**, **Live**. 
 
 ## Milestones
 
-- Memory: done, `./prova.sh all` green; see commit below.
-- Remote: implemented and security-mended (commit 5b562cc7); the pairing QR code of `TASKS.md` step 2 is still open, so
-  the milestone line is taken back.
-- Release: features complete and tests green (`./prova.sh crate os-release`, `release::tests`, `./prova.sh all`,
-  2900 passed, 0 failed at commit fba399f9 plus the cleanup commit after it). Remaining `TASKS.md` steps 6 and 7 for its
-  panel (language table lines, final report) are open, so the milestone line is taken back until they are done.
-- Vocal Studio: implemented in `crates/os-vocal`, `vocal_studio.rs`, `views/vocal_studio.rs`, docs; `TASKS.md` step 4
-  (sound changes on the selected clip) is open, so the milestone line is taken back.
-- Live: implemented in `crates/os-live`, `live.rs`, `views/live.rs`, docs; `TASKS.md` steps 1 and 5 (remove untrue
-  commands, connect to the engine) are open, so the milestone line is taken back.
+- Memory: done (`77a3955c`), `./prova.sh all` green.
+- Remote: done (`9a3ce9a1`), pairing QR code drawn and layout overlap mended in Task 6.
+- Release: done (`fba399f9` + cleanup commit), layout aligned in Task 6.
+- Vocal Studio: done (`39a2178d`), panel docs updated to match the 9 real tabs in Task 7.
+- Live: done (`62c1fe4a` + follow-up commit adding `Sends…`, Feedback bus selector, `audio_rec` guard, Hold release in `mouse_up`, and mute redraw).
 
 MILESTONE memory: done, commit 77a3955c
+MILESTONE remote: done, commit 9a3ce9a1
+MILESTONE release: done, commit fba399f9
+MILESTONE vocal-studio: done, commit 39a2178d
+MILESTONE live: done, commit 62c1fe4a
 
 ## Memory — what was built
 
@@ -236,6 +235,54 @@ MILESTONE memory: done, commit 77a3955c
 - Vocal Studio is TOOLS ▸ Vocal Studio with 11 sections; Live is TOOLS ▸ Live with full-screen performance controls.
   New crates `os-vocal` and `os-live` are first-party GPL-3.0-or-later; no third-party assets, so `CREDITS.md` needs
   no change. Document the new menu entries and feature pages.
+
+## Final report (28 December 2026)
+
+### What works and was tested
+
+- **Memory** (`77a3955c`, `289468ba`): preallocated circular RAM buffer for audio input and MIDI, opt-in via
+  **TOOLS ▸ Memory...** (`Shift+R`), zero background device polling while off, recovers to normal audio clips/pattern
+  notes in one undo step.
+- **Remote** (`9a3ce9a1`, Task 6 fix): local-network HTTP server (off by default), single-use 5-minute pairing code,
+  global wrong-code lockout/rotation, owner confirmation, CSPRNG tokens (`getrandom`), strict `Host`/`Origin` checks,
+  bounded per-connection workers, QR code in the desktop panel (overlapping pairing-code text and card height fixed and
+  re-verified by screenshot), session-scoped Live mode.
+- **Release** (`581b21a1`, `01a0588f`, `14f5d37b`, `fba399f9`): renders the open song (or a picked WAV) on a worker for
+  analysis, renders selected deliverables through the existing export pipeline, applies streaming preview gain/ceiling,
+  mono, and small-speaker filters on live playback only, saves all 22 metadata fields + explicit flag in the `MLRM`
+  chunk with undo, centre-crops/resizes artwork to PNG/JPEG on a worker, and writes non-overwriting packages with
+  SHA-256 checksums, QC report, and stored ZIP using only Release-rendered files.
+- **Vocal Studio** (`39a2178d`): 9-tab workspace acting on the selected unlocked forward audio clip on a worker thread
+  — Smart Comp over aligned take lanes, Breath/Sibilance/Auto Gain as editable clip gain regions, De-click to a new WAV
+  beside the original, fixed-interval Harmony (`whole_formant`, formants preserved) to new tracks, heuristic
+  diagnostics, and 14 recording presets that append real effect chains in one undo step.
+- **Live** (`62c1fe4a` + Task 5 follow-up): mixer-track microphone control (`Input…`, `Output…`, `Sends…`, arm,
+  point, monitor, mute, solo, FX bypass, trim, pan, level, 8 vocal effects + wet mix, multitrack recording counting real
+  `.wav` files on disk), background setlist backing WAV loading (missing files leave playing audio untouched), 16
+  soundboard pads (One shot, Hold released on `mouse_up`, Toggle, Loop, output routing), 5 ms emergency gain ramps in
+  `os_engine::live_safety` (verified on rendered engine audio), manual feedback cuts (max 3 narrow `ML EQ` bells per
+  insert, refused while recording, bus selector in the Feedback tab), lyrics display, and permission-checked Remote Live
+  control.
+- **Translations & screenshots (Task 6)**: all 5 panels rendered in Studio skin at `1440x900` and `1024x640`; Remote
+  pairing-card overlap, Release deliverable column width, and Memory status-line clip width fixed and re-checked. Added
+  220 entries to `language_production.tsv` (FR/ES/DE/PT-BR/IT/KO/JA/ZH-CN) and 241 to `language_russian.tsv` (RU).
+- **Test run on final state**: `./prova.sh all` -> **2,914 passed, 0 failed** (of 3,064, 150 ignored), in 197 s.
+  Earlier crate runs at `62c1fe4a` passed `os-engine` (530), `os-session` (251), `os-remote` (10).
+
+### What is not included or not tested
+
+- **Live:** four real hardware microphones simultaneously on a live interface; separate physical audience/performer
+  stage outputs and acoustic feedback with speakers; real mobile control over Wi-Fi; automatic howl detection on Live
+  mixer inserts (only in karaoke's `os_session::live_voice`); full `.lmn` project switching/stems/click tracks/auto
+  transitions in setlists; pad bank 2 UI and per-pad volume/MIDI/color editing; Live teleprompter mirror/font/external
+  display; Remote unmute/restore.
+- **Vocal Studio:** Doubler and Lyrics teleprompter tabs (removed until wired); weight sliders/phrase lock UI/custom
+  crossfade editors in Smart Comp; harmony following a chord track or MIDI.
+- **Remote:** TLS/HTTPS (trusted-LAN HTTP only); live input meter/peak/clipping/monitor/punch_out/take values in the
+  snapshot (currently baseline defaults).
+- **Release:** clean versions (no user-defined censor regions); lyric video export; embedded audio container metadata.
+- **Merge note (before merging into `codice/`):** this branch started at `636c3980`, before `codice/` moved built-in
+  CLAP IDs to `com.aquila.studio.*` (HANDOFF §60). Reconcile any old built-in IDs and ML Plasma bundle during merge.
 
 ## Memory mending — microphone stream
 

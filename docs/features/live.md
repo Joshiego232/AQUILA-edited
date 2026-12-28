@@ -1,74 +1,78 @@
 # AQUILA Live
 
-Open **TOOLS ▸ Live...** for a full-screen performance interface with large, high-contrast touch targets and no
-unnecessary animation. Live is built for modest hardware and predictable audio: it never claims zero latency or
+Open **TOOLS ▸ Live...** for a performance interface with large, high-contrast buttons and a full-screen toggle. Live
+routes its controls through AQUILA's existing mixer, recorder, and audio engine; it never claims zero latency or
 guaranteed feedback prevention.
-
-## Live workspace
-
-Top strip: current song, next song, position and length, BPM, key (with transpose), remaining show time and setlist
-total. Large **Prev**, **Start**, **Stop** and **Next** transport buttons sit above a clearly separated **EMERGENCY**
-row: **Mute all mics**, **Stop backing**, **Bypass FX**, **Mute master** and **Restore** with smooth gain ramps.
-
-## Microphone mixer
-
-At least four independent channels when the device exposes enough separate inputs. Per channel: input, digital trim,
-level meter, peak hold, mute, solo, pan, high-pass, gate, denoise, 3-band EQ, compressor, de-esser, pitch correction
-with key/scale, reverb and delay sends, output routing, monitoring, record arm and preset. The panel states that
-digital trim is not physical preamp gain and that channels summed by an external analog mixer cannot be separated in
-software.
-
-## Low-latency mode
-
-Shows sample rate, buffer frames and buffer time, device-reported latency, estimated total latency (buffer twice plus
-non-bypassed plugin frames), CPU load, buffer underruns and overruns. Optional high-latency plugins can be bypassed
-while preserving routing; **Recover lightweight chain** bypasses them and uses a safer buffer. Overload warns before
-failure. Reported and estimated latency are shown separately.
-
-## Setlist manager
-
-Create, save and load setlists (`Setlists/live.aqlset` in the project data folder), reorder and duplicate songs. Each
-song stores duration, BPM, key, transpose, lyrics, backing track, stems, click track, count-in bars and notes. Missing
-assets are flagged gracefully without stopping the current performance. Automatic next-song preparation and optional
-automatic or manual transitions are configured per setlist (`auto_advance`, `auto_transition_secs`).
-
-## Live backing tracks
-
-Stereo backing, multitrack stems, independent stem levels, click routed to headphones, separate audience/performer
-outputs where supported, guide vocals, count-in cues, tempo/key changes, loop sections, fades and emergency stop use the
-project's existing playback and export infrastructure.
-
-## Feedback management
-
-Conservative narrowband resonance monitoring detects a spectrum bin at least 8x the mean, keeps at most 4 adaptive
-notches with at most 9 dB attenuation, and ignores moving harmonic content. Manual notches, bypass and reset are
-available. The panel warns that guaranteed prevention is not claimed and never generates calibration noise.
-
-## Live lyrics
-
-Full-screen lyrics with previous/current/next lines, current line highlight, adjustable font size, high-contrast mode,
-manual and automatic scrolling, mirrored teleprompter mode, singer-specific colours, audience view and external
-display support.
-
-## Soundboard
-
-Two banks of 16 pads (expandable): custom audio file, name, colour, volume, one-shot / hold / toggle / loop, fade,
-keyboard shortcut, MIDI mapping and output assignment. Preload planning marks pads with files ready without blocking
-the audio callback. `1 2 3 4 Q W E R A S D F Z X C V` are the default pad keys.
-
-## Live multitrack recording
-
-Records microphone inputs, processed channels, backing tracks, master output and separate audience/monitor mixes using
-the existing disk recording infrastructure. Shows automatic session name, elapsed time, remaining storage estimate,
-disk-write warnings and a recoverable partial-file list; post-performance project creation follows the same sessions.
 
 ## Emergency controls
 
-Each emergency action saves the previous state once; Restore brings it back with smooth ramps so gain never jumps.
-Emergency mute stays at the top level of the panel.
+Four buttons stay at the top of the panel: **Mute microphones**, **Mute backing**, **Mute master**, and **Restore**.
+Each switch controls a shared gain stage inside the audio engine (`os_engine::live_safety`) with a smooth 5 ms ramp
+(well under 10 ms at 48 kHz), separate from project faders, sends, and automation:
 
-## Remote integration
+- **Mute microphones** fades monitored hardware inputs before they enter the mixer inserts; recording still captures the
+  dry input signal.
+- **Mute backing** fades backing pads, clips, and instruments before monitored microphones are mixed into the same
+  buses.
+- **Mute master** fades the main output and any configured extra hardware outputs.
+- **Restore** clears all three mutes and ramps the audio back up smoothly.
 
-AQUILA Remote devices need explicit grants. Actions map to permissions: setlist navigation, playback, microphone
-levels, mute, effects, soundboard, recording (all sensitive except view lyrics and setlist navigation where stated).
-The Live panel lists current grants and can add them explicitly.
+## Setlist & pads
+
+- **Add song…** picks a WAV backing track and appends it to the setlist; **Save setlist** and **Load setlist** read and
+  write `Setlists/live.aqlset` in the project data folder (`AQUILA-SETLIST 1`).
+- **Previous**, **Start**, and **Next** decode the selected song's backing WAV on a background thread (files up to
+  256 MiB) and start it on the audio engine (`Main` output). A missing or unreadable file reports an error and leaves the
+  currently playing backing track untouched.
+- Sixteen soundboard pads (bank 1) let you assign a WAV file (**Pad N · File…**), choose a trigger mode (**One shot**,
+  **Hold**, **Toggle**, or **Loop**), and route the pad to **Main** or a mixer insert (`Mixer · N`). **Hold** releases
+  when the mouse button is released; **Toggle** and **Loop** stop cleanly with a 3 ms fade when triggered again. **Stop**
+  stops the backing track; **Stop all** fades out backing and pads together.
+- Not in this build: opening full `.lmn` project files from a setlist, multitrack backing stems, click-track routing,
+  automatic setlist transitions, bank switching past 16 pads, per-pad volume/color/keyboard/MIDI editing, or live playing
+  indicators on individual pad tiles.
+
+## Microphones
+
+Every mixer insert (`Bus 1` through the last insert) can be controlled four at a time with **‹** / **›**:
+
+- **Input…**, **Output…**, and **Sends…** open the standard mixer routing popups.
+- **Arm**, recording point (**Ext** / **Track**), monitoring mode, **Mute**, **Solo**, and **Effects** bypass act
+  directly on that mixer insert.
+- **Trim**, **Pan**, and **Level** adjust preamp trim, pan, and fader level with `−` / `+` buttons.
+- Eight vocal processing toggles (**HP + EQ**, **Gate**, **Denoise**, **Compressor**, **De-esser**, **Tune**, **Reverb**,
+  **Delay**) insert or bypass the matching built-in effect (`ML EQ` with an 85 Hz low cut, `ML Gate`, `ML Denoise`,
+  `ML Limiter`, `ML De-Esser`, `ML Vocal Tune`, `ML Reverb`, `ML Delay`) with `−` / `+` wet-mix controls.
+- **Record** arms AQUILA's standard multitrack recorder (requires at least one armed track with an input or mixer pickup,
+  and Stack/Comp recording mode). **Stop** stops the transport. When writers finish, the status line reports
+  `Recorded WAV files in project: N`, counting only distinct new `.wav` files that exist on disk.
+
+## Feedback
+
+Manual resonance cuts on any microphone insert: choose a frequency between 80 Hz and 10000 Hz (`−1000` to `+1000` Hz),
+then press **Cut −6 dB** to insert a narrow `ML EQ` bell (0.1 octave wide, labeled `Live cut <Hz> Hz`). Limits: up to
+3 cuts per insert, spaced at least `f / 12` apart, refused while recording. **Bypass cuts** / **Enable cuts** and
+**Remove cuts** act only on Live cuts in one undo step, leaving other effects on the insert untouched.
+
+Automatic howl detection runs only in Karaoke's `os_session::live_voice`, not yet on Live's mixer inserts.
+
+## Lyrics
+
+Displays the current setlist entry's lyrics (current line highlighted with the next two lines below) and **Previous
+line** / **Next line** buttons. Mirrored teleprompter mode, font-size controls, automatic scrolling, and external
+audience windows are not wired in the Live panel.
+
+## Remote
+
+When **TOOLS ▸ Remote...** has a running server and Live is open, Remote switches to session-scoped Live mode: all
+`live.*` grants start off, normal transport grants cannot operate Live, and leaving Live clears every `live.*` grant and
+queued command. The **Remote** tab lets you cycle paired devices and toggle **Lyrics**, **Setlist**, **Playback**,
+**Mic levels**, **Mute** (`Mute microphones` only — Remote cannot restore mutes), **Effects**, **Pads**, and
+**Recording** per session. Remote microphone controls address inserts 1–4 only when an input is assigned to that insert.
+
+## What was not tested
+
+- Four real hardware microphones recorded simultaneously on a live audio interface.
+- Separate physical stage outputs (audience vs. performer mixes) and acoustic feedback behavior with live speakers.
+- Real mobile phone/tablet control over Wi-Fi on a stage network.
+- Automatic tests use synthetic engine audio and simulated capture buffers (`TEST_RECORDING`).

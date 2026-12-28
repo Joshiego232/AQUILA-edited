@@ -81,7 +81,7 @@ pub fn paint(ui: &mut Ui, s: &State, _f: &FrameInfo) {
     y += 34.0;
 
     // Pairing code, address and QR code.
-    let card = Rect::new(x, y, inner_w, 142.0);
+    let card = Rect::new(x, y, inner_w, 156.0);
     ui.c.fill_rect(card, t.window_body.shade(-0.22));
     ui.c.stroke_rrect(card, 0.0, 1.0, t.window_border);
     let text_w = inner_w - 172.0;
@@ -90,13 +90,13 @@ pub fn paint(ui: &mut Ui, s: &State, _f: &FrameInfo) {
     if let Some(server) = &r.server {
         let code = server.pairing_code();
         let secs = os_remote::pair_seconds_left(server);
-        ui.c.text(fnt(12.0), card.x + 14.0, card.y + 60.0, t.text_dim, "Pairing code (one use)");
-        ui.c.text(fnt(28.0).bold(), card.x + 150.0, card.y + 52.0, t.accent, &code);
-        ui.c.text_clip(fnt(12.0), card.x + 102.0, card.y + 60.0, text_w - 102.0, t.text_dim, &format!("valid for {}:{:02} · manual pairing: enter this code in the page", secs / 60, secs % 60));
+        ui.c.text(fnt(12.0), card.x + 14.0, card.y + 56.0, t.text_dim, "Pairing code (one use)");
+        ui.c.text(fnt(28.0).bold(), card.x + 14.0, card.y + 72.0, t.accent, &code);
+        ui.c.text_clip(fnt(12.0), card.x + 144.0, card.y + 82.0, text_w - 130.0, t.text_dim, &format!("valid for {}:{:02} · enter this code in the page", secs / 60, secs % 60));
         if let Some(qr) = os_remote::qr::encode(&rm::address(s)) {
-            let box_side = 122.0;
-            let bx = card.right() - box_side - 8.0;
-            let by = card.y + 10.0;
+            let box_side = 120.0;
+            let bx = card.right() - box_side - 10.0;
+            let by = card.y + 12.0;
             ui.c.fill_rect(Rect::new(bx, by, box_side, box_side), Color::rgb(0xffffff));
             let quiet = 4usize;
             let total = qr.size + quiet * 2;
@@ -111,14 +111,14 @@ pub fn paint(ui: &mut Ui, s: &State, _f: &FrameInfo) {
                     }
                 }
             }
-            ui.c.text_clip(fnt(10.0), bx, by + box_side + 2.0, box_side, t.text_dim, "Scan to open Remote");
+            ui.c.text_center(fnt(10.0), Rect::new(bx, by + box_side + 3.0, box_side, 14.0), t.text_dim, "Scan to open Remote");
         }
-        button(ui, Rect::new(card.x + 14.0, card.y + 100.0, 112.0, 24.0), "New code", Action::RemoteX(WebAct::Regenerate), false, "Regenerate the pairing code; the old code stops working");
-        button(ui, Rect::new(card.x + 134.0, card.y + 100.0, 110.0, 24.0), "Revoke all", Action::RemoteX(WebAct::RevokeAll), false, "Disconnect every remote device and make a new code");
+        button(ui, Rect::new(card.x + 14.0, card.y + 114.0, 112.0, 24.0), "New code", Action::RemoteX(WebAct::Regenerate), false, "Regenerate the pairing code; the old code stops working");
+        button(ui, Rect::new(card.x + 134.0, card.y + 114.0, 110.0, 24.0), "Revoke all", Action::RemoteX(WebAct::RevokeAll), false, "Disconnect every remote device and make a new code");
     } else {
         ui.c.text_clip(fnt(13.0), card.x + 14.0, card.y + 60.0, text_w, t.text_dim, "Turn Remote on to get an address, a QR code and a one-use pairing code for your phone, tablet or another computer.");
     }
-    y += 152.0;
+    y += 166.0;
 
     // Devices waiting for the owner's confirmation.
     if !r.pending.is_empty() {

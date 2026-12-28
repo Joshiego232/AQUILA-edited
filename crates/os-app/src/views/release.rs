@@ -172,7 +172,7 @@ pub fn paint(ui: &mut Ui, s: &State, _f: &FrameInfo) {
             let n = os_release::deliverables::DELIVERABLES.len();
             for (i, d) in os_release::deliverables::DELIVERABLES.iter().enumerate() {
                 let on = r.selected.iter().any(|x| x == d.id);
-                let w = ((content_w - 12.0) / 2.3).max(120.0);
+                let w = ((content_w - 12.0) / 2.0).max(120.0);
                 let col = i % 2;
                 let row_y = y + (i / 2) as f32 * 28.0;
                 button(ui, Rect::new(x + col as f32 * (w + 12.0), row_y, w, 24.0), &format!("{} {}", if on { "✓" } else { " " }, d.name), Action::Release(RelAct::ToggleDeliverable(i)), on, d.description);

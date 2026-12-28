@@ -70,10 +70,10 @@ pub fn act(app: &mut App, a: LAct) {
         LAct::Feedback(a) => crate::live_feedback::act(app,a),
         LAct::Pad(a) => crate::live_pads::act(app,a),
         LAct::Remote(a) => crate::live_remote::act(app,a),
-        LAct::MuteMaster => crate::live_safety::switch().mute_master(),
-        LAct::MuteMics => crate::live_safety::switch().mute_mics(),
-        LAct::MuteBacking => crate::live_safety::switch().mute_backing(),
-        LAct::Restore => crate::live_safety::switch().restore(),
+        LAct::MuteMaster => { crate::live_safety::switch().mute_master(); app.invalidate(); }
+        LAct::MuteMics => { crate::live_safety::switch().mute_mics(); app.invalidate(); }
+        LAct::MuteBacking => { crate::live_safety::switch().mute_backing(); app.invalidate(); }
+        LAct::Restore => { crate::live_safety::switch().restore(); app.invalidate(); }
         LAct::Next | LAct::Prev => {
             let current=app.state.live.current;
             let index=if a==LAct::Next {current.checked_add(1)} else {current.checked_sub(1)};
@@ -110,5 +110,71 @@ mod tests {
         act(&mut app, LAct::Next); assert_eq!(app.state.live.current, 0);
         act(&mut app, LAct::LyricNext); assert_eq!(app.state.live.lyric_line, 0);
         act(&mut app, LAct::Close); assert!(!app.state.live.open);
+    }
+
+    #[test] fn expansion_panel_shots() {
+        let Ok(dir) = std::env::var("AQUILA_SHOTS") else { return };
+        std::fs::create_dir_all(&dir).unwrap();
+        let save = |c: &os_ui::Canvas, name: &str| {
+            c.pixmap.save_png(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
+        };
+        for (w, h) in [(1440u32, 900u32), (1024, 640)] {
+            let mut app = App::new(None);
+            *app.state.project = crate::app::test_project();
+            app.set_design(os_theme::design::Design::Lemon, false);
+            app.state.selected_mixer = 1;
+            app.state.mixer.recording.inputs.insert(1, crate::capture::Input {
+                device: "Studio Interface".into(), asio: false, first: 0, stereo: false,
+            });
+            app.state.live.setlist.songs.push(Song {
+                title: "Opening song".into(),
+                duration_secs: 215.0,
+                lyrics: vec!["First line on stage".into(), "Second line waiting".into(), "Third line after".into()],
+                ..Default::default()
+            });
+            let mut c = os_ui::Canvas::new(w, h, 1.0).unwrap();
+            let tag = format!("{w}x{h}");
+
+            // Memory
+            app.state.memory.open = true;
+            app.paint(&mut c, None); save(&c, &format!("memory-{tag}"));
+            app.state.memory.open = false;
+
+            // Remote (panel off and on with real pairing server on loopback)
+            app.state.remote.open = true;
+            if let Ok(srv) = os_remote::start("127.0.0.1", 0) {
+                app.state.remote.port = srv.port();
+                app.state.remote.interfaces = vec!["127.0.0.1".into()];
+                app.state.remote.selected = 0;
+                app.state.remote.server = Some(srv);
+            }
+            app.paint(&mut c, None); save(&c, &format!("remote-{tag}"));
+            app.state.remote.server = None;
+            app.state.remote.open = false;
+
+            // Release (Overview, Deliverables, Metadata)
+            app.state.release.open = true;
+            for (tab, label) in [(0, "overview"), (3, "deliverables"), (4, "metadata"), (7, "package")] {
+                app.state.release.tab = tab;
+                app.paint(&mut c, None); save(&c, &format!("release-{label}-{tag}"));
+            }
+            app.state.release.open = false;
+
+            // Vocal Studio (Workspace, Smart Comp, Presets)
+            app.state.vocal_studio.open = true;
+            for (tab, label) in [(0, "workspace"), (1, "smartcomp"), (8, "presets")] {
+                app.state.vocal_studio.tab = tab;
+                app.paint(&mut c, None); save(&c, &format!("vocal-{label}-{tag}"));
+            }
+            app.state.vocal_studio.open = false;
+
+            // Live (all 5 tabs)
+            app.state.live.open = true;
+            for (page, label) in [(0, "pads"), (1, "mics"), (2, "feedback"), (3, "lyrics"), (4, "remote")] {
+                app.state.live.page = page;
+                app.paint(&mut c, None); save(&c, &format!("live-{label}-{tag}"));
+            }
+            app.state.live.open = false;
+        }
     }
 }

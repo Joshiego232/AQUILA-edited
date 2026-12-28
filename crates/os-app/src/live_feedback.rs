@@ -42,6 +42,7 @@ fn apply(app: &mut App, a: FeedbackAct) -> Result<(), String> {
     if mixer::locked(s, track) { return Err(mixer::LOCK_MESSAGE.into()) }
     let slots = filters(s, track);
     if let FeedbackAct::Cut(hz) = a {
+        if app.audio_rec.is_some() { return Err("Stop recording before inserting effects".into()); }
         if !(80..=10000).contains(&hz) { return Err("Choose 80–10000 Hz".into()) }
         if slots.len() >= LIMIT { return Err("Three cuts per microphone".into()) }
         if slots.iter().any(|&(_, f, _)| hz.abs_diff(f) < f / 12) {

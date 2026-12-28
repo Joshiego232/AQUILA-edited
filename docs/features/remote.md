@@ -8,7 +8,7 @@ made for a vocalist inside a booth who needs transport, recording and their lyri
 1. Connect the phone or tablet to the same local network as the computer.
 2. Open **TOOLS ▸ Remote...** in AQUILA.
 3. Choose the local network interface (the loopback address is only for the same computer).
-4. Press **Remote: off** to turn it on. The panel shows the address and a six-digit pairing code.
+4. Press **Remote: off** to turn it on. The panel shows the address, a QR code, and a six-digit pairing code.
 
 Remote is **off by default**. No port is opened until you turn it on.
 
@@ -35,9 +35,12 @@ code for the next one.
 - **Transport:** Play, Pause, Stop, Record, Return to beginning, previous/next marker, Loop, Count-in, Metronome, tempo
   setting, current time, bars and beats, BPM and the project name. State updates automatically and reconnects if the
   connection drops.
-- **Recording:** a large Record button, armed track selector, input meter with peak and clipping, input monitoring,
-  take number, keep take, record again (previous takes stay unless you undo them), undo last take, pre-roll and
-  punch in/out controls.
+- **Recording:** a large Record button, armed track selector, input monitoring/punch controls, and take actions. Input
+  level (`level`), peak dB (`peak_db`), clipping (`clipping`), `monitor`, `punch_out`, and take label (`take`) are not
+  yet wired from the live audio engine in the snapshot (they report default values `0.0`, `-60.0`, `false`, `"--"`).
+- **Live:** when **TOOLS ▸ Live...** is open, Remote switches to Live mode. Normal grants cannot operate Live; each
+  device starts with no `live.*` grants until the owner toggles them in the Live panel's **Remote** tab. Leaving Live
+  clears all `live.*` grants and queued commands.
 - **Mixer:** channel strips with volume, pan, mute, solo, record arm, selection and master level; metering and state stay
   in sync with the desktop.
 - **Vocals:** the native vocal controls that exist on the selected strip: pitch correction, key and scale information,

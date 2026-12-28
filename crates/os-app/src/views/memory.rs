@@ -63,7 +63,8 @@ pub fn paint(ui: &mut Ui, s: &State, _f: &FrameInfo) {
     } else {
         format!("When enabled it will use about {estimate} for {} s at {rate} Hz.", mem::seconds())
     };
-    ui.c.text_clip(fnt(12.0), x + (if on { 164.0 } else { 148.0 }), y + 5.0, inner_w - 150.0, if m.microphone_open() { t.glyph } else { t.text_dim }, &status);
+    let status_x = if on { 164.0 } else { 148.0 };
+    ui.c.text_clip(fnt(12.0), x + status_x, y + 5.0, inner_w - status_x, if m.microphone_open() { t.glyph } else { t.text_dim }, &status);
     y += 36.0;
     if m.microphone_open() || m.mic_error.is_some() || m.mic_shared {
         ui.c.fill_circle(x + 10.0, y + 7.0, 4.0, if m.microphone_open() { t.record } else { t.text_dim });

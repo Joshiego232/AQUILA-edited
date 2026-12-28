@@ -12191,7 +12191,6 @@ impl App {
 
     /// End the drag first, then synchronize hit testing with the visible cursor.
     pub(crate) fn mouse_up_at(&mut self, anchor: Option<(f32, f32)>) {
-        if self.state.live.open { crate::live_pads::release(self); }
         self.mouse_up();
         if let Some((x, y)) = anchor {
             self.mouse_move(x, y);
@@ -12299,6 +12298,7 @@ impl App {
         }
     }
     pub fn mouse_up(&mut self) {
+        if self.state.live.open { crate::live_pads::release(self); }
         if self.routing.is_some(){self.routing_release();return;}
         if matches!(self.drag, Some(Drag::MidiWarp { .. })) {
             self.drag = None;

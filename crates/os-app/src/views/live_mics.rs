@@ -27,14 +27,15 @@ pub fn paint(ui: &mut Ui, s: &State, x: f32, y: f32, w: f32) {
     button(9,0,12,1,"›",false,Select(tracks[(base+4).min(tracks.len()-1)]));
     button(10,0,12,1,"Record",s.rec.audio,Record);
     button(11,0,12,1,"Stop",false,Stop);
-    button(0,1,8,1,"Input…",false,Input(t));
-    button(1,1,8,1,"Output…",m.hardware_output.is_some(),Output(t));
-    button(2,1,8,1,"Arm",armed,Arm(t));
-    button(3,1,8,1,m.recording.point.short(),false,Point(t));
-    button(4,1,8,1,m.recording.monitor.label(),m.recording.monitor.audible(armed),Monitor(t));
-    button(5,1,8,1,"Mute",!m.enabled,Mute(t));
-    button(6,1,8,1,"Solo",mixer::soloed(s,t),Solo(t));
-    button(7,1,8,1,"Effects",m.slots_enabled && !s.mixer.all_fx_bypassed,Fx(t));
+    button(0,1,9,1,"Input…",false,Input(t));
+    button(1,1,9,1,"Output…",m.hardware_output.is_some(),Output(t));
+    button(2,1,9,1,"Sends…",m.routes.iter().any(|&r| r != 0),Sends(t));
+    button(3,1,9,1,"Arm",armed,Arm(t));
+    button(4,1,9,1,m.recording.point.short(),false,Point(t));
+    button(5,1,9,1,m.recording.monitor.label(),m.recording.monitor.audible(armed),Monitor(t));
+    button(6,1,9,1,"Mute",!m.enabled,Mute(t));
+    button(7,1,9,1,"Solo",mixer::soloed(s,t),Solo(t));
+    button(8,1,9,1,"Effects",m.slots_enabled && !s.mixer.all_fx_bypassed,Fx(t));
     let trim = if m.console_capture.is_some() { crate::knobs::KnobId::ConsolePreamp(t) } else { crate::knobs::KnobId::StandardPreamp(t) };
     for (col,label,down,up) in [
         (0,format!("Trim {:+.1} dB",(s.knob(trim)-0.5)*48.),Trim(t,-1),Trim(t,1)),
