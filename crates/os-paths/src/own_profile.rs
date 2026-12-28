@@ -37,10 +37,13 @@ pub(super) fn adopt(root: &Path) -> io::Result<()> { adopt_up_to(root, MOST) }
 
 fn adopt_up_to(root: &Path, most: u64) -> io::Result<()> {
     let (own, shared) = (root.join(APP_NAME), root.join(SHARED));
-    if own.exists() || !ours(&shared) || weight(&shared, most)? >= most { return Ok(()); }
+    if own.exists() || !ours(&shared) { return Ok(()); }
     let lock = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(root.join(LOCK))?;
     lock.lock()?;
-    let done = if own.exists() { Ok(()) } else { copy_beside(root, &shared, &own) };
+    // One start at a time from here on, also to count: what another had just taken up would be missing or refused.
+    let done = if own.exists() { Ok(()) } else {
+        weight(&shared, most).and_then(|weight| if weight >= most { Ok(()) } else { copy_beside(root, &shared, &own) })
+    };
     let _ = fs::remove_file(root.join(LOCK));
     done
 }
@@ -96,7 +99,10 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-fn linked(path: &Path) -> Option<PathBuf> { junction::get_target(path).ok() }
+fn linked(path: &Path) -> Option<PathBuf> {
+    // `get_target` opens what it is asked about for itself alone: nobody else can read an ordinary folder meanwhile.
+    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()).then(|| junction::get_target(path).ok())?
+}
 #[cfg(windows)]
 fn link(target: &Path, at: &Path) -> io::Result<()> { junction::create(target, at) }
 #[cfg(unix)]
