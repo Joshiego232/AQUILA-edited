@@ -1740,7 +1740,7 @@ impl App {
                     *text = fl::set_key(text, VERSION_KEY, "1");
                     self.theme_store();
                 } else if let Some(dir) = crate::app::theme_dir() {
-                    let _ = std::fs::remove_file(dir.join("current.flstheme"));
+                    let _ = std::fs::remove_file(dir.join(crate::app::KEPT_THEME));
                 }
             }
             self.state.message = Some("Theme changes applied".into());

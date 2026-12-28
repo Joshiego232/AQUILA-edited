@@ -282,7 +282,7 @@ impl App {
         }
     }
 
-    /// Applies a theme state: the window, the skin and theme tiles, and `current.flstheme` (removed for none).
+    /// Applies a theme state: the window, the skin and theme tiles, and `aquila.flstheme` (removed for none).
     pub(crate) fn theme_restore(&mut self, s: Snap) {
         let previous_design = self.design();
         self.theme = self.state.settings.advanced_theme.as_ref().and_then(|edit| edit.original_for(&s))
@@ -304,10 +304,10 @@ impl App {
             match &s.text {
                 Some(t) => {
                     let _ = std::fs::create_dir_all(&d);
-                    let _ = std::fs::write(d.join("current.flstheme"), t);
+                    let _ = std::fs::write(d.join(crate::app::KEPT_THEME), t);
                 }
                 None => {
-                    let _ = std::fs::remove_file(d.join("current.flstheme"));
+                    let _ = std::fs::remove_file(d.join(crate::app::KEPT_THEME));
                 }
             }
         }

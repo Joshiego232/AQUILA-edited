@@ -2805,6 +2805,10 @@ pub fn run() {
     std::thread::spawn(linux_launcher::refresh);
     let start = path.is_none();
     splash::step(&splash, splash::SETTINGS, if start { "Reading settings" } else { "Opening project" });
+    // Before the look is read, and before this start's report takes the place of the last one's.
+    if let Some(dir) = os_paths::user_dir() {
+        app::own_look(&dir);
+    }
     let mut app = App::new(None);
     app.load_attempt_path = os_paths::user_file(loading::OpenAttempt::FILE_NAME);
     if let Some(path) = path {

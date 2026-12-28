@@ -26,6 +26,8 @@ const STORES: &[&str] = &[
     "browser_folders.txt",
     "cables.txt",
     "cpu_panel.txt",
+    "aquila.flstheme",
+    "aquila-design.txt",
     "current.flstheme",
     "design.txt",
     "groups.txt",

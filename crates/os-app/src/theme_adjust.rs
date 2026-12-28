@@ -8,7 +8,7 @@
 //! a theme, `os_theme::design::default_text`), so they colour either skin like any theme. A knob is dragged up / down or stepped by the wheel; a middle click
 //! restores the value of the theme as it was chosen (`State::theme_base`). A colour circle opens a colour picker under
 //! it: a saturation / brightness square, a hue strip, the old and new colours and Revert. Steps, Meters and Waves hold
-//! several colours, picked one at a time from a row of chips. The file in the user folder (`current.flstheme`) is
+//! several colours, picked one at a time from a row of chips. The file in the user folder (`aquila.flstheme`) is
 //! written when a drag ends, on each wheel notch and on each picker change.
 // spec: ui/theme-presets.md §C
 
@@ -442,12 +442,12 @@ impl App {
         self.invalidate();
     }
 
-    /// Keeps the applied theme for the next start (`current.flstheme` in the user folder).
+    /// Keeps the applied theme for the next start (`aquila.flstheme` in the user folder).
     pub(crate) fn theme_store(&self) {
         if self.state.settings.advanced_theme.is_some() { return; }
         if let (Some(d), Some(text)) = (crate::app::theme_dir(), &self.state.fl_text) {
             let _ = std::fs::create_dir_all(&d);
-            let _ = std::fs::write(d.join("current.flstheme"), text);
+            let _ = std::fs::write(d.join(crate::app::KEPT_THEME), text);
         }
     }
 
@@ -771,7 +771,7 @@ impl App {
             Some(_) => self.theme_store(),
             None => {
                 if let Some(d) = crate::app::theme_dir() {
-                    let _ = std::fs::remove_file(d.join("current.flstheme"));
+                    let _ = std::fs::remove_file(d.join(crate::app::KEPT_THEME));
                 }
             }
         }

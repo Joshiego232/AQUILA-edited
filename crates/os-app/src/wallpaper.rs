@@ -11,7 +11,7 @@
 // version line are left out over it. PNG and JPEG files are read; another format, or a file that is missing or does not
 // decode, leaves the plain colour. A relative name is the theme file's folder's: a theme taken in from a file (Load
 // theme..., a drop, the user's `themes` folder) has its names made absolute against that file's folder, since the
-// applied theme is kept as `current.flstheme` in the user folder; a name still relative there is that folder's.
+// applied theme is kept as `aquila.flstheme` in the user folder; a name still relative there is that folder's.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -189,7 +189,7 @@ pub fn paint(ui: &mut Ui, work: Rect) -> bool {
     HELD.with(|held| {
         let mut held = held.borrow_mut();
         if held.as_ref().is_none_or(|h| h.name != name) {
-            // Read once per name (a name still relative is the user folder's, where `current.flstheme` is).
+            // Read once per name (a name still relative is the user folder's, where `aquila.flstheme` is).
             let image = read(&resolve(name, crate::app::theme_dir().as_deref()));
             *held = Some(Held { bounds: (0,0), name: name.to_string(), image, scaled: None, grade: None });
         }

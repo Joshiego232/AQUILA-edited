@@ -107,8 +107,24 @@ const KEY: &str = "appearance_fl_studio_2005";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Featured { Standard, Vintage, Neon, Graphite, MlSmooth, MlClear, FlAero }
 
+/// The look chosen in AQUILA. The keys above are ML Studio's, whose settings may lie in the same file.
+const LOOK_KEY: &str = "aquila_look";
+
 impl Featured {
+    const NAMES: [(Self, &str); 7] = [
+        (Self::Standard, "standard"), (Self::Vintage, "2005"), (Self::Neon, "3036"), (Self::Graphite, "graphite"),
+        (Self::MlSmooth, "smooth"), (Self::MlClear, "clear"), (Self::FlAero, "aero"),
+    ];
+
+    /// Whether a look was kept for AQUILA itself.
+    pub fn kept() -> bool {
+        crate::settings_file::get(LOOK_KEY).is_some_and(|look| !look.is_empty())
+    }
+
     pub fn load() -> Self {
+        if let Some(name) = crate::settings_file::get(LOOK_KEY).filter(|look| !look.is_empty()) {
+            return Self::NAMES.iter().find(|look| look.1 == name).map_or(Self::Standard, |look| look.0);
+        }
         crate::settings_file::read(|s| {
             if s.get(KEY) == Some("1") { Self::Vintage }
             else if s.get(NEON_KEY) == Some("1") { Self::Neon }
@@ -121,19 +137,48 @@ impl Featured {
     }
 
     pub fn store(self) {
-        let options = [(KEY, Self::Vintage), (NEON_KEY, Self::Neon), (GRAPHITE_KEY, Self::Graphite), (SMOOTH_KEY, Self::MlSmooth), (CLEAR_KEY, Self::MlClear), (AERO_KEY, Self::FlAero)];
-        crate::settings_file::write_all(&options.map(|(key, value)| {
-            (key.into(), if self == value { "1".into() } else { "0".into() })
-        }));
+        let name = Self::NAMES.iter().find(|look| look.0 == self).map_or("standard", |look| look.1);
+        crate::settings_file::write(LOOK_KEY, name);
     }
 }
 
 pub fn enabled() -> bool {
-    crate::settings_file::flag(KEY, false)
+    Featured::load() == Featured::Vintage
 }
 
+#[cfg(test)]
 pub fn set_enabled(on: bool) {
-    crate::settings_file::set_flag(KEY, on);
+    if on { Featured::Vintage } else { Featured::Standard }.store();
+}
+
+/// In a folder that ML Studio used last, AQUILA looks like itself, and ML Studio's look stays as it is. Who used AQUILA
+/// there last keeps what it looked like, and from then on neither changes the other's.
+#[cfg(test)]
+#[test]
+fn aquila_has_a_look_of_its_own() {
+    let start = |program: Option<&str>| {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| dir.path().join(name);
+        std::fs::write(file("current.flstheme"), "Theirs=1").unwrap();
+        std::fs::write(file("design.txt"), "citrus").unwrap();
+        if let Some(program) = program { std::fs::write(file("startup-report.txt"), format!("executable=Ok({program:?})\narguments=[]\n")).unwrap(); }
+        crate::settings_file::write_all(&[(LOOK_KEY.into(), String::new()), (CLEAR_KEY.into(), "1".into())]);
+        crate::app::own_look(dir.path());
+        assert_eq!(std::fs::read_to_string(file("current.flstheme")).unwrap(), "Theirs=1");
+        assert_eq!(crate::settings_file::get(CLEAR_KEY).as_deref(), Some("1"), "ML Studio's own choice");
+        let first = (Featured::load(), file(crate::app::KEPT_THEME).exists());
+        // Chosen here, it stays, whatever the other program does.
+        Featured::Neon.store();
+        crate::settings_file::set_flag(AERO_KEY, true);
+        crate::app::own_look(dir.path());
+        assert_eq!(Featured::load(), Featured::Neon);
+        crate::settings_file::set_flag(AERO_KEY, false);
+        first
+    };
+    let own = (Featured::Standard, false);
+    assert_eq!([start(None), start(Some("C:\\Programs\\ML Studio\\lemonstudio.exe"))], [own, own]);
+    assert_eq!(start(Some("/Applications/AQUILA.app/Contents/MacOS/lemonstudio")), (Featured::MlClear, true));
+    assert_eq!(start(Some("C:\\AQUILA-2026.12.27.1-windows-x86_64\\AQUILA.exe")), (Featured::MlClear, true));
 }
 
 /// A scrolling text line advances in whole logical pixels and pauses at the start.

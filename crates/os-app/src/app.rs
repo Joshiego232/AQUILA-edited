@@ -7829,7 +7829,7 @@ impl App {
     }
 
     /// Load a theme: a `.flstheme` (spec ui/flstheme.md) or an AQUILA `theme.txt`. A `.flstheme` is also
-    /// remembered as `current.flstheme` in the user folder so the next start uses it.
+    /// remembered as `aquila.flstheme` in the user folder so the next start uses it.
     pub fn load_theme_file(&mut self, path: &std::path::Path) {
         self.load_theme_file_ex(path, true)
     }
@@ -7874,7 +7874,7 @@ impl App {
                 // Kept as the text taken in: its picture names made absolute.
                 if remember && fl && let (Some(d), Some(text)) = (os_paths::user_dir(), &self.state.fl_text) {
                     let _ = std::fs::create_dir_all(&d);
-                    let keep = d.join("current.flstheme");
+                    let keep = d.join(crate::app::KEPT_THEME);
                     if keep.as_path() != path {
                         let _ = std::fs::write(keep, text);
                     }
@@ -7917,7 +7917,7 @@ impl App {
     }
 
     /// Switch to skin `d`, keeping the applied theme (a `.flstheme` colours either skin; with none, Citrus may load the
-    /// saved `theme.txt`). `remember` = keep the choice for the next start (`design.txt` in the user folder).
+    /// saved `theme.txt`). `remember` = keep the choice for the next start (`KEPT_DESIGN` in the user folder).
     pub fn set_design(&mut self, d: Design, remember: bool) {
         self.theme = match &self.state.fl_text {
             Some(text) => skin_theme(d, &self.theme.name.clone(), Some(text)),
@@ -7933,7 +7933,7 @@ impl App {
     }
 
     /// Theme ▸ Options: flips "Audio and automation clips use note colors" (`OverrideClips`) in the applied theme, the
-    /// stock Dark theme's text when no `.flstheme` is applied, and keeps it as `current.flstheme` for the next start
+    /// stock Dark theme's text when no `.flstheme` is applied, and keeps it as `aquila.flstheme` for the next start
     /// (spec: ui/settings-choices.md "Light mode and clip note colours").
     pub(crate) fn toggle_theme_option(&mut self, label: &str) {
         self.theme_mark(crate::theme_library::Step::Other);
@@ -7945,7 +7945,7 @@ impl App {
         os_theme::set_current(self.state.featured_palette().unwrap_or(&self.theme.colors));
         if self.state.settings.advanced_theme.is_none() && let Some(d) = theme_dir() {
             let _ = std::fs::create_dir_all(&d);
-            let _ = std::fs::write(d.join("current.flstheme"), &text);
+            let _ = std::fs::write(d.join(crate::app::KEPT_THEME), &text);
         }
         self.state.fl_text = Some(text);
         self.sync_preset();
@@ -8848,7 +8848,7 @@ impl App {
                 self.theme = design_theme(self.design(), false);
                 os_theme::set_current(self.state.featured_palette().unwrap_or(&self.theme.colors));
                 if self.state.settings.advanced_theme.is_none() && let Some(d) = theme_dir() {
-                    let _ = std::fs::remove_file(d.join("current.flstheme"));
+                    let _ = std::fs::remove_file(d.join(crate::app::KEPT_THEME));
                 }
                 self.state.fl_text = None;
                 self.state.theme_base = None;
@@ -8867,7 +8867,7 @@ impl App {
                     // Remembered like an imported theme (loaded at the next start).
                     if self.state.settings.advanced_theme.is_none() && let Some(d) = theme_dir() {
                         let _ = std::fs::create_dir_all(&d);
-                        let _ = std::fs::write(d.join("current.flstheme"), &text);
+                        let _ = std::fs::write(d.join(crate::app::KEPT_THEME), &text);
                     }
                     self.sync_preset();
                     self.state.message = Some(format!("Theme: {name}"));
@@ -17828,7 +17828,7 @@ pub fn theme_from_file(path: &std::path::Path) -> Result<Theme, String> {
 }
 
 /// The theme: the saved design's (spec: ui/lemon-design.md); for Classic `theme.txt` in the user folder
-/// (`os_paths::user_dir`), else the last imported `current.flstheme`, else the default.
+/// (`os_paths::user_dir`), else the last imported `aquila.flstheme`, else the default.
 fn load_theme() -> Theme {
     let t = design_theme(saved_design(), true);
     use crate::vintage::Featured;
@@ -17856,12 +17856,35 @@ pub fn move_old_settings() {
     }
 }
 
-/// The design named in `design.txt` in the user folder; Lemon when there is none. Tests always use Classic.
+/// The theme and the design that AQUILA keeps for its next start, in the user folder. ML Studio and Lemon Studio keep
+/// theirs in `current.flstheme` and `design.txt`, and the folder may be the same one.
+pub(crate) const KEPT_THEME: &str = "aquila.flstheme";
+const KEPT_DESIGN: &str = "aquila-design.txt";
+
+/// Once, at start: the look is AQUILA's own from then on. In a folder that another program used, it came up looking like
+/// that program, and was taken for it. Who used AQUILA here last keeps what it looked like; else it begins with its own
+/// look, and what the other program shows stays as it is.
+pub(crate) fn own_look(dir: &std::path::Path) {
+    use crate::vintage::Featured;
+    if Featured::kept() { return; }
+    let last = std::fs::read_to_string(dir.join("startup-report.txt")).unwrap_or_default();
+    let ours = last.lines().find_map(|line| line.strip_prefix("executable=")).is_some_and(|program| program.to_ascii_lowercase().contains("aquila"));
+    if ours {
+        for (from, to) in [("current.flstheme", KEPT_THEME), ("design.txt", KEPT_DESIGN)] {
+            let _ = std::fs::copy(dir.join(from), dir.join(to));
+        }
+        Featured::load().store();
+    } else {
+        Featured::Standard.store();
+    }
+}
+
+/// The design named in `KEPT_DESIGN` in the user folder; Lemon when there is none. Tests always use Classic.
 pub fn saved_design() -> Design {
     if cfg!(test) {
         return Design::Citrus;
     }
-    os_paths::user_file("design.txt")
+    os_paths::user_file(KEPT_DESIGN)
         .and_then(|f| std::fs::read_to_string(f).ok())
         .and_then(|t| Design::parse(&t))
         .unwrap_or(Design::Lemon)
@@ -17873,12 +17896,12 @@ pub(crate) fn save_design(d: Design) {
     }
     if let Some(dir) = os_paths::user_dir() {
         let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(dir.join("design.txt"), d.key());
+        let _ = std::fs::write(dir.join(KEPT_DESIGN), d.key());
     }
 }
 
 /// The theme of skin `d` (`saved` = coloured by the saved theme files, else the skin's own colours): Lemon takes the
-/// saved `current.flstheme`; Citrus `theme.txt` (AQUILA's token file, Citrus only), else `current.flstheme`.
+/// saved `aquila.flstheme`; Citrus `theme.txt` (AQUILA's token file, Citrus only), else `aquila.flstheme`.
 pub fn design_theme(d: Design, saved: bool) -> Theme {
     match d {
         Design::Lemon => skin_theme(d, d.name(), saved.then(saved_fl_text).flatten().as_deref()),
@@ -17893,15 +17916,15 @@ pub fn skin_theme(d: Design, name: &str, fl: Option<&str>) -> Theme {
     Theme::new(name, os_theme::design::palette(d, th.as_ref()), os_theme::Adjust::default())
 }
 
-/// The text of the `current.flstheme` the Classic design loads at start (`load_theme_inner`; `None` when `theme.txt`
+/// The text of the `aquila.flstheme` the Classic design loads at start (`load_theme_inner`; `None` when `theme.txt`
 /// comes first, or there is none). Tests have none.
 fn saved_fl_text() -> Option<String> {
     let dir = theme_dir()?;
-    let text = std::fs::read(dir.join("current.flstheme")).ok().map(|b| String::from_utf8_lossy(&b).into_owned())?;
+    let text = std::fs::read(dir.join(crate::app::KEPT_THEME)).ok().map(|b| String::from_utf8_lossy(&b).into_owned())?;
     (!dir.join("theme.txt").exists() || crate::advanced_theme::is_editor_theme(&text)).then_some(text)
 }
 
-/// The folder `current.flstheme` is kept in: the user folder; in tests this thread's folder, none unless one is set
+/// The folder `aquila.flstheme` is kept in: the user folder; in tests this thread's folder, none unless one is set
 /// (`THEME_DIR`).
 pub(crate) fn theme_dir() -> Option<PathBuf> {
     #[cfg(test)]
@@ -17924,7 +17947,7 @@ fn load_theme_inner() -> Theme {
     if let Some(text) = saved_fl_text().filter(|t| crate::advanced_theme::is_editor_theme(t)) {
         return skin_theme(Design::Citrus, "Current theme", Some(&text));
     }
-    for f in ["theme.txt", "current.flstheme"] {
+    for f in ["theme.txt", crate::app::KEPT_THEME] {
         let p = dir.join(f);
         if p.exists() {
             match theme_from_file(&p) {
@@ -22376,7 +22399,7 @@ mod tests {
         frame(&mut app, &mut canvas, None);
         assert!(app.mixer_skin.active());
         assert!(app.mixer_skin.has_art(Part::Meter));
-        assert!(!dir.join("current.flstheme").exists(), "preview is not saved");
+        assert!(!dir.join(crate::app::KEPT_THEME).exists(), "preview is not saved");
         act(&mut app, MixerHit::Reset);
         frame(&mut app, &mut canvas, None);
         assert!(app.mixer_skin.inherited(Part::Meter));
@@ -22409,7 +22432,7 @@ mod tests {
             assert!(reopened.mixer_skin.has_art(part), "art travels in the theme");
             assert_eq!(reopened.mixer_skin.style(part), 2);
         }
-        for file in [exported, dir.join("current.flstheme")] {
+        for file in [exported, dir.join(crate::app::KEPT_THEME)] {
             let _ = std::fs::remove_file(file);
         }
         let _ = std::fs::remove_dir(&dir);
@@ -22551,7 +22574,7 @@ mod tests {
             lib::wait(&mut receiver);
             assert_eq!(receiver.theme.colors.accent,Color::rgb(0x19ab83));
             assert!(receiver.state.featured_palette().is_none());
-            assert_eq!(std::fs::read_to_string(b.join("current.flstheme")).unwrap(), receiver.state.fl_text.as_deref().unwrap());
+            assert_eq!(std::fs::read_to_string(b.join(crate::app::KEPT_THEME)).unwrap(), receiver.state.fl_text.as_deref().unwrap());
             assert_eq!(std::fs::read_to_string(&original).unwrap(),"Hue=45\n");
             let saved=b.join("themes").join(format!("{name} (2).flstheme"));
             assert!(!std::fs::read_to_string(&saved).unwrap().contains("local-only"));
@@ -23110,7 +23133,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lemon-theme-editor-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         THEME_DIR.with(|d| *d.borrow_mut() = Some(dir.clone()));
-        let saved = dir.join("current.flstheme");
+        let saved = dir.join(crate::app::KEPT_THEME);
         let mut app = App::new(None);
         app.open_settings(THEME);
         let original = app.theme.clone();
@@ -23294,7 +23317,7 @@ mod tests {
 
     /// Theme ▸ Options (spec: ui/settings-choices.md "Light mode and clip note colours"): the clip note colours check
     /// shows the applied theme's value (the stock Dark theme's when none is applied); a click flips it in that theme,
-    /// keeps it as `current.flstheme` rewriting only its own key, and leaves the palette alone. There is no Light mode
+    /// keeps it as `aquila.flstheme` rewriting only its own key, and leaves the palette alone. There is no Light mode
     /// check (removed 2026-10-18). A temp user folder, never the real one.
     #[test]
     fn theme_options_toggle_the_applied_theme() {
@@ -23303,7 +23326,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lemon-theme-options-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         THEME_DIR.with(|d| *d.borrow_mut() = Some(dir.clone()));
-        let saved = || std::fs::read_to_string(dir.join("current.flstheme")).unwrap_or_default();
+        let saved = || std::fs::read_to_string(dir.join(crate::app::KEPT_THEME)).unwrap_or_default();
         let checks = |app: &App| -> Vec<(&'static str, bool)> {
             let rows = views::settings::page(THEME, &app.state).into_iter().flat_map(|g| g.rows);
             rows.filter_map(|r| match r {
@@ -23377,7 +23400,7 @@ mod tests {
         let (name, text) = PRESETS[2];
         app.settings_act(SAct::Preset(4));
         assert_eq!(app.theme.colors, os_theme::design::palette(Design::Citrus, Some(&FlTheme::parse(text))));
-        assert_eq!(std::fs::read_to_string(dir.join("current.flstheme")).unwrap(), text);
+        assert_eq!(std::fs::read_to_string(dir.join(crate::app::KEPT_THEME)).unwrap(), text);
         app.settings_act(SAct::Skin(0));
         assert_eq!(app.design(), Design::Lemon);
         assert_eq!(app.theme.colors, os_theme::design::palette(Design::Lemon, Some(&FlTheme::parse(text))));
@@ -23402,7 +23425,7 @@ mod tests {
         // Reset: no theme, the skin's own colours; the theme file is dropped and the skin's own tile is framed.
         app.settings_act(SAct::Button("Reset"));
         assert_eq!(app.theme.colors, lemon_own);
-        assert!(app.state.fl_text.is_none() && !dir.join("current.flstheme").exists());
+        assert!(app.state.fl_text.is_none() && !dir.join(crate::app::KEPT_THEME).exists());
         assert_eq!(app.state.settings.preset, 0);
         app.settings_act(SAct::Skin(1));
         assert_eq!((&app.theme.colors, app.state.settings.preset), (&Palette::default(), 1));
@@ -23528,7 +23551,7 @@ mod tests {
         app.key(&z, true, false);
         assert_eq!(app.state.settings.preset, 2);
         app.key(&z, true, false);
-        assert!(app.state.fl_text.is_none() && !dir.join("current.flstheme").exists());
+        assert!(app.state.fl_text.is_none() && !dir.join(crate::app::KEPT_THEME).exists());
         assert_eq!(app.theme.colors, none, "the skin's own colours");
         app.shift = true;
         app.key(&z, true, false);
@@ -23537,7 +23560,7 @@ mod tests {
         app.key(&Key::Character("y".into()), true, false);
         app.key(&Key::Character("y".into()), true, false);
         assert_eq!(app.state.fl_text, wheeled);
-        assert_eq!(std::fs::read_to_string(dir.join("current.flstheme")).ok(), wheeled, "kept");
+        assert_eq!(std::fs::read_to_string(dir.join(crate::app::KEPT_THEME)).ok(), wheeled, "kept");
         // A new change empties the redo list.
         app.key(&z, true, false);
         app.settings_act(SAct::Preset(7));
@@ -23744,7 +23767,7 @@ mod tests {
         assert_eq!(app.theme.colors, os_theme::design::palette(app.design(), Some(&app.state.fl_theme())), "live");
         assert_eq!(app.state.settings.preset, 2, "the tile it came from stays framed");
         app.mouse_up();
-        assert_eq!(std::fs::read_to_string(dir.join("current.flstheme")).unwrap(), base, "preview has not been applied");
+        assert_eq!(std::fs::read_to_string(dir.join(crate::app::KEPT_THEME)).unwrap(), base, "preview has not been applied");
         // The wheel steps Hue by 5 degrees; a middle click restores the theme's value.
         frame(&mut app, &mut c, None);
         let hue = hit_rect(&app, &Action::Settings(SAct::ThemeKnob(0)));
@@ -27656,9 +27679,9 @@ mod tests {
         app.mixer_designer_open(false);
         app.settings_act(SAct::Button(editor::APPLY));
         app.settings_act(SAct::Close);
-        let saved = std::fs::read_to_string(dir.join("current.flstheme")).unwrap();
+        let saved = std::fs::read_to_string(dir.join(crate::app::KEPT_THEME)).unwrap();
         assert_eq!(skin::color(&saved, Scope::CleanModern, PANEL_SURFACE), Some(color));
-        app.load_theme_file_ex(&dir.join("current.flstheme"), false);
+        app.load_theme_file_ex(&dir.join(crate::app::KEPT_THEME), false);
         app.mouse_move(5.0, 5.0);
         frame(&mut app, &mut canvas, None);
         for (x, y) in points {

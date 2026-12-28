@@ -577,7 +577,7 @@ fn install(app: &mut App, entry: &Entry, text: &str) -> Result<String> {
     let dir = crate::app::theme_dir().ok_or(SAVE_ERROR)?;
     let mut tmp = tempfile::NamedTempFile::new_in(&dir).map_err(|_| SAVE_ERROR)?;
     tmp.write_all(text.as_bytes()).map_err(|_| SAVE_ERROR)?;
-    tmp.persist(dir.join("current.flstheme"))
+    tmp.persist(dir.join(crate::app::KEPT_THEME))
         .map_err(|_| SAVE_ERROR)?;
     app.theme_mark(crate::theme_library::Step::Other);
     if app.design() != design {

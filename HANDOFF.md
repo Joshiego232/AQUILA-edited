@@ -1863,3 +1863,26 @@ La 27.1 è stata annullata alle 19:29, su richiesta, per farci stare queste corr
 - **Palco:** parte da solo quando si sa dove canta il cantante, se il modello c'è già; altrimenti un pulsante dice quanti MB. Le righe arrivano man mano e si può già cantare. Un clic su una riga ferma la corregge (`EditTarget::StageWords`). Parole incollate o aperte vincono sull'orecchio. In "Words" si sceglie la lingua.
 - **Tempi su un M4:** prime righe dopo 10–15 s, un minuto di canzone in 20–30 s (mentre l'altro lavoro compilava), 1,7 GB di memoria finché ascolta.
 - **Resta da fare:** su computer senza molta memoria (8 GB) non è stato provato; il canto di gruppo e i vocalizzi danno qualche "ah" in più.
+
+## 57. Un progetto nuovo resta muto e il processore sale al 100% (per la 28.1) — 28 dicembre 2026
+
+- **Segnalazione:** in un progetto nuovo all'inizio non suonano né i VST né i sintetizzatori interni, il processore va al 100%, dopo un po' tutto funziona. **Su Mac non si riproduce così:** da ogni strada (scheda, menu, mixer agganciato, stile classico) gli strumenti interni suonano in 5–17 ms, anche sui soli core lenti e con schede da 32 a 4096 campioni. Su Windows non è stato provato.
+- **Prima richiesta di suono pesante.** Diversi plug-in da file fanno le tabelle, avviano i thread o leggono i suoni al primo `process`: Six Sines 0,3–0,9 s, e il motore intero aspettava lì. Ora `plugins::warm_up` fa fare quattro blocchi muti prima di consegnarli (thread con `AudioScope`, al massimo 2 s d'attesa). Quelli del programma partono come prima. La finestra dice "Loading ..." un giro prima di crearli, perché crearli la ferma (0,3–1,7 s qui).
+- **Debito ripagato tutto insieme.** Uno strumento occupato altrove deve fino a un secondo di suono, e lo si calcolava in un tick solo: vuoto di 27–50 ms per tutti qui, molto di più con un sintetizzatore pesante. Ora prende al massimo metà del tempo del tick (`Engine`, `OWED_TICKS`): il resto nei tick dopo se manca poco, altrimenti riparte da dove è la canzone. Chi è leggero (ML Sampler) tiene il posto.
+- **Il misuratore contava l'attesa** di un plug-in occupato dalla sua finestra: 111–114% senza lavoro. `Engine::take_waited` la toglie dal carico; la riserva d'ascolto (`RenderReserve`) la conta ancora, perché serve a coprirla.
+- **Scansione dei plug-in:** fino a quattro processi a priorità normale. Ora metà dei core al massimo, a priorità bassa (`plugin_scan::workers`, `give_way`).
+- **Prove:** `what_a_heavy_instrument_owes_does_not_hold_the_others_up`, `waiting_for_a_busy_instrument_is_not_work`, `waiting_for_a_busy_plugin_is_no_load`, `a_plugin_out_of_a_file_processes_before_it_is_played`, `a_scan_leaves_room_to_play`, `a_new_song_sounds_as_soon_as_it_has_an_instrument` (guarda anche che il motore non si ricostruisca a ogni giro con una finestra aperta).
+
+## 58. Karaoke: "Just sing", senza la base (per la 28.1) — 28 dicembre 2026
+
+- Richiesta dell'owner: cantare con la base che arriva da un altro dispositivo. `Act::Alone` accanto a "Choose a song": apre solo il microfono (`Stage::alone`). In mezzo c'è la nota cantata.
+- **Tonalità:** quella del progetto, dal solito menu (`Act::Keys`, `harmony::song_key_menu`); senza, ogni nota. `tick` manda alla voce il suono nuovo se la tonalità cambia sotto (`Stage::sounds`).
+- **Ascolto di sé:** acceso anche sugli altoparlanti, in modo "Speakers" (protezione dal Larsen), perché non c'è altro da sentire. Spento via Bluetooth, dove arriva tardi.
+- **Registrare:** il pulsante rosso fa la solita traccia "Karaoke voice", senza fine automatica.
+- Prove: `somebody_sings_without_a_song`, `alone_one_hears_oneself`.
+
+## 59. L'aspetto di AQUILA è suo (per la 28.1) — 28 dicembre 2026
+
+- **Segnalazione** (YouTube): "l'ho scaricato e si è aperto ML Studio". I pacchetti erano giusti. ML Studio e Lemon Studio possono tenere le impostazioni nella stessa cartella, e AQUILA ne prendeva l'aspetto (`appearance_*`, `current.flstheme`, `design.txt`); il modello di canzone era già corretto (§52).
+- Ora la scelta sta in `aquila_look`, `aquila.flstheme` e `aquila-design.txt`. Al primo avvio `app::own_look` guarda in `startup-report.txt` chi ha usato la cartella per ultimo: se era AQUILA tiene quello che si vedeva, altrimenti parte con il suo. I file dell'altro programma non si toccano.
+- Prova: `aquila_has_a_look_of_its_own`.
