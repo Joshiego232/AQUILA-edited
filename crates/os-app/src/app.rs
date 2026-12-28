@@ -3565,6 +3565,11 @@ impl App {
             }
             Then::StageSong => { if let Some(path) = file { crate::stage::song(self, path); } }
             Then::StageOwnFiles => { if !files.is_empty() { crate::stage::own_files(self, &files); } }
+            Then::StageSetlistAddProject => { if let Some(path) = file { crate::stage_setlist::add_paths(self, &[path]); } }
+            Then::StageSetlistAddFiles => { if !files.is_empty() { crate::stage_setlist::add_paths(self, &files); } }
+            Then::StageSetlistAddFolder => { if let Some(path) = file { crate::stage_setlist::add_paths(self, &[path]); } }
+            Then::StageSetlistOpen => { if let Some(path) = file { crate::stage_setlist::load_from(self, path); } }
+            Then::StageSetlistSave => { if let Some(path) = file { crate::stage_setlist::save_to(self, path); } }
             Then::StageWords => { if let Some(path) = file { crate::stage::words_file(self, &path); } }
             Then::StageWordsSave => { if let Some(path) = file { crate::stage::save_words(self, path); } }
             Then::LoadTheme => {
@@ -9198,6 +9203,11 @@ impl App {
     }
 
     fn mouse_move_with_span(&mut self, x: f32, y: f32, x_span: Option<[f32; 2]>) -> bool {
+        if crate::stage_setlist::drag_move(self, x, y) {
+            self.mouse = (x, y);
+            self.invalidate();
+            return true;
+        }
         if let Some(panel)=self.routing.as_mut(){self.mouse=(x,y);panel.motion(self.mouse);self.invalidate();return true;}
         self.clear_menu_key();
         if self.state.piano.ghost_press.is_some_and(|press| (x - press.position.0).hypot(y - press.position.1) > 4.0) {
@@ -10620,6 +10630,13 @@ impl App {
     pub fn mouse_down(&mut self) {
         crate::tips::pressed(self);
         if self.routing.is_some(){self.routing_press(false);return;}
+        if !self.modal_open()
+            && let Some(Action::Stage(crate::stage::Act::Setlist(crate::stage_setlist::SAct::Row(i)))) =
+                self.top_hit(self.mouse.0, self.mouse.1).map(|h| h.action.clone())
+        {
+            crate::stage_setlist::drag_start(self, i);
+            return;
+        }
         self.clear_menu_key();
         self.state.piano.ghost_press = None;
         let previous_control_click = self.control_click.take();
@@ -12335,6 +12352,7 @@ impl App {
         }
     }
     pub fn mouse_up(&mut self) {
+        if crate::stage_setlist::drag_end(self) { return; }
         if self.state.live.open { crate::live_pads::release(self); }
         if self.routing.is_some(){self.routing_release();return;}
         if matches!(self.drag, Some(Drag::MidiWarp { .. })) {

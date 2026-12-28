@@ -733,3 +733,46 @@ fn single_backing_song_or_sibling_lrc_skips_separation_and_use_as_is_cancels() {
     let stage = app3.state.stage.as_ref().unwrap();
     assert!(!stage.splitting && stage.own && stage.wanted.is_none());
 }
+
+#[test]
+fn setlist_adds_reorders_flags_missing_and_round_trips_to_disk() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let p1 = dir.path().join("One.lmn");
+    let p2 = dir.path().join("Missing.wav");
+    let p3 = dir.path().join("Three.wav");
+    std::fs::write(&p1, b"").unwrap();
+    std::fs::write(&p3, b"").unwrap();
+    std::fs::write(dir.path().join("Three.lrc"), b"[00:01.00]Hi\n").unwrap();
+
+    let (mut app, mut canvas) = studio();
+    app.act(Action::Stage(Act::Open));
+    app.paint(&mut canvas, None);
+    assert!(there(&app, Act::Setlist(crate::stage_setlist::SAct::Toggle)).is_some());
+    app.act(Action::Stage(Act::Setlist(crate::stage_setlist::SAct::Toggle)));
+    assert!(app.state.stage.as_ref().unwrap().setlist.open);
+
+    crate::stage_setlist::add_paths(&mut app, &[p1.clone()]);
+    crate::stage_setlist::add_paths(&mut app, &[p2.clone()]);
+    crate::stage_setlist::add_paths(&mut app, &[p3.clone()]);
+    crate::stage_setlist::add_paths(&mut app, &[dir.path().join("Archive.zip")]);
+    assert!(app.state.message.as_deref().is_some_and(|m| m.contains(".lmn")));
+
+    let sl = &mut app.state.stage.as_mut().unwrap().setlist;
+    assert_eq!(sl.status(0), os_live::karaoke::SongStatus::Ready);
+    assert_eq!(sl.status(1), os_live::karaoke::SongStatus::Missing);
+    assert_eq!(sl.status(2), os_live::karaoke::SongStatus::Ready);
+    assert_eq!(sl.next_playable(), Some(0));
+    sl.current = Some(0);
+    assert_eq!(sl.next_playable(), Some(2), "skips missing song");
+    sl.move_song(2, 0);
+    assert_eq!(sl.current, Some(1));
+    assert_eq!(sl.list.songs[0].title, "Three");
+
+    let file = dir.path().join("night.aqlset");
+    crate::stage_setlist::save_to(&mut app, file.clone());
+    app.state.stage.as_mut().unwrap().setlist.list = os_live::Setlist::default();
+    crate::stage_setlist::load_from(&mut app, file);
+    assert_eq!(app.state.stage.as_ref().unwrap().setlist.list.songs.len(), 3);
+    app.paint(&mut canvas, None);
+}

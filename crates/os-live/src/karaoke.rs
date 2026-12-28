@@ -40,6 +40,71 @@ pub fn should_skip_separation(audio: &Path) -> bool {
     sibling_lrc(audio).is_some() || is_backing_name(audio)
 }
 
+/// Readiness badge of a song in the karaoke setlist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SongStatus {
+    Ready,
+    Preparing,
+    Missing,
+    NeedsPrepare,
+}
+
+/// Computes the status of `song` at `index` without modifying anything.
+pub fn song_status(song: &crate::Song, index: usize, preparing: Option<usize>, exists: impl Fn(&str) -> bool) -> SongStatus {
+    if preparing == Some(index) { return SongStatus::Preparing; }
+    let mut has_audio = false;
+    let mut missing = false;
+    for p in song.project.iter().chain(song.backing_track.iter()).chain(song.stems.iter()) {
+        has_audio = true;
+        if !exists(p) { missing = true; }
+    }
+    if let Some(l) = &song.lyrics_file { if !exists(l) { missing = true; } }
+    if !has_audio || missing { return SongStatus::Missing; }
+    if song.project.is_some()
+        || !song.stems.is_empty()
+        || song.backing_track.as_deref().is_some_and(|b| should_skip_separation(Path::new(b)))
+    {
+        SongStatus::Ready
+    } else {
+        SongStatus::NeedsPrepare
+    }
+}
+
+/// Builds a `Song` entry from a saved `.lmn` project, own files, or a folder (never accepts `.zip`).
+pub fn song_from_paths(paths: &[PathBuf]) -> Option<crate::Song> {
+    if paths.len() == 1 && is_project_path(&paths[0]) {
+        let p = &paths[0];
+        let title = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Song".into());
+        return Some(crate::Song { title, project: Some(p.to_string_lossy().into_owned()), ..Default::default() });
+    }
+    match classify(paths) {
+        OwnFiles::Backing { audio, lyrics } => {
+            let title = audio.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Song".into());
+            let lyrics = lyrics.or_else(|| sibling_lrc(&audio));
+            Some(crate::Song {
+                title,
+                backing_track: Some(audio.to_string_lossy().into_owned()),
+                lyrics_file: lyrics.map(|l| l.to_string_lossy().into_owned()),
+                ..Default::default()
+            })
+        }
+        OwnFiles::Stems { audio, lyrics } => {
+            let title = if paths.len() == 1 && paths[0].is_dir() {
+                paths[0].file_name().map(|s| s.to_string_lossy().into_owned())
+            } else {
+                audio[0].parent().and_then(|d| d.file_name()).map(|s| s.to_string_lossy().into_owned())
+            }.unwrap_or_else(|| "Stems".into());
+            Some(crate::Song {
+                title,
+                stems: audio.into_iter().map(|p| p.to_string_lossy().into_owned()).collect(),
+                lyrics_file: lyrics.map(|l| l.to_string_lossy().into_owned()),
+                ..Default::default()
+            })
+        }
+        OwnFiles::Empty => None,
+    }
+}
+
 /// Whether `path`'s filename stem contains one of the vocal stem keywords as a word.
 pub fn is_vocal_stem(path: &Path) -> bool {
     let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { return false };
@@ -257,5 +322,22 @@ mod tests {
         std::fs::write(dir.join("Tonight.lrc"), b"[00:01.00]Hello\n").unwrap();
         assert!(should_skip_separation(&audio));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn setlist_round_trips_project_stems_status_and_skips_missing() {
+        let mut sl = crate::Setlist::default();
+        sl.songs.push(crate::Song { title: "Saved".into(), project: Some("/tmp/saved.lmn".into()), transpose: 2, ..Default::default() });
+        sl.songs.push(crate::Song { title: "Missing".into(), backing_track: Some("/tmp/gone.wav".into()), ..Default::default() });
+        sl.songs.push(crate::Song { title: "Stems".into(), stems: vec!["/tmp/b.wav".into(), "/tmp/v.wav".into()], lyrics_file: Some("/tmp/s.lrc".into()), transpose: -1, ..Default::default() });
+        let loaded = crate::Setlist::load(&sl.save()).unwrap();
+        assert_eq!(loaded, sl);
+        let exists = |p: &str| p != "/tmp/gone.wav";
+        assert_eq!(song_status(&loaded.songs[0], 0, None, exists), SongStatus::Ready);
+        assert_eq!(song_status(&loaded.songs[1], 1, None, exists), SongStatus::Missing);
+        assert_eq!(song_status(&loaded.songs[2], 2, Some(2), exists), SongStatus::Preparing);
+        assert_eq!(loaded.next_playable(Some(0), exists), Some(2));
+        // Only .lmn, never .zip.
+        assert!(song_from_paths(&[PathBuf::from("show.zip")]).is_none());
     }
 }

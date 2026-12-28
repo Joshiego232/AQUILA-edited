@@ -63,6 +63,8 @@ pub enum Act {
     Measure,
     /// The words: their menu, from the clipboard, from a file, into a file, gone.
     Words,
+    /// Setlist drawer actions.
+    Setlist(crate::stage_setlist::SAct),
     Paste,
     WordsFile,
     WordsSave,
@@ -159,6 +161,8 @@ pub(crate) struct Stage {
     last_margin: u32,
     /// Recent hole timestamps within the 10-second crackle window.
     hole_times: VecDeque<Instant>,
+    /// Karaoke setlist drawer and entries.
+    pub(crate) setlist: crate::stage_setlist::SetlistUi,
 }
 
 impl Drop for Stage {
@@ -262,6 +266,7 @@ pub(crate) fn act(app: &mut App, act: Act) {
         Act::LowLatency => toggle_low_latency(app),
         Act::Measure => measure(app),
         Act::Words => words_menu(app),
+        Act::Setlist(sact) => crate::stage_setlist::act(app, sact),
         Act::Paste => {
             let text = crate::dialog::text::clipboard_text().unwrap_or_default();
             take_words(app, &text);
@@ -1277,7 +1282,12 @@ pub(crate) fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) {
         } else {
             button(ui, Rect::new(w / 2.0 - 110.0, middle.cy() + 52.0, 220.0, 48.0), Act::UseAsIs, language.text("Use it as it is"), false);
         }
-        return foot(ui, s, stage, f, w, h);
+        foot(ui, s, stage, f, w, h);
+        if stage.setlist.open {
+            let y = if cfg!(target_os = "macos") && s.studio { 30.0 } else { 18.0 };
+            crate::stage_setlist::paint(ui, s, &stage.setlist, y, w, h);
+        }
+        return;
     }
     let lane = Rect::new(w * 0.05, 84.0, w * 0.9, ((feet - 84.0) * 0.36).max(96.0));
     if !stage.notes.is_empty() { notes(ui, s, stage, lane, at); }
@@ -1285,6 +1295,37 @@ pub(crate) fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) {
     let place = Rect::new(w * 0.06, top, w * 0.88, feet - top - 8.0);
     if stage.over && !f.playing { ended(ui, stage, place); } else { lines(ui, s, stage, place, at, f.playing); }
     foot(ui, s, stage, f, w, h);
+    if stage.setlist.open {
+        let y = if cfg!(target_os = "macos") && s.studio { 30.0 } else { 18.0 };
+        crate::stage_setlist::paint(ui, s, &stage.setlist, y, w, h);
+    }
+}
+
+/// Placeholder hooks wired in Steps 5 and 6.
+pub(crate) fn select_setlist_song(app: &mut App, index: usize) {
+    let Some(song) = app.state.stage.as_ref().and_then(|s| s.setlist.list.songs.get(index).cloned()) else { return };
+    if let Some(stage) = stage(app) { stage.setlist.current = Some(index); }
+    let mut paths = Vec::new();
+    if let Some(p) = song.project { paths.push(PathBuf::from(p)); }
+    else if let Some(b) = song.backing_track { paths.push(PathBuf::from(b)); }
+    else { paths.extend(song.stems.into_iter().map(PathBuf::from)); }
+    if let Some(l) = song.lyrics_file { paths.push(PathBuf::from(l)); }
+    if !paths.is_empty() && paths[0].extension().is_some_and(|e| !e.eq_ignore_ascii_case("lmn")) {
+        own_files(app, &paths);
+    }
+}
+
+pub(crate) fn next_setlist_song(app: &mut App) {
+    let next = app.state.stage.as_ref().and_then(|s| s.setlist.next_playable());
+    if let Some(index) = next {
+        select_setlist_song(app, index);
+    } else {
+        say(app, "No next playable song in the setlist");
+    }
+}
+
+pub(crate) fn prepare_setlist(app: &mut App) {
+    say(app, "Select a folder to prepare songs");
 }
 
 fn head(ui: &mut Ui, s: &State, stage: &Stage, w: f32) {
@@ -1295,11 +1336,18 @@ fn head(ui: &mut Ui, s: &State, stage: &Stage, w: f32) {
     let hot = ui.hit(close, Action::Stage(Act::Open), language.text("Close"));
     ui.c.fill_circle(close.cx(), close.cy(), 17.0, LIGHT.with_alpha(if hot { 46 } else { 22 }));
     glyphs::draw(ui, &glyphs::CLOSE, close, 14.0, LIGHT);
-    if crate::new_tracks::empty(s) && !stage.alone { return; }
-    if !stage.alone {
+    let empty_song = crate::new_tracks::empty(s) && !stage.alone;
+    let setlist_x = if empty_song || stage.alone {
+        66.0
+    } else {
         let words = Rect::new(66.0, y, 96.0, 34.0);
         button(ui, words, Act::Words, language.text("Words"), false);
         if let Some(job) = stage.writing.as_ref().filter(|job| !job.lines.is_empty()) { bar(ui, Rect::new(words.x + 12.0, words.bottom() - 5.0, words.w - 24.0, 3.0), job.done); }
+        172.0
+    };
+    button(ui, Rect::new(setlist_x, y, 96.0, 34.0), Act::Setlist(crate::stage_setlist::SAct::Toggle), language.text("Setlist"), stage.setlist.open);
+    if empty_song { return; }
+    if !stage.alone {
         let name = title(s);
         ui.c.push_clip(Rect::new(w * 0.25, 0.0, w * 0.5, 70.0));
         ui.c.text_center(Font::new(18).bold(), Rect::new(w * 0.25, y, w * 0.5, 34.0), LIGHT.with_alpha(210), &name);

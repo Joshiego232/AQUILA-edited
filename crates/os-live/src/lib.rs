@@ -21,6 +21,10 @@ pub struct Song {
     pub lyrics: Vec<String>,
     pub backing_track: Option<String>,
     pub stems: Vec<String>,
+    /// Optional path to an external `.lrc` / `.txt` file for karaoke lyrics.
+    pub lyrics_file: Option<String>,
+    /// Optional saved `.lmn` project path (never `.zip`) for instant karaoke loading.
+    pub project: Option<String>,
     pub click_track: Option<String>,
     pub count_in_bars: u8,
     pub notes: String,
@@ -36,10 +40,27 @@ impl Setlist {
     pub fn check_assets(&mut self, exists: impl Fn(&str) -> bool) {
         for s in &mut self.songs {
             s.missing_assets.clear();
+            if let Some(p) = &s.project { if !exists(p) { s.missing_assets.push(p.clone()); } }
             if let Some(p) = &s.backing_track { if !exists(p) { s.missing_assets.push(p.clone()); } }
             for st in &s.stems { if !exists(st) { s.missing_assets.push(st.clone()); } }
+            if let Some(p) = &s.lyrics_file { if !exists(p) { s.missing_assets.push(p.clone()); } }
             if let Some(p) = &s.click_track { if !exists(p) { s.missing_assets.push(p.clone()); } }
         }
+    }
+    /// Next song after `current` whose referenced files all exist (skips songs with missing files).
+    pub fn next_playable(&self, current: Option<usize>, exists: impl Fn(&str) -> bool) -> Option<usize> {
+        let start = current.map_or(0, |i| i + 1);
+        (start..self.songs.len()).find(|&i| {
+            let s = &self.songs[i];
+            let mut has_any = false;
+            let mut ok = true;
+            for p in s.project.iter().chain(s.backing_track.iter()).chain(s.stems.iter()) {
+                has_any = true;
+                if !exists(p) { ok = false; break; }
+            }
+            if let Some(l) = &s.lyrics_file { if !exists(l) { ok = false; } }
+            has_any && ok
+        })
     }
     pub fn next_title(&self, current: usize) -> Option<&str> { self.songs.get(current + 1).map(|s| s.title.as_str()) }
     pub fn remaining_secs(&self, current: usize, song_pos_secs: f64) -> f64 {
@@ -51,6 +72,9 @@ impl Setlist {
         out.push_str(&format!("name={}\nauto_advance={}\nauto_transition_secs={:.2}\n", esc(&self.name), self.auto_advance, self.auto_transition_secs));
         for s in &self.songs {
             out.push_str(&format!("song={}\t{:.2}\t{:.2}\t{}\t{}\t{}\t{}\t{}\n", esc(&s.title), s.duration_secs, s.bpm, esc(&s.key), s.transpose, s.count_in_bars, esc(s.backing_track.as_deref().unwrap_or("")), esc(&s.notes)));
+            if let Some(p) = &s.project { out.push_str(&format!("project={}\n", esc(p))); }
+            if let Some(l) = &s.lyrics_file { out.push_str(&format!("lyrics_file={}\n", esc(l))); }
+            for st in &s.stems { out.push_str(&format!("stem={}\n", esc(st))); }
             for l in &s.lyrics { out.push_str(&format!("lyric={}\n", esc(l))); }
         }
         out
@@ -65,6 +89,9 @@ impl Setlist {
                 "name" => sl.name = unesc(v), "auto_advance" => sl.auto_advance = v == "true", "auto_transition_secs" => sl.auto_transition_secs = v.parse().unwrap_or(0.0),
                 "song" => { let p: Vec<&str> = v.split('\t').collect(); if p.len() < 8 { return Err("bad song line".into()); }
                     sl.songs.push(Song { title: unesc(p[0]), duration_secs: p[1].parse().unwrap_or(0.0), bpm: p[2].parse().unwrap_or(120.0), key: unesc(p[3]), transpose: p[4].parse().unwrap_or(0), count_in_bars: p[5].parse().unwrap_or(0), backing_track: nonempty(unesc(p[6])), notes: unesc(p[7]), ..Default::default() }); }
+                "project" => { if let Some(s) = sl.songs.last_mut() { s.project = nonempty(unesc(v)); } }
+                "lyrics_file" => { if let Some(s) = sl.songs.last_mut() { s.lyrics_file = nonempty(unesc(v)); } }
+                "stem" => { if let Some(s) = sl.songs.last_mut() { s.stems.push(unesc(v)); } }
                 "lyric" => { if let Some(s) = sl.songs.last_mut() { s.lyrics.push(unesc(v)); } }
                 _ => {}
             }
