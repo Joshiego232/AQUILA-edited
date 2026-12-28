@@ -51,6 +51,8 @@ pub enum Act {
     Input(u8),
     /// Where the voice comes out: with the song (0), or on one of `voice_out::places`.
     Out(u8),
+    /// Measures the round-trip delay with a quiet sweep.
+    Measure,
     /// The words: their menu, from the clipboard, from a file, into a file, gone.
     Words,
     Paste,
@@ -74,6 +76,9 @@ struct Note { start: f64, end: f64, pitch: f32, met: f64 }
 /// What was heard in the singer's own track: the notes and the phrases, in seconds.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Heard { notes: Vec<(f64, f64, f32)>, phrases: Vec<Phrase> }
+
+/// What invalidates a measured round-trip delay when changed: song output, voice output pair, mic, buffer.
+type MeasureKey = (String, Option<voice_out::Place>, String, u32);
 
 #[derive(Default)]
 pub(crate) struct Stage {
@@ -129,6 +134,12 @@ pub(crate) struct Stage {
     was: Option<(u16, Option<f64>)>,
     /// A voice was recorded.
     kept: bool,
+    /// Active background delay measurement (dropped to cancel).
+    measuring: Option<os_session::delay_probe::Job>,
+    /// Measured total round-trip delay in seconds, valid while the device/output/mic/buffer match.
+    measured: Option<(MeasureKey, f32)>,
+    /// Calculated delay in ms captured when measurement began (to report loudspeaker share).
+    calculated_ms: Option<f64>,
 }
 
 const TUNES: [f32; 3] = [0.0, 0.55, 1.0];
@@ -189,6 +200,7 @@ pub(crate) fn act(app: &mut App, act: Act) {
             if let Some(input) = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone()) { let_out(app, &input); }
             sound(app);
         }
+        Act::Measure => measure(app),
         Act::Words => words_menu(app),
         Act::Paste => {
             let text = crate::dialog::text::clipboard_text().unwrap_or_default();
@@ -606,8 +618,36 @@ fn microphones(app: &mut App) {
         let mut outs = vec![place("With the song".into(), 0, own.is_none())];
         outs.extend((1u8..).zip(places).map(|(k, (name, at))| place(name, k, own.as_ref() == Some(&at))));
         items.extend([PItem::sep(), PItem::sub("Voice output", outs)]);
+    } else {
+        items.push(PItem::sep());
     }
+    items.push(PItem::new("Measure the delay", Cmd::Press(Box::new(Action::Stage(Act::Measure)))));
     app.state.playlist.popup = Some(Popup { x: at.0, y: at.1, items, sub: None, scroll: [0; 2], cascade: Vec::new() });
+}
+
+fn measure_key(s: &State) -> Option<MeasureKey> {
+    let stage = s.stage.as_ref()?;
+    let mic = stage.microphone.as_ref()?.device.clone();
+    let out_place = stage.out.as_ref().map(|out| out.place.clone());
+    let block = crate::audio_cfg::AudioCfg::current().buffer.unwrap_or(BLOCK);
+    Some((stage.output.0.clone(), out_place, mic, block))
+}
+
+fn measure(app: &mut App) {
+    if app.transport.state() != Moves::Stopped { return say(app, "Stop playback before measuring the delay"); }
+    if app.state.stage.as_ref().is_none_or(|stage| stage.microphone.is_none()) { return say(app, "Connect a microphone to sing"); }
+    if app.state.stage.as_ref().is_some_and(|stage| stage.measuring.is_some()) { return say(app, "Measuring the delay..."); }
+    let calculated_ms = Some(f64::from(live_voice::voice().told().delay) * 1000.0).filter(|&ms| ms > 0.0);
+    match live_voice::voice().start_delay_probe() {
+        Ok(job) => {
+            if let Some(stage) = stage(app) {
+                stage.measuring = Some(job);
+                stage.calculated_ms = calculated_ms;
+            }
+            say(app, "Measuring the delay...");
+        }
+        Err(reason) => say(app, reason),
+    }
 }
 
 // The words.
@@ -836,11 +876,43 @@ pub(crate) fn tick(app: &mut App) {
     // The voice's own output was pulled out: it goes with the song again.
     if app.state.stage.as_ref().and_then(|stage| stage.out.as_ref()).is_some_and(voice_out::Playing::failed)
         && let Some(input) = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone()) { let_out(app, &input); }
+    let current_key = measure_key(&app.state);
+    let mut expired = false;
+    if let Some(stage) = stage(app)
+        && stage.measured.as_ref().is_some_and(|(key, _)| current_key.as_ref() != Some(key))
+    {
+        stage.measured = None;
+        live_voice::voice().set_measured_delay(None);
+        expired = true;
+    }
+    let measured_outcome = app.state.stage.as_ref().and_then(|stage| stage.measuring.as_ref()).and_then(os_session::delay_probe::Job::try_recv);
+    let mut finished_probe = false;
+    if let Some(outcome) = measured_outcome {
+        finished_probe = true;
+        let calc = app.state.stage.as_ref().and_then(|stage| stage.calculated_ms);
+        let text = outcome.message(calc);
+        if let os_session::delay_probe::Outcome::Measured { total_ms, .. } = outcome {
+            let secs = (total_ms / 1000.0) as f32;
+            live_voice::voice().set_measured_delay(Some(secs));
+            if let Some(stage) = stage(app) {
+                stage.measuring = None;
+                stage.measured = current_key.map(|key| (key, secs));
+            }
+        } else {
+            live_voice::voice().set_measured_delay(None);
+            if let Some(stage) = stage(app) {
+                stage.measuring = None;
+                stage.measured = None;
+            }
+        }
+        say(app, text);
+    }
     let playing = app.transport.state() == Moves::Playing;
     let (at, told) = (app.transport.tick(), live_voice::voice().told());
     let end = f64::from(pl::clips(&app.state).iter().filter(|clip| !clip.muted).map(|clip| clip.end()).max().unwrap_or(0) + app.state.project.beat_ticks());
+    let shown_delay = app.state.stage.as_ref().and_then(|stage| stage.measured.as_ref().map(|(_, s)| *s)).unwrap_or(told.delay);
     // What is heard now was sung a moment ago, and its pitch took another to be found.
-    let late = f64::from(told.delay.max(0.0)) * 0.5 + 0.03;
+    let late = f64::from(shown_delay.max(0.0)) * 0.5 + 0.03;
     let sung = (at - late * app.state.tempo / 60.0 * f64::from(app.state.project.ppq)).max(0.0);
     let Some(stage) = stage(app) else { return };
     let shown = stage.now != told || playing;
@@ -865,7 +937,7 @@ pub(crate) fn tick(app: &mut App) {
             app.state.rec.armed = false;
         }
     }
-    if shown || stopped { app.invalidate(); }
+    if shown || stopped || expired || finished_probe { app.invalidate(); }
 }
 
 fn listened(app: &mut App, heard: Heard) {
@@ -980,12 +1052,13 @@ fn head(ui: &mut Ui, s: &State, stage: &Stage, w: f32) {
         ui.c.pop_clip();
     }
     let Some(input) = &stage.microphone else { return };
-    // How late it comes back, measured. What the air adds is not in it: there no number is right.
-    let late = stage.now.delay * 1000.0;
+    // How late it comes back, measured. What the air adds is not in it unless measured with the sweep.
+    let measured = stage.measured.as_ref().map(|(_, secs)| *secs);
+    let late = measured.unwrap_or(stage.now.delay) * 1000.0;
     let slow = stage.air || late > 35.0 && stage.ears != 2;
     let mut text = input.device.clone();
     if let Some(out) = &stage.out { text = format!("{text}  →  {}", out.name); }
-    if late > 0.0 && stage.ears != 2 && !stage.air { text = format!("{text}  ·  {late:.0} ms"); }
+    if late > 0.0 && (stage.ears != 2 && !stage.air || measured.is_some()) { text = format!("{text}  ·  {late:.0} ms"); }
     let font = Font::new(14);
     let text = ui.c.shorten(font, &text, 300.0).into_owned();
     let wide = ui.c.text_width(font, &text) + 58.0;

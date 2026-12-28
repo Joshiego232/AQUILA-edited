@@ -538,3 +538,36 @@ fn a_line_is_put_right_by_a_click() {
     crate::history::undo(&mut app.state).unwrap();
     assert_eq!(texts(&app).len(), 4);
 }
+
+#[test]
+fn measure_delay_menu_replaces_estimate_and_expires_when_route_changes() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, mut canvas) = studio();
+    app.act(Action::Stage(Act::Open));
+    app.act(Action::Stage(Act::Alone));
+    app.paint(&mut canvas, None);
+    let mic = there(&app, Act::Microphone).expect("microphone pill");
+    app.mouse_move(mic.cx(), mic.cy());
+    app.mouse_down();
+    app.mouse_up();
+    let popup = app.state.playlist.popup.take().expect("microphone menu");
+    assert!(popup.items.iter().any(|item| item.label.as_ref() == "Measure the delay"));
+    // Refuses while playing.
+    app.transport.pretend_playing();
+    app.act(Action::Stage(Act::Measure));
+    assert!(app.state.message.as_deref().is_some_and(|m| m.contains("Stop playback")));
+    app.act(Action::Stop);
+    // When a valid measurement is recorded, it replaces the calculated delay and expires if output changes.
+    let key = measure_key(&app.state).expect("measure key");
+    if let Some(stage) = stage(&mut app) {
+        stage.measured = Some((key.clone(), 0.031));
+        stage.now.delay = 0.013;
+    }
+    live_voice::voice().set_measured_delay(Some(0.031));
+    tick(&mut app);
+    assert_eq!(app.state.stage.as_ref().unwrap().measured.as_ref().map(|(_, s)| *s), Some(0.031));
+    if let Some(stage) = stage(&mut app) { stage.output.0 = "Other Interface".into(); }
+    tick(&mut app);
+    assert!(app.state.stage.as_ref().unwrap().measured.is_none());
+    assert!(live_voice::voice().measured_delay().is_none());
+}

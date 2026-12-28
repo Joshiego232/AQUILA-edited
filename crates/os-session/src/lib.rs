@@ -23,6 +23,7 @@ pub mod clip_reverse;
 pub mod container;
 pub mod control;
 pub mod data_folder;
+pub mod delay_probe;
 pub mod device;
 #[cfg(target_os = "linux")]
 pub mod dropout_log;

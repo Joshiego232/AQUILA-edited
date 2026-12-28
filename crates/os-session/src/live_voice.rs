@@ -61,9 +61,14 @@ pub struct LiveVoice {
     on: AtomicBool,
     /// It has an output of its own (`add_aside`) and is not in the song's.
     aside: AtomicBool,
+    /// While a delay measurement runs, the voice does not come back and the probe drives the sweep.
+    probe_active: AtomicBool,
     asio: AtomicBool,
     first: AtomicU32,
     rate: AtomicU32,
+    out_rate: AtomicU32,
+    software_frames: AtomicU32,
+    measured: AtomicU32,
     ring: Ring,
     /// How many frames had come in when this block did, and when its first was in the air.
     clock: Mutex<Option<(u64, Instant)>>,
@@ -71,6 +76,7 @@ pub struct LiveVoice {
     sound: Mutex<Sound>,
     shown: Shown,
     chain: Mutex<Option<Box<Chain>>>,
+    probe: Arc<Mutex<Option<crate::delay_probe::ProbeIo>>>,
 }
 
 /// The one voice.
@@ -82,8 +88,11 @@ pub fn voice() -> &'static LiveVoice {
 impl LiveVoice {
     fn new() -> LiveVoice {
         LiveVoice {
-            on: AtomicBool::new(false), aside: AtomicBool::new(false), asio: AtomicBool::new(false), first: AtomicU32::new(0), rate: AtomicU32::new(0), ring: Ring::new(1 << 16),
-            clock: Mutex::new(None), come: Default::default(), sound: Mutex::new(Sound::default()), shown: Shown::default(), chain: Mutex::new(None),
+            on: AtomicBool::new(false), aside: AtomicBool::new(false), probe_active: AtomicBool::new(false),
+            asio: AtomicBool::new(false), first: AtomicU32::new(0), rate: AtomicU32::new(0), out_rate: AtomicU32::new(48_000),
+            software_frames: AtomicU32::new(0), measured: AtomicU32::new(0), ring: Ring::new(1 << 16),
+            clock: Mutex::new(None), come: Default::default(), sound: Mutex::new(Sound::default()), shown: Shown::default(),
+            chain: Mutex::new(None), probe: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -92,6 +101,8 @@ impl LiveVoice {
     /// From here on `input` is heard, on an output that runs at `rate`.
     pub fn start(&self, input: &Input, rate: u32, sound: Sound) {
         self.on.store(false, Release);
+        self.probe_active.store(false, Release);
+        *self.probe.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.set(sound);
         // The interface may wait for the callbacks; they never wait for it.
         let mut chain = self.chain.lock().unwrap_or_else(|e| e.into_inner());
@@ -100,9 +111,13 @@ impl LiveVoice {
         self.asio.store(input.asio, Relaxed);
         self.first.store(input.first.into(), Relaxed);
         self.rate.store(0, Relaxed);
+        self.out_rate.store(rate.max(8_000), Relaxed);
+        self.measured.store(0, Relaxed);
         self.come.store(0, Relaxed);
         for shown in [&self.shown.sung, &self.shown.tuned, &self.shown.level, &self.shown.delay, &self.shown.howls] { shown.store(0, Relaxed); }
-        *chain = Some(Box::new(Chain::new(rate.max(8000), sound)));
+        let built = Chain::new(rate.max(8_000), sound);
+        self.software_frames.store(built.tune.latency() + built.read.margin as u32, Relaxed);
+        *chain = Some(Box::new(built));
         self.on.store(true, Release);
     }
 
@@ -111,11 +126,63 @@ impl LiveVoice {
 
     pub fn stop(&self) {
         self.on.store(false, Release);
+        self.probe_active.store(false, Release);
+        *self.probe.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.measured.store(0, Relaxed);
         self.aside(false);
         *self.chain.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     pub fn set(&self, sound: Sound) { *self.sound.lock().unwrap_or_else(|e| e.into_inner()) = sound; }
+
+    pub fn measured_delay(&self) -> Option<f32> {
+        let s = f32::from_bits(self.measured.load(Relaxed));
+        (s > 0.0).then_some(s)
+    }
+
+    pub fn set_measured_delay(&self, seconds: Option<f32>) {
+        self.measured.store(seconds.filter(|&s| s > 0.0 && s.is_finite()).unwrap_or(0.0).to_bits(), Relaxed);
+    }
+
+    pub fn start_delay_probe(&'static self) -> Result<crate::delay_probe::Job, String> {
+        if !self.on() { return Err("Connect a microphone to sing".to_owned()); }
+        if self.probe_active.load(Acquire) { return Err("Measuring the delay...".to_owned()); }
+        let out_rate = self.out_rate.load(Relaxed).max(8_000);
+        let software_frames = self.software_frames.load(Relaxed);
+        let calculated_s = {
+            let d = f32::from_bits(self.shown.delay.load(Relaxed));
+            (d > 0.0).then_some(f64::from(d))
+        };
+        let io = crate::delay_probe::ProbeIo::new(out_rate, software_frames, calculated_s);
+        *self.probe.lock().unwrap_or_else(|e| e.into_inner()) = Some(io);
+        self.probe_active.store(true, Release);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_bg = cancel.clone();
+        std::thread::Builder::new().name("delay probe".into()).spawn(move || {
+            let outcome = crate::delay_probe::run_protocol(
+                |f| {
+                    if let Ok(mut guard) = self.probe.lock()
+                        && let Some(io) = guard.as_mut()
+                    {
+                        f(io);
+                    }
+                },
+                || self.rate.load(Relaxed).max(self.out_rate.load(Relaxed)),
+                &cancel_bg,
+                || {
+                    self.probe_active.store(false, Release);
+                    if let Ok(mut guard) = self.probe.lock() { *guard = None; }
+                },
+            );
+            let _ = tx.send(outcome);
+        }).map_err(|e| {
+            self.probe_active.store(false, Release);
+            *self.probe.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            e.to_string()
+        })?;
+        Ok(crate::delay_probe::Job::new(rx, cancel))
+    }
 
     pub fn told(&self) -> Told {
         let of = |shown: &AtomicU32| f32::from_bits(shown.load(Relaxed));
@@ -131,6 +198,17 @@ impl LiveVoice {
         if !self.on() || self.asio.load(Relaxed) != asio { return; }
         self.rate.store(rate.max(1), Relaxed);
         let first = self.first.load(Relaxed) as usize;
+        if self.probe_active.load(Acquire) {
+            if let Ok(mut guard) = self.probe.try_lock()
+                && let Some(io) = guard.as_mut()
+            {
+                io.push_input(rate, frames, Instant::now(), |k| {
+                    let v = at(first, k);
+                    if v.is_finite() { v } else { 0.0 }
+                });
+            }
+            return;
+        }
         let put = self.ring.push_with(2 * frames, |k| { let v = at(first, k / 2); if v.is_finite() { v } else { 0.0 } }) / 2;
         let before = self.come.fetch_add(put as u64, Relaxed);
         if let (Some(heard_at), Ok(mut clock)) = (heard_at, self.clock.try_lock()) { *clock = Some((before, heard_at)); }
@@ -150,6 +228,16 @@ impl LiveVoice {
 
     fn sing(&self, stereo: &mut [f32], plays_at: Option<Instant>) {
         if !self.on() { return; }
+        if self.probe_active.load(Acquire) {
+            if let Ok(mut guard) = self.probe.try_lock()
+                && let Some(io) = guard.as_mut()
+            {
+                io.fill_output(stereo, Instant::now());
+            } else {
+                stereo.fill(0.0);
+            }
+            return;
+        }
         let Ok(mut chain) = self.chain.try_lock() else { return };
         let Some(chain) = chain.as_mut() else { return };
         if let Ok(sound) = self.sound.try_lock() { chain.sound = *sound; }
@@ -159,6 +247,7 @@ impl LiveVoice {
         let from = self.rate.load(Relaxed);
         if from == 0 { return; }
         for part in stereo.chunks_mut(2 * MOST) { chain.play(part, &self.ring, from); }
+        self.software_frames.store(chain.tune.latency() + chain.read.margin as u32, Relaxed);
         let show = |shown: &AtomicU32, v: f32| shown.store(v.to_bits(), Relaxed);
         show(&self.shown.sung, chain.pitch[0]);
         show(&self.shown.tuned, chain.pitch[1]);
@@ -714,6 +803,35 @@ mod tests {
             let (speakers, headphones) = (sings(true, echo), sings(false, echo));
             assert!(headphones > 0.04 && (speakers / headphones - 1.0).abs() < 0.1, "echo {echo}: {speakers} with loudspeakers, {headphones} without");
         }
+    }
+
+    #[test]
+    fn while_measuring_the_voice_does_not_come_back() {
+        let voice = LiveVoice::new();
+        voice.start(&input(), RATE, Sound { tune: 0.0, echo: 0.0, ..Sound::default() });
+        let mut io = crate::delay_probe::ProbeIo::new(RATE, 154, None);
+        io.begin_ambient(RATE);
+        *voice.probe.lock().unwrap() = Some(io);
+        voice.probe_active.store(true, Release);
+        let mut peak = 0.0f32;
+        for _ in 0..40 {
+            voice.push(false, RATE, 128, None, |_, _| 0.8);
+            let mut stereo = [0.0f32; 256];
+            voice.add(&mut stereo, None);
+            peak = stereo.iter().fold(peak, |p, &x| p.max(x.abs()));
+        }
+        assert_eq!(peak, 0.0, "during ambient check nothing plays back");
+        if let Some(io) = voice.probe.lock().unwrap().as_mut() {
+            io.begin_sweep(-30.0, RATE);
+        }
+        let mut sweep_peak = 0.0f32;
+        for _ in 0..20 {
+            let mut stereo = [0.0f32; 256];
+            voice.add(&mut stereo, None);
+            sweep_peak = stereo.iter().fold(sweep_peak, |p, &x| p.max(x.abs()));
+        }
+        assert!(sweep_peak > 0.02 && sweep_peak < 0.04, "sweep played at -30 dBFS, got {sweep_peak}");
+        voice.stop();
     }
 
     #[test]
