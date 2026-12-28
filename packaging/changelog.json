@@ -4,14 +4,6 @@
   "sections": [
     {
       "date": "2026-12-29",
-      "title": "AQUILA · plug-in windows stay in reach",
-      "changes": [
-        "A plug-in's window no longer slides under the bar at the top on Linux and on a Mac. Its title bar stops below it, where you can take it again, as it already did on Windows; one that was lost there comes back when its song opens. Detached, a window still goes anywhere on the screen.",
-        "View > Into workspace brings plug-in windows back too on Linux and on a Mac. It moved only AQUILA's own windows there."
-      ]
-    },
-    {
-      "date": "2026-12-28",
       "title": "AQUILA · karaoke that writes its own words",
       "changes": [
         "Karaoke writes the words by itself. It listens to the singer and writes down the words, line by line and in time, in some hundred languages, and you can sing as soon as the first lines are there. Nothing leaves your computer; what it needs is downloaded once, 760 MB. Click a line to correct it.",
@@ -30,7 +22,9 @@
         "Play plays what you work on: the song once a clip is in it, the pattern while the one you write is nowhere in the song. It played the pattern alone after you had put it in the song. What you choose in the display stays.",
         "Drop audio files on the Mixer: each gets a track and a Mixer track of its own, from the strip you drop them on. Nothing happened before.",
         "Double-click an audio clip for its own gain, pitch, pan, fades, mute and reverse, in the inspector. It opened ML Sampler, which Alt and a double-click still do.",
-        "The level meters read on when you jump to another place while a song plays, change the buffer or switch the audio device. They could stand still for many seconds, while a recording still moved them."
+        "The level meters read on when you jump to another place while a song plays, change the buffer or switch the audio device. They could stand still for many seconds, while a recording still moved them.",
+        "A plug-in's window no longer slides under the bar at the top on Linux and on a Mac. Its title bar stops below it, where you can take it again, as it already did on Windows; one that was lost there comes back when its song opens. Detached, a window still goes anywhere on the screen.",
+        "View > Into workspace brings plug-in windows back too on Linux and on a Mac. It moved only AQUILA's own windows there."
       ]
     },
     {
