@@ -2285,6 +2285,11 @@ pub struct App {
     pub(crate) pattern_render: Option<crate::pattern_render::Pending>,
     /// The playlist's Consolidate or Export all playlist tracks, running as an export (`playlist::Render`).
     pub(crate) playlist_render: Option<crate::playlist::Render>,
+    /// The Release workspace's render queue and the export that is running (`crate::release`).
+    pub(crate) release_queue: Vec<crate::release::Task>,
+    pub(crate) release_active: Option<crate::release::Task>,
+    /// Release background workers (analysis or package writing).
+    pub(crate) release_workers: Vec<std::sync::mpsc::Receiver<crate::release::Done>>,
     /// `device::opens` when the hosted plugins last followed the output device's rate (`follow_device`).
     device_opens: u64,
     /// The project, tempo, hosted-plugin edit revision, Lemon Studio's own saved state (`lemon_state::saved_form`) and
@@ -2687,6 +2692,9 @@ impl App {
             consolidation: None,
             channel_bounce: None,
             playlist_render: None,
+            release_queue: Vec::new(),
+            release_active: None,
+            release_workers: Vec::new(),
             mixer_ara: None,
             signal_job: None,
             hard_clip_job: None,
@@ -3013,6 +3021,9 @@ impl App {
                 }
                 if let Some(p) = self.playlist_render.take() {
                     return self.playlist_render_done(p, r);
+                }
+                if let Some(task) = self.release_active.take() {
+                    return self.release_render_done(task, r);
                 }
                 self.state.message = Some(match r {
                     Ok((secs, files)) => {
@@ -3635,6 +3646,12 @@ impl App {
                 if reply == crate::dialog::Reply::Button(crate::dialog::Answer::Yes) {
                     self.state.message = Some(crate::group_export::export_over(self, dir));
                 }
+            }
+            Then::ReleaseAnalysisFile => {
+                if let Some(p) = file { crate::release::analyze_file(self, p); }
+            }
+            Then::ReleasePackageDir => {
+                if let Some(p) = file { crate::release::set_package_parent(self, p); }
             }
             Then::FactoryFolder => {
                 if let Some(p) = file {
@@ -6459,6 +6476,7 @@ impl App {
         }
         crate::tips::tick(self);
         crate::collaboration::tick(self);
+        crate::release::tick(self);
         // Note properties close when the piano roll shows another pattern (spec: ui/piano-note-properties.md §1).
         if crate::note_props::follow(&mut self.state) {
             self.invalidate();

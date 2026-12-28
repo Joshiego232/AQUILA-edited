@@ -197,6 +197,10 @@ pub enum Then {
     RecordTo(u16),
     /// FILE ▸ Export all playlist track groups...: the rendering folder (`crate::group_export`).
     GroupExport,
+    /// Release: the audio file picked for analysis (`crate::release`).
+    ReleaseAnalysisFile,
+    /// Release: the folder the release package goes into (`crate::release`).
+    ReleasePackageDir,
     /// "Confirm save as" over the Export form: Yes renders over the files there (`App::export_replace`).
     ExportReplace,
     /// "Confirm save as" for Export all playlist track groups into this folder: Yes renders over the files there.

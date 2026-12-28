@@ -78,8 +78,14 @@ pub fn paint(ui: &mut Ui, s: &State, _f: &FrameInfo) {
             line(ui, x, &mut ly, content_w, t, t.text_dim, "Streaming profiles are estimates; verify current platform documentation before relying on exact behavior.");
         }
         RelTab::Analysis => {
-            if button(ui, Rect::new(x, y, 150.0, 26.0), "Analyse master", Action::Release(RelAct::Analyze), false, "Measure the project's longest rendered or recorded WAV") {}
+            if button(ui, Rect::new(x, y, 190.0, 26.0), "Analyse song", Action::Release(RelAct::Analyze), false, "Render the song as the export does and measure it") {}
+            if button(ui, Rect::new(x + 196.0, y, 160.0, 26.0), "Choose file...", Action::Release(RelAct::PickAnalysisFile), false, "Measure a WAV file you pick instead") {}
             y += 34.0;
+            if r.analysis_pending {
+                line(ui, x, &mut y, content_w, t, t.accent, "Analysing on a worker thread...");
+            } else if let Some(p) = &r.analysis_pick {
+                line(ui, x, &mut y, content_w, t, t.text_dim, &format!("Picked file: {p}"));
+            }
             if let Some(a) = &r.analysis {
                 line(ui, x, &mut y, content_w, t, t.text, &format!("Source: {}   {:.2} s, {} Hz, {}-bit", r.analysis_source, a.duration_secs, a.sample_rate, a.bit_depth));
                 line(ui, x, &mut y, content_w, t, t.text, &format!("Integrated {:.2} LUFS   Short-term max {:.2} / min {:.2} LUFS   Momentary max {:.2} LUFS", a.integrated_lufs, a.short_term_max_lufs, a.short_term_min_lufs, a.momentary_max_lufs));
@@ -131,8 +137,8 @@ pub fn paint(ui: &mut Ui, s: &State, _f: &FrameInfo) {
                 }
                 line(ui, x, &mut y, content_w, t, t.text_dim, "Offline estimates following ITU-R BS.1770 / EBU R128 principles; not certified compliance.");
             } else {
-                line(ui, x, &mut y, content_w, t, t.text_dim, "Analyse the project's master: the longest WAV referenced by a channel is measured offline.");
-                line(ui, x, &mut y, content_w, t, t.text_dim, "Integrated, short-term and momentary LUFS, LRA, true/sample peak, RMS, crest, DC, stereo correlation/balance, mono compatibility, clipping, silence, rate, bit depth, bands.");
+                line(ui, x, &mut y, content_w, t, t.text_dim, "Analyse song renders the open song as the export does (48 kHz 24-bit stereo), then measures it on a worker thread.");
+                line(ui, x, &mut y, content_w, t, t.text_dim, "Or press Choose file... to measure a WAV you pick. Integrated, short-term and momentary LUFS, LRA, true/sample peak, RMS, crest, DC, stereo correlation/balance, mono compatibility, clipping, silence, rate, bit depth, bands.");
             }
         }
         RelTab::Preview => {
@@ -162,20 +168,39 @@ pub fn paint(ui: &mut Ui, s: &State, _f: &FrameInfo) {
             line(ui, x, &mut y, content_w, t, t.text_dim, "Platform names are estimates from commonly published targets; verify current official documentation. No guarantee of exact platform behavior.");
         }
         RelTab::Deliverables => {
-            line(ui, x, &mut y, content_w, t, t.text_dim, "Select deliverables. Existing export renderers and formats are used; missing media is reported, never faked.");
-            for (i, d) in os_release::deliverables::DELIVERABLES.iter().enumerate().take(12) {
+            line(ui, x, &mut y, content_w, t, t.text_dim, "Select deliverables, then render them from the open song with the existing export renderers. Missing media is reported, never faked.");
+            let n = os_release::deliverables::DELIVERABLES.len();
+            for (i, d) in os_release::deliverables::DELIVERABLES.iter().enumerate() {
                 let on = r.selected.iter().any(|x| x == d.id);
-                let w = ((content_w - 12.0) / 2.0).max(120.0);
+                let w = ((content_w - 12.0) / 2.3).max(120.0);
                 let col = i % 2;
-                let row_y = y + (i / 2) as f32 * 30.0;
-                button(ui, Rect::new(x + col as f32 * (w + 12.0), row_y, w, 25.0), &format!("{} {}", if on { "✓" } else { " " }, d.name), Action::Release(RelAct::ToggleDeliverable(i)), on, d.description);
-                let _ = row_y;
+                let row_y = y + (i / 2) as f32 * 28.0;
+                button(ui, Rect::new(x + col as f32 * (w + 12.0), row_y, w, 24.0), &format!("{} {}", if on { "✓" } else { " " }, d.name), Action::Release(RelAct::ToggleDeliverable(i)), on, d.description);
             }
-            y += 6.0 * 30.0 + 6.0;
+            y += ((n + 1) / 2) as f32 * 28.0 + 2.0;
+            let bx = x;
+            if button(ui, Rect::new(bx, y, 140.0, 26.0), "Render selected", Action::Release(RelAct::RenderSelected), false, "Render the selected deliverables from the open song") {}
+            if button(ui, Rect::new(bx + 146.0, y, 120.0, 26.0), "Cancel render", Action::Release(RelAct::CancelRender), false, "Stop the render queue; the song is not changed") {}
+            y += 32.0;
+            if r.rendering {
+                line(ui, x, &mut y, content_w, t, t.accent, &format!("Rendering... progress {:.0}%  queue {}", r.progress * 100.0, r.queue_len));
+            } else {
+                line(ui, x, &mut y, content_w, t, t.text_dim, &format!("Selected: {}. Rendered files ready: {}. Filename template: {{artist}} - {{title}} - {{deliverable}}.", r.selected.len(), r.rendered.len()));
+            }
+            // Track and bus roles: click a track to cycle its role.
+            let tracks: Vec<u16> = (1..s.project.mixer.len() as u16).filter(|&t| s.project.channels.iter().any(|c| c.mixer_track == t)).take(8).collect();
+            let mut rx = x;
+            for t in tracks {
+                let role = rel::role_of(s, t);
+                let label = format!("{}: {}", s.project.mixer.get(t as usize).and_then(|m| m.name.clone()).filter(|n| !n.trim().is_empty()).or_else(|| s.project.channels.iter().find(|c| c.mixer_track == t).and_then(|c| c.name.clone())).unwrap_or_else(|| format!("Track {t}")), role.label());
+                let w = (ui.c.text_width(fnt(11.0), &label) + 18.0).min(200.0);
+                if rx + w > x + content_w { rx = x; y += 28.0; }
+                button(ui, Rect::new(rx, y, w, 24.0), &label, Action::Release(RelAct::CycleRole(t)), false, "Click to change this track's role");
+                rx += w + 4.0;
+            }
+            if rx > x { y += 30.0; }
             line(ui, x, &mut y, content_w, t, t.text_dim, "Roles: Lead vocal, Background vocals, Ad-libs, Drums, Bass, Instruments, Effects, Other.");
-            line(ui, x, &mut y, content_w, t, t.text_dim, &format!("Selected: {}. Filename template: {{artist}} - {{title}} - {{deliverable}}.", r.selected.len()));
-            line(ui, x, &mut y, content_w, t, t.text_dim, "Recipes: Full release (default). Sample-rate conversion and dither follow each deliverable's settings.");
-            line(ui, x, &mut y, content_w, t, t.text_dim, "Clean versions use explicit user-defined censor regions or approved edits; no automatic explicit-lyric detection is claimed.");
+            line(ui, x, &mut y, content_w, t, t.text_dim, "Stems render one file per role group; individual tracks render one file per mixer track. Clean versions need user-defined censor regions or approved edits and are not rendered automatically.");
         }
         RelTab::Metadata => {
             if button(ui, Rect::new(x, y, 160.0, 25.0), "Read from project", Action::Release(RelAct::ReadProject), false, "Copy title, artist and genre from the project info") {}
@@ -236,8 +261,14 @@ pub fn paint(ui: &mut Ui, s: &State, _f: &FrameInfo) {
             }
         }
         RelTab::Package => {
-            if button(ui, Rect::new(x, y, 180.0, 28.0), "Build release package", Action::Release(RelAct::BuildPackage), false, "Create Artist - Title folders, checksums, QC report and ZIP") {}
-            y += 36.0;
+            if button(ui, Rect::new(x, y, 170.0, 28.0), "Choose destination...", Action::Release(RelAct::ChoosePackageDir), false, "Pick the folder the release package goes into") {}
+            if button(ui, Rect::new(x + 176.0, y, 190.0, 28.0), "Build release package", Action::Release(RelAct::BuildPackage), false, "Write Artist - Title folders from rendered files, checksums, QC report and ZIP") {}
+            y += 34.0;
+            line(ui, x, &mut y, content_w, t, t.text_dim, &format!("Destination: {}", r.package_parent.as_deref().unwrap_or("(choose a folder)")));
+            if r.package_busy {
+                line(ui, x, &mut y, content_w, t, t.accent, "Writing the package on a worker thread...");
+            }
+            y += 4.0;
             if let Some(dir) = &r.package_dir {
                 line(ui, x, &mut y, content_w, t, t.text, &format!("Package: {dir}"));
                 line(ui, x, &mut y, content_w, t, t.text_dim, "Folders: Masters, Instrumental, Acapella, Performance, Stems, Artwork, Lyrics, Metadata, Reports, Checksums.");
@@ -250,12 +281,10 @@ pub fn paint(ui: &mut Ui, s: &State, _f: &FrameInfo) {
                 }
                 if r.qc.len() > 8 { line(ui, x, &mut y, content_w, t, t.text_dim, &format!("… {} more in Reports/quality-control.txt", r.qc.len() - 8)); }
             } else {
-                let dir = crate::data_folder::folder(s).unwrap_or_else(|| crate::track_rec::folder(s)).join("Releases");
-                line(ui, x, &mut y, content_w, t, t.text_dim, &format!("Packages are written under {} (an existing folder is never overwritten).", dir.display()));
+                line(ui, x, &mut y, content_w, t, t.text_dim, "Choose where the package goes, then build it. An existing package folder is never overwritten: a numbered name is used.");
                 line(ui, x, &mut y, content_w, t, t.text_dim, "Artist - Title/ with Masters, Instrumental, Acapella, Performance, Stems, Artwork, Lyrics, Metadata, Reports and Checksums.");
-                line(ui, x, &mut y, content_w, t, t.text_dim, "Existing rendered/recorded WAVs are packaged unchanged as Masters/Stems; metadata, lyrics, artwork and analysis are included.");
-                line(ui, x, &mut y, content_w, t, t.accent, "Missing deliverables (instrumental, acapella, clean, TV mix, performance track, stems split, previews) are listed in QC, not invented.");
-                line(ui, x, &mut y, content_w, t, t.text_dim, "ZIP packaging with SHA-256 checksums and a human-readable QC report. Basic lyric video export is not included in this build.");
+                line(ui, x, &mut y, content_w, t, t.text_dim, &format!("Only files rendered from the song by Release go into the package ({} ready). Raw channel samples are never packaged.", r.rendered.len()));
+                line(ui, x, &mut y, content_w, t, t.text_dim, "ZIP packaging with SHA-256 checksums and a human-readable QC report, written on a worker thread. Basic lyric video export is not included in this build.");
             }
         }
     }

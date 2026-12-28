@@ -4,9 +4,16 @@
 
 //! AQUILA Release: application side of the release preparation workspace. Analysis, loudness/peak measurement,
 //! streaming preview estimates, metadata/lyrics/artwork inspection and release package generation live in
-//! `os-release`; this module connects them to the project and writes files on request.
+//! `os-release`; this module connects them to the open song. Deliverables are rendered from the song through the
+//! existing export path (project clones only, so the song is never changed), analysis and package writing run on
+//! worker threads, and a package holds only audio that Release rendered from the song.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::TryRecvError;
+
+use os_model::{Clip, Project};
+use os_release::deliverables::{Role, DELIVERABLES};
 
 use crate::app::{Action, App, State};
 
@@ -17,13 +24,18 @@ pub enum RelAct {
     Tab(usize),
     ReadProject,
     Analyze,
+    PickAnalysisFile,
     Profile(usize),
     Normalize(bool),
     Mono,
     Small,
     ToggleDeliverable(usize),
-    AddTrackByRole,
+    RenderSelected,
+    CancelRender,
+    SetRole(u16, usize),
+    CycleRole(u16),
     BuildPackage,
+    ChoosePackageDir,
     ExportMetadata(u8),
     ExportLyrics(u8),
     ValidateLyrics,
@@ -55,20 +67,66 @@ pub const TABS: [(&str, RelTab); 8] = [
     ("Export package", RelTab::Package),
 ];
 
+/// One rendered deliverable file: made from the song by the export path, and the only audio a package may hold.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RenderedFile {
+    pub deliverable: String,
+    pub label: String,
+    /// Folder inside the release package (`Masters`, `Instrumental`, ...).
+    pub folder: &'static str,
+    pub name: String,
+    pub path: PathBuf,
+}
+
+/// One queued Release render: the deliverable and the project copy the export renders.
+#[derive(Clone)]
+pub struct Task {
+    pub id: String,
+    pub label: String,
+    pub package_folder: &'static str,
+    pub job: crate::export::Job,
+    pub project: Project,
+    pub analyze: bool,
+}
+
+/// What a Release worker sends back to the interface.
+pub enum Done {
+    Analysis { source: String, result: Result<os_release::Analysis, String> },
+    Package(Result<PackageDone, String>),
+}
+
+pub struct PackageDone {
+    pub root: PathBuf,
+    pub zip: PathBuf,
+    pub files: usize,
+    pub qc: Vec<String>,
+}
+
 pub struct ReleaseUi {
     pub open: bool,
     pub tab: usize,
     pub metadata: os_release::Metadata,
     pub analysis: Option<os_release::Analysis>,
     pub analysis_source: String,
+    pub analysis_pick: Option<String>,
+    pub analysis_pending: bool,
     pub preview: os_release::preview::PreviewSettings,
     pub selected: Vec<String>,
+    pub roles: BTreeMap<u16, Role>,
     pub lyrics: os_release::LyricsDoc,
     pub lyrics_loaded: bool,
     pub artwork: Option<os_release::ArtworkInfo>,
     pub artwork_path: Option<String>,
     pub artwork_bytes: Vec<u8>,
     pub package_dir: Option<String>,
+    pub package_parent: Option<String>,
+    pub package_busy: bool,
+    pub rendered: Vec<RenderedFile>,
+    pub render_dir: Option<String>,
+    pub rendering: bool,
+    pub queue_len: usize,
+    pub progress: f32,
+    pub cancel_requested: bool,
     pub qc: Vec<String>,
     pub lyrics_format: os_release::LyricFormat,
 }
@@ -81,14 +139,25 @@ impl Default for ReleaseUi {
             metadata: os_release::Metadata::default(),
             analysis: None,
             analysis_source: String::new(),
+            analysis_pick: None,
+            analysis_pending: false,
             preview: os_release::preview::PreviewSettings::default(),
             selected: vec!["distribution_master".into(), "instrumental".into(), "acapella".into(), "stems".into(), "artwork".into(), "lyrics".into(), "metadata".into()],
+            roles: BTreeMap::new(),
             lyrics: os_release::LyricsDoc::default(),
             lyrics_loaded: false,
             artwork: None,
             artwork_path: None,
             artwork_bytes: Vec::new(),
             package_dir: None,
+            package_parent: None,
+            package_busy: false,
+            rendered: Vec::new(),
+            render_dir: None,
+            rendering: false,
+            queue_len: 0,
+            progress: 0.0,
+            cancel_requested: false,
             qc: Vec::new(),
             lyrics_format: os_release::LyricFormat::Lrc,
         }
@@ -122,9 +191,7 @@ fn read_project(app: &mut App) {
     if r.metadata.bpm.is_empty() {
         r.metadata.bpm = format!("{tempo:.1}");
     }
-    if r.metadata.release_date.is_empty() {
-        r.metadata.release_date = "2026-12-27".into();
-    }
+    // The release date starts empty: the user types it.
 }
 
 fn tps(s: &State) -> f64 {
@@ -151,47 +218,401 @@ fn load_lyrics(app: &mut App) {
     app.state.release.lyrics_loaded = true;
 }
 
-/// Candidate rendered/recorded audio files in the project, in track order.
-fn project_audio(s: &State) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for c in &s.project.channels {
-        if let Some(p) = &c.sample_path {
-            let path = PathBuf::from(p);
-            if path.is_file() && !out.contains(&path) {
-                out.push(path);
-            }
-        }
-    }
-    out
-}
-
 fn base_dir(s: &State) -> PathBuf {
     let dir = crate::data_folder::folder(s).unwrap_or_else(|| crate::track_rec::folder(s)).join("Releases");
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
 
-fn analyze(app: &mut App) {
-    let files = project_audio(&app.state);
-    let Some(path) = files.into_iter().max_by_key(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)) else {
-        app.state.message = Some("Release analysis: render or record a master WAV first (no audio file in the project)".into());
+fn artist_title(s: &State) -> (String, String) {
+    let r = &s.release;
+    let artist = if r.metadata.artist.trim().is_empty() { "Unknown Artist".to_string() } else { r.metadata.artist.trim().to_string() };
+    let title = if r.metadata.title.trim().is_empty() { "Untitled".to_string() } else { r.metadata.title.trim().to_string() };
+    (artist, title)
+}
+
+fn render_root(s: &State) -> PathBuf {
+    let (artist, title) = artist_title(s);
+    base_dir(s).join("Rendered").join(crate::playlist::file_safe(&format!("{artist} - {title}")))
+}
+
+/// Length of the open song in ticks: the end of its last unmuted clip. `None` when the song has no clips.
+pub fn song_end(s: &State) -> Option<u32> {
+    let arr = s.project.arrangement()?;
+    arr.clips.iter().filter(|c| !c.muted).map(Clip::end).max().filter(|e| *e > 0)
+}
+
+fn track_label(s: &State, t: u16) -> String {
+    s.project
+        .mixer
+        .get(usize::from(t))
+        .and_then(|m| m.name.clone())
+        .filter(|n| !n.trim().is_empty())
+        .or_else(|| s.project.channels.iter().find(|c| c.mixer_track == t).and_then(|c| c.name.clone()))
+        .unwrap_or_else(|| format!("Track {t}"))
+}
+
+fn is_vocal(r: Role) -> bool {
+    matches!(r, Role::LeadVocal | Role::BackgroundVocals | Role::AdLibs)
+}
+
+fn default_role(s: &State, t: u16) -> Role {
+    let name = track_label(s, t).to_ascii_lowercase();
+    if name.contains("adlib") || name.contains("ad-lib") {
+        Role::AdLibs
+    } else if name.contains("backing") || name.contains("bgv") || name.contains("harmon") {
+        Role::BackgroundVocals
+    } else if name.contains("vocal") || name.contains("vox") || name.contains("lead") || name.contains("voice") {
+        Role::LeadVocal
+    } else if name.contains("drum") || name.contains("kick") || name.contains("snare") || name.contains("clap") || name.contains("hat") || name.contains("perc") || name.contains("cymbal") {
+        Role::Drums
+    } else if name.contains("bass") || name.contains("sub") {
+        Role::Bass
+    } else if name.contains("fx") || name.contains("effect") || name.contains("riser") || name.contains("sweep") {
+        Role::Effects
+    } else {
+        Role::Instruments
+    }
+}
+
+pub fn role_of(s: &State, t: u16) -> Role {
+    s.release.roles.get(&t).copied().unwrap_or_else(|| default_role(s, t))
+}
+
+fn set_role(app: &mut App, track: u16, role: Role) {
+    app.state.release.roles.insert(track, role);
+    app.state.message = Some(format!("Role of {}: {}", track_label(&app.state, track), role.label()));
+    app.invalidate();
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Filter {
+    All,
+    NoLead,
+    NoVocals,
+    VocalsOnly,
+    RoleGroup(&'static str),
+    Track(u16),
+}
+
+fn apply_filter(p: &mut Project, s: &State, filter: Filter) {
+    let roles: Vec<Role> = (0..p.mixer.len()).map(|i| role_of(s, i as u16)).collect();
+    let keep: Vec<bool> = (0..p.mixer.len())
+        .map(|i| {
+            if i == 0 {
+                return true;
+            }
+            let r = roles[i];
+            match filter {
+                Filter::All => true,
+                Filter::NoLead => r != Role::LeadVocal,
+                Filter::NoVocals => !is_vocal(r),
+                Filter::VocalsOnly => is_vocal(r),
+                Filter::RoleGroup(g) => r.folder() == g,
+                Filter::Track(t) => i == usize::from(t),
+            }
+        })
+        .collect();
+    for (i, m) in p.mixer.iter_mut().enumerate() {
+        if i > 0 {
+            m.enabled = m.enabled && keep[i];
+        }
+    }
+}
+
+fn deliverable_job(s: &State, d: &os_release::deliverables::Deliverable, id: &str, dir: &Path, name: &str, end: u32) -> crate::export::Job {
+    let mut o = crate::export::Options {
+        formats: [false, false, false, false],
+        wav_depth: if d.bit_depth == Some(16) { 0 } else { 1 },
+        dither: d.dither,
+        rate: d.sample_rate.unwrap_or(0),
+        tail: crate::export::Tail::Cut,
+        hq: true,
+        split: false,
+        playlist_solo: false,
+        insert_fx: true,
+        master_fx: true,
+        markers: false,
+        loops: false,
+        note_markers: false,
+        tempo: false,
+        reveal: false,
+        channels: 0,
+        ..crate::export::Options::default()
+    };
+    let mut span = end;
+    match d.format {
+        "mp3" => {
+            o.formats = [false, false, true, false];
+            o.mp3_kbps = 192;
+            o.rate = 44_100;
+            let preview_ticks = (tps(s) * 30.0).round().max(1.0) as u32;
+            span = end.min(preview_ticks.max(1));
+        }
+        _ => o.formats = [true, false, false, false],
+    }
+    let mut j = crate::pattern_render::job(s, dir, name);
+    j.options = o;
+    j.name = name.to_string();
+    j.folder = dir.to_path_buf();
+    j.span = Some((0, u64::from(span)));
+    j.tempo = (s.project.tick_tempo(s.tempo), f64::from(span) / f64::from(s.project.ppq.max(1)));
+    j.markers.clear();
+    j.loop_frames = None;
+    j.regions.clear();
+    j.playlist_solos.clear();
+    j.mute_track = None;
+    j.practice = None;
+    j.capture_tracks = None;
+    j.immersive = None;
+    j.primary_track = None;
+    j.tracks.clear();
+    j.stems.clear();
+    j.auto_number = false;
+    let targets = j.targets();
+    j.approved_replacements = targets;
+    let _ = id;
+    j
+}
+
+fn push_task(tasks: &mut Vec<Task>, s: &State, base: &Project, d: &os_release::deliverables::Deliverable, filter: Filter, label: String, package_folder: &'static str, stem: String, end: u32, root: &Path) {
+    let mut project = base.clone();
+    apply_filter(&mut project, s, filter);
+    let job = deliverable_job(s, d, d.id, root, &stem, end);
+    tasks.push(Task { id: d.id.to_string(), label, package_folder, job, project, analyze: false });
+}
+
+fn filename_stem(s: &State, deliverable: &str) -> String {
+    let (artist, title) = artist_title(s);
+    let m = &s.release.metadata;
+    os_release::deliverables::filename("{artist} - {title} - {deliverable}", &artist, &title, &m.version, deliverable, &m.release_date, "")
+}
+
+fn build_tasks(app: &mut App) -> Result<Vec<Task>, String> {
+    let s = &app.state;
+    let Some(end) = song_end(s) else { return Err("Release: the song has no unmuted clips to render".into()) };
+    let root = render_root(s);
+    std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let base = crate::rack::play_project(s);
+    let mut tasks: Vec<Task> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    for id in &s.release.selected {
+        let Some(d) = os_release::deliverables::find(id) else { continue };
+        match d.id {
+            "clean" => {
+                notes.push("Clean version skipped: define censor regions or an approved edit first".into());
+            }
+            "stems" => {
+                for role in Role::ALL {
+                    let folder = role.folder();
+                    let present = (1..base.mixer.len()).any(|t| base.mixer[t].enabled && role_of(s, t as u16).folder() == folder);
+                    if present {
+                        let label = format!("Stems - {folder}");
+                        let stem = filename_stem(s, &label);
+                        push_task(&mut tasks, s, &base, d, Filter::RoleGroup(folder), label, "Stems", stem, end, &root);
+                    }
+                }
+            }
+            "tracks" => {
+                for t in 1..base.mixer.len() {
+                    if !base.mixer[t].enabled {
+                        continue;
+                    }
+                    if !s.project.channels.iter().any(|c| usize::from(c.mixer_track) == t && c.enabled) {
+                        continue;
+                    }
+                    let label = format!("Track {:02} {}", t, track_label(s, t as u16));
+                    let stem = filename_stem(s, &label);
+                    push_task(&mut tasks, s, &base, d, Filter::Track(t as u16), label, "Stems", stem, end, &root);
+                }
+            }
+            _ => {
+                let filter = match d.id {
+                    "instrumental" | "performance" => Filter::NoVocals,
+                    "acapella" => Filter::VocalsOnly,
+                    "tv_mix" => Filter::NoLead,
+                    _ => Filter::All,
+                };
+                let stem = filename_stem(s, d.name);
+                push_task(&mut tasks, s, &base, d, filter, d.name.to_string(), d.folder, stem, end, &root);
+            }
+        }
+    }
+    app.state.release.render_dir = Some(root.display().to_string());
+    if !notes.is_empty() {
+        app.state.message = Some(notes.join("; "));
+    }
+    if tasks.is_empty() && notes.is_empty() {
+        return Err("Release: select at least one deliverable to render".into());
+    }
+    Ok(tasks)
+}
+
+fn next_task(app: &mut App) {
+    let Some(task) = app.release_queue.pop() else {
+        app.state.release.rendering = false;
+        app.state.release.queue_len = 0;
+        app.state.release.progress = 0.0;
+        app.release_active = None;
+        if !app.state.release.analysis_pending {
+            app.state.message = Some(format!("Release render finished: {} file(s) ready", app.state.release.rendered.len()));
+        }
         app.invalidate();
         return;
     };
-    let bytes = match std::fs::read(&path) {
-        Ok(b) => b,
-        Err(e) => { app.state.message = Some(format!("Could not read {}: {e}", path.display())); app.invalidate(); return; }
-    };
-    match os_release::analysis::read_wav(&bytes) {
-        Ok(audio) => {
-            let a = os_release::analyze(&audio);
-            app.state.release.analysis_source = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            app.state.message = Some(format!("Analysed {} ({:.1} s): {:.1} LUFS, {:.1} dBTP", app.state.release.analysis_source, a.duration_secs, a.integrated_lufs, a.true_peak_db));
-            app.state.release.analysis = Some(a);
-        }
-        Err(e) => app.state.message = Some(format!("Analysis failed for {}: {e}", path.display())),
+    app.release_active = Some(task.clone());
+    app.state.release.rendering = true;
+    app.state.release.queue_len = app.release_queue.len() + 1;
+    app.state.release.progress = 0.0;
+    app.state.message = Some(if task.analyze { "Rendering the song for analysis...".into() } else { format!("Rendering {}...", task.label) });
+    app.start_export_of(task.job.clone(), task.project.clone(), true);
+    if app.export.is_none() && app.state.playlist.vocal.pending_output.is_none() {
+        app.release_active = None;
+        app.release_queue.clear();
+        app.state.release.rendering = false;
+        app.state.release.queue_len = 0;
+        app.state.message = Some("Release: the render could not start (another export is running)".into());
     }
     app.invalidate();
+}
+
+fn render_selected(app: &mut App) {
+    if app.export.is_some() || app.release_active.is_some() || app.state.release.rendering {
+        app.state.message = Some("Release: another render is running".into());
+        app.invalidate();
+        return;
+    }
+    match build_tasks(app) {
+        Ok(mut tasks) => {
+            if tasks.is_empty() {
+                app.invalidate();
+                return;
+            }
+            tasks.reverse();
+            app.release_queue = tasks;
+            app.state.release.rendering = true;
+            app.state.release.cancel_requested = false;
+            app.state.release.queue_len = app.release_queue.len();
+            app.state.release.progress = 0.0;
+            next_task(app);
+        }
+        Err(e) => {
+            // Keep a previous note such as the skipped clean version if present.
+            if app.state.message.is_none() {
+                app.state.message = Some(e);
+            }
+            app.invalidate();
+        }
+    }
+}
+
+fn cancel_render(app: &mut App) {
+    app.release_queue.clear();
+    app.state.release.cancel_requested = true;
+    if app.export.is_some() {
+        app.export_cancel.store(true, std::sync::atomic::Ordering::Release);
+        app.state.message = Some("Cancelling the Release render...".into());
+    } else {
+        app.release_active = None;
+        app.state.release.rendering = false;
+        app.state.release.queue_len = 0;
+        app.state.release.progress = 0.0;
+        app.state.release.cancel_requested = false;
+        app.state.message = Some("Release render cancelled; the song was not changed".into());
+    }
+    app.invalidate();
+}
+
+fn spawn_worker(app: &mut App, f: impl FnOnce() -> Done + Send + 'static) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    app.release_workers.push(rx);
+}
+
+fn start_analysis_worker(app: &mut App, path: PathBuf) {
+    let source = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+    app.state.release.analysis_pending = true;
+    app.state.message = Some(format!("Analysing {}...", source));
+    spawn_worker(app, move || {
+        let result = match std::fs::read(&path) {
+            Ok(bytes) => match os_release::analysis::read_wav(&bytes) {
+                Ok(audio) => Ok(os_release::analyze(&audio)),
+                Err(e) => Err(format!("{}: {e}", path.display())),
+            },
+            Err(e) => Err(format!("Could not read {}: {e}", path.display())),
+        };
+        Done::Analysis { source, result }
+    });
+    app.invalidate();
+}
+
+/// Analyse a file the user picked (`RelAct::PickAnalysisFile`), on a worker thread.
+pub fn analyze_file(app: &mut App, path: PathBuf) {
+    start_analysis_worker(app, path);
+}
+
+fn analyze(app: &mut App) {
+    if app.state.release.analysis_pending {
+        app.state.message = Some("Release: an analysis is already running".into());
+        app.invalidate();
+        return;
+    }
+    if let Some(pick) = app.state.release.analysis_pick.clone() {
+        analyze_file(app, PathBuf::from(pick));
+        return;
+    }
+    if app.export.is_some() || app.release_active.is_some() || app.state.release.rendering {
+        app.state.message = Some("Release: another render is running".into());
+        app.invalidate();
+        return;
+    }
+    let s = &app.state;
+    let Some(end) = song_end(s) else {
+        app.state.message = Some("Release analysis: the song has no unmuted clips to render (or choose a file to analyse)".into());
+        app.invalidate();
+        return;
+    };
+    let Some(d) = os_release::deliverables::find("distribution_master") else { return };
+    let root = render_root(s).join("Analysis");
+    if let Err(e) = std::fs::create_dir_all(&root) {
+        app.state.message = Some(format!("Release analysis: {}: {e}", root.display()));
+        app.invalidate();
+        return;
+    }
+    let base = crate::rack::play_project(s);
+    let job = deliverable_job(s, d, d.id, &root, "Song master", end);
+    let task = Task { id: "analysis".into(), label: "Analysis master".into(), package_folder: "Masters", job, project: base, analyze: true };
+    app.release_queue.clear();
+    app.release_queue.push(task);
+    app.state.release.rendering = true;
+    app.state.release.cancel_requested = false;
+    app.state.release.queue_len = 1;
+    next_task(app);
+}
+
+fn pick_analysis_file(app: &mut App) {
+    use crate::filedlg::{FileDlg, Mode};
+    let start = crate::data_folder::folder(&app.state).unwrap_or_else(|| crate::track_rec::folder(&app.state));
+    let dlg = FileDlg::new(Mode::Open, "Choose a master audio file to analyse", "release", crate::dialog::Then::ReleaseAnalysisFile)
+        .filter("WAV audio", &["wav"])
+        .start((start.is_dir()).then_some(start).as_deref());
+    app.file_dialog(dlg);
+}
+
+pub fn set_package_parent(app: &mut App, dir: PathBuf) {
+    app.state.release.package_parent = Some(dir.display().to_string());
+    app.state.message = Some(format!("Release package destination: {}", dir.display()));
+    app.invalidate();
+}
+
+fn choose_package_dir(app: &mut App) {
+    use crate::filedlg::{FileDlg, Mode};
+    let start = crate::data_folder::folder(&app.state).unwrap_or_else(|| crate::track_rec::folder(&app.state));
+    let dlg = FileDlg::new(Mode::Folder, "Choose where the release package goes", "release-package", crate::dialog::Then::ReleasePackageDir)
+        .start((start.is_dir()).then_some(start).as_deref());
+    app.file_dialog(dlg);
 }
 
 fn find_artwork(app: &mut App) {
@@ -233,67 +654,126 @@ fn load_artwork(app: &mut App, path: &Path) {
     app.invalidate();
 }
 
+struct PackageInput {
+    parent: PathBuf,
+    metadata: os_release::Metadata,
+    lyrics: os_release::LyricsDoc,
+    artwork_bytes: Vec<u8>,
+    artwork_name: String,
+    analysis: Option<os_release::Analysis>,
+    analysis_source: String,
+    rendered: Vec<RenderedFile>,
+    notes: Vec<String>,
+}
+
+fn audio_lines(input: &PackageInput) -> Vec<String> {
+    input
+        .analysis
+        .as_ref()
+        .map(|a| {
+            vec![
+                format!("Source: {}", input.analysis_source),
+                format!("Integrated loudness: {:.2} LUFS", a.integrated_lufs),
+                format!("Short-term loudness max: {:.2} LUFS, min: {:.2} LUFS", a.short_term_max_lufs, a.short_term_min_lufs),
+                format!("Momentary loudness max: {:.2} LUFS", a.momentary_max_lufs),
+                format!("Loudness range: {:.2} LU", a.loudness_range_lu),
+                format!("True peak: {:.2} dBTP, sample peak: {:.2} dBFS", a.true_peak_db, a.sample_peak_db),
+                format!("RMS: {:.2} dBFS, crest: {:.2} dB", a.rms_db, a.crest_db),
+                format!("Stereo correlation: {:.2}, balance: {:.2}, mono loss: {:.2} dB", a.stereo_correlation, a.stereo_balance, a.mono_loss_db),
+                format!("Sample rate: {} Hz, bit depth: {}-bit", a.sample_rate, a.bit_depth),
+                format!("Warnings: {}", if a.warnings.is_empty() { "none".to_string() } else { a.warnings.iter().map(|w| w.text.clone()).collect::<Vec<_>>().join("; ") }),
+            ]
+        })
+        .unwrap_or_default()
+}
+
 fn build_package(app: &mut App) {
+    let Some(parent) = app.state.release.package_parent.clone().map(PathBuf::from) else {
+        app.state.message = Some("Release: choose the destination folder for the package first".into());
+        app.invalidate();
+        return;
+    };
+    if app.state.release.package_busy {
+        app.state.message = Some("Release: the package is being written".into());
+        app.invalidate();
+        return;
+    }
     let s = &app.state;
-    let artist = if s.release.metadata.artist.trim().is_empty() { "Unknown Artist".to_string() } else { s.release.metadata.artist.clone() };
-    let title = if s.release.metadata.title.trim().is_empty() { "Untitled".to_string() } else { s.release.metadata.title.clone() };
+    let (artist, title) = artist_title(s);
+    let artwork_name = s
+        .release
+        .artwork_path
+        .as_ref()
+        .and_then(|p| Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "cover.png".into());
+    let input = PackageInput {
+        parent,
+        metadata: s.release.metadata.clone(),
+        lyrics: s.release.lyrics.clone(),
+        artwork_bytes: s.release.artwork_bytes.clone(),
+        artwork_name,
+        analysis: s.release.analysis.clone(),
+        analysis_source: s.release.analysis_source.clone(),
+        rendered: s.release.rendered.clone(),
+        notes: s.release.qc.clone(),
+    };
+    let _ = (artist, title);
+    app.state.release.package_busy = true;
+    app.state.message = Some("Writing the release package on a worker thread...".into());
+    spawn_worker(app, move || Done::Package(package_worker(input)));
+    app.invalidate();
+}
+
+fn package_worker(input: PackageInput) -> Result<PackageDone, String> {
+    let artist = if input.metadata.artist.trim().is_empty() { "Unknown Artist".to_string() } else { input.metadata.artist.clone() };
+    let title = if input.metadata.title.trim().is_empty() { "Untitled".to_string() } else { input.metadata.title.clone() };
     let mut pkg = os_release::ReleasePackage::new(&artist, &title);
-    // Real audio already rendered/recorded in the project goes into the package unchanged.
-    let files = project_audio(s);
-    for (i, path) in files.iter().enumerate() {
-        if let Ok(bytes) = std::fs::read(path) {
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| format!("track-{}.wav", i + 1));
-            let folder = if i == 0 { "Masters" } else { "Stems" };
-            pkg.add(folder, &name, bytes);
+    let mut missing_rendered: Vec<String> = Vec::new();
+    // Only audio that Release rendered from the song. Raw channel samples are never put in a package.
+    for f in &input.rendered {
+        match std::fs::read(&f.path) {
+            Ok(bytes) => pkg.add(f.folder, &f.name, bytes),
+            Err(e) => missing_rendered.push(format!("Missing rendered file {} ({}): {e}", f.path.display(), f.label)),
         }
     }
-    for l in &s.release.qc {
-        pkg.report_lines.push(l.clone());
+    for n in &input.notes {
+        pkg.report_lines.push(n.clone());
     }
-    // Missing deliverable roles are listed for the QC report, not faked.
-    if files.is_empty() {
-        pkg.report_lines.push("Missing media: no rendered or recorded audio files were found in the project; export masters/stems before packaging".into());
+    if input.rendered.is_empty() {
+        pkg.report_lines.push("Missing media: no deliverables were rendered from the song; render deliverables before packaging".into());
     }
-    let audio_lines: Vec<String> = s.release.analysis.as_ref().map(|a| vec![
-        format!("Source: {}", s.release.analysis_source),
-        format!("Integrated loudness: {:.2} LUFS", a.integrated_lufs),
-        format!("Short-term loudness max: {:.2} LUFS, min: {:.2} LUFS", a.short_term_max_lufs, a.short_term_min_lufs),
-        format!("Momentary loudness max: {:.2} LUFS", a.momentary_max_lufs),
-        format!("Loudness range: {:.2} LU", a.loudness_range_lu),
-        format!("True peak: {:.2} dBTP, sample peak: {:.2} dBFS", a.true_peak_db, a.sample_peak_db),
-        format!("RMS: {:.2} dBFS, crest: {:.2} dB", a.rms_db, a.crest_db),
-        format!("Stereo correlation: {:.2}, balance: {:.2}, mono loss: {:.2} dB", a.stereo_correlation, a.stereo_balance, a.mono_loss_db),
-        format!("Sample rate: {} Hz, bit depth: {}-bit", a.sample_rate, a.bit_depth),
-        format!("Warnings: {}", if a.warnings.is_empty() { "none".to_string() } else { a.warnings.iter().map(|w| w.text.clone()).collect::<Vec<_>>().join("; ") }),
-    ]).unwrap_or_default();
-    pkg.add_text("Lyrics", "lyrics.lrc", &s.release.lyrics.export(os_release::LyricFormat::Lrc));
-    pkg.add_text("Lyrics", "lyrics.ttml", &s.release.lyrics.export(os_release::LyricFormat::Ttml));
-    pkg.add_text("Lyrics", "lyrics.txt", &s.release.lyrics.export(os_release::LyricFormat::Txt));
-    pkg.add_text("Metadata", "metadata.json", &s.release.metadata.to_json());
-    pkg.add_text("Metadata", "metadata.csv", &s.release.metadata.to_csv());
-    pkg.add_text("Metadata", "metadata.txt", &s.release.metadata.to_text());
-    if !s.release.artwork_bytes.is_empty() {
-        let name = s.release.artwork_path.as_ref().and_then(|p| Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| "cover.png".into());
-        pkg.add("Artwork", &name, s.release.artwork_bytes.clone());
+    for n in &missing_rendered {
+        pkg.report_lines.push(n.clone());
     }
-    // QC: required albums sections + metadata validation + analysis warnings.
+    let lines = audio_lines(&input);
+    pkg.add_text("Lyrics", "lyrics.lrc", &input.lyrics.export(os_release::LyricFormat::Lrc));
+    pkg.add_text("Lyrics", "lyrics.ttml", &input.lyrics.export(os_release::LyricFormat::Ttml));
+    pkg.add_text("Lyrics", "lyrics.txt", &input.lyrics.export(os_release::LyricFormat::Txt));
+    pkg.add_text("Metadata", "metadata.json", &input.metadata.to_json());
+    pkg.add_text("Metadata", "metadata.csv", &input.metadata.to_csv());
+    pkg.add_text("Metadata", "metadata.txt", &input.metadata.to_text());
+    if !input.artwork_bytes.is_empty() {
+        pkg.add("Artwork", &input.artwork_name, input.artwork_bytes.clone());
+    }
     let mut qc = pkg.qc(&["Masters", "Lyrics", "Metadata", "Reports", "Checksums"]);
-    if files.is_empty() {
-        qc.push("Missing media: no rendered or recorded audio files were found in the project; export masters/stems before packaging".into());
+    if input.rendered.is_empty() {
+        qc.push("Missing media: no deliverables were rendered from the song; render deliverables before packaging".into());
     }
-    for m in s.release.metadata.validate() {
+    qc.extend(missing_rendered);
+    for m in input.metadata.validate() {
         qc.push(format!("Metadata: {m}"));
     }
-    for m in s.release.lyrics.validate() {
+    for m in input.lyrics.validate() {
         qc.push(format!("Lyrics: {m}"));
     }
-    if let Some(a) = &s.release.analysis {
+    if let Some(a) = &input.analysis {
         for w in &a.warnings {
             let at = w.at_secs.map(|t| format!(" at {t:.2} s")).unwrap_or_default();
             qc.push(format!("Audio warning{at}: {}", w.text));
         }
     }
-    if let Some(art) = &s.release.artwork {
+    let info = os_release::inspect_artwork(&input.artwork_bytes).ok();
+    if let Some(art) = &info {
         for w in art.warnings() {
             qc.push(format!("Artwork: {w}"));
         }
@@ -303,23 +783,11 @@ fn build_package(app: &mut App) {
     for l in &qc {
         pkg.report_lines.push(l.clone());
     }
-    let dir = base_dir(s);
-    let old = app.state.release.package_dir.clone();
-    match pkg.write(&dir, &audio_lines) {
-        Ok(root) => {
-            let zip_path = root.with_extension("zip");
-            let _ = std::fs::write(&zip_path, pkg.zip_bytes());
-            app.state.release.package_dir = Some(root.display().to_string());
-            app.state.release.qc = qc;
-            let n = pkg.files.len();
-            app.state.message = Some(format!("Release package written: {} ({} files, QC notes: {}, zip: {})", root.display(), n, app.state.release.qc.len(), zip_path.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default()));
-        }
-        Err(e) => {
-            app.state.release.package_dir = old;
-            app.state.message = Some(format!("Could not write release package: {e}"));
-        }
-    }
-    app.invalidate();
+    let root = pkg.write(&input.parent, &lines)?;
+    let zip_path = root.with_extension("zip");
+    std::fs::write(&zip_path, pkg.zip_bytes()).map_err(|e| format!("{}: {e}", zip_path.display()))?;
+    let files = pkg.files.len();
+    Ok(PackageDone { root, zip: zip_path, files, qc })
 }
 
 fn export_metadata(app: &mut App, kind: u8) {
@@ -367,10 +835,11 @@ pub fn act(app: &mut App, a: RelAct) {
         }
         RelAct::ReadProject => {
             read_project(app);
-            app.state.message = Some("Release metadata read from the project (edit title/artist/genre in Project info, F11)".into());
+            app.state.message = Some("Release metadata read from the project".into());
             app.invalidate();
         }
         RelAct::Analyze => analyze(app),
+        RelAct::PickAnalysisFile => pick_analysis_file(app),
         RelAct::Profile(i) => {
             let p = os_release::preview::PROFILES.get(i).cloned().unwrap_or_else(|| os_release::preview::PROFILES[0].clone());
             app.state.release.preview.target_lufs = p.target_lufs;
@@ -392,7 +861,7 @@ pub fn act(app: &mut App, a: RelAct) {
             app.invalidate();
         }
         RelAct::ToggleDeliverable(i) => {
-            if let Some(d) = os_release::deliverables::DELIVERABLES.get(i) {
+            if let Some(d) = DELIVERABLES.get(i) {
                 let id = d.id.to_string();
                 if let Some(pos) = app.state.release.selected.iter().position(|x| *x == id) {
                     app.state.release.selected.remove(pos);
@@ -402,11 +871,20 @@ pub fn act(app: &mut App, a: RelAct) {
             }
             app.invalidate();
         }
-        RelAct::AddTrackByRole => {
-            app.state.message = Some("Track and bus roles are listed in the Deliverables tab; assign stems per track in the Mixer".into());
-            app.invalidate();
+        RelAct::RenderSelected => render_selected(app),
+        RelAct::CancelRender => cancel_render(app),
+        RelAct::SetRole(track, idx) => {
+            let role = Role::ALL[idx.min(Role::ALL.len() - 1)];
+            set_role(app, track, role);
+        }
+        RelAct::CycleRole(track) => {
+            let cur = role_of(&app.state, track);
+            let pos = Role::ALL.iter().position(|r| *r == cur).unwrap_or(0);
+            let next = Role::ALL[(pos + 1) % Role::ALL.len()];
+            set_role(app, track, next);
         }
         RelAct::BuildPackage => build_package(app),
+        RelAct::ChoosePackageDir => choose_package_dir(app),
         RelAct::ExportMetadata(kind) => export_metadata(app, kind),
         RelAct::ExportLyrics(kind) => export_lyrics(app, kind),
         RelAct::ValidateLyrics => {
@@ -433,9 +911,121 @@ pub fn estimate(s: &State) -> Option<os_release::preview::PreviewEstimate> {
     Some(os_release::preview::estimate(a.integrated_lufs, a.true_peak_db, s.release.preview.target_lufs, s.release.preview.ceiling_dbtp))
 }
 
+/// Follows Release's background workers (analysis and package writing). Called from `App::tick`.
+pub fn tick(app: &mut App) {
+    let mut finished: Vec<Done> = Vec::new();
+    let mut i = 0;
+    while i < app.release_workers.len() {
+        match app.release_workers[i].try_recv() {
+            Ok(done) => {
+                finished.push(done);
+                app.release_workers.swap_remove(i);
+            }
+            Err(TryRecvError::Empty) => i += 1,
+            Err(TryRecvError::Disconnected) => {
+                app.release_workers.swap_remove(i);
+            }
+        }
+    }
+    for done in finished {
+        match done {
+            Done::Analysis { source, result } => {
+                app.state.release.analysis_pending = false;
+                match result {
+                    Ok(a) => {
+                        app.state.release.analysis_source = source.clone();
+                        app.state.message = Some(format!("Analysed {} ({:.1} s): {:.1} LUFS, {:.1} dBTP", source, a.duration_secs, a.integrated_lufs, a.true_peak_db));
+                        app.state.release.analysis = Some(a);
+                    }
+                    Err(e) => app.state.message = Some(format!("Analysis failed: {e}")),
+                }
+                app.invalidate();
+            }
+            Done::Package(result) => {
+                app.state.release.package_busy = false;
+                match result {
+                    Ok(done) => {
+                        app.state.release.package_dir = Some(done.root.display().to_string());
+                        app.state.release.qc = done.qc;
+                        app.state.message = Some(format!(
+                            "Release package written: {} ({} files, QC notes: {}, zip: {})",
+                            done.root.display(),
+                            done.files,
+                            app.state.release.qc.len(),
+                            done.zip.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default()
+                        ));
+                    }
+                    Err(e) => app.state.message = Some(format!("Could not write release package: {e}")),
+                }
+                app.invalidate();
+            }
+        }
+    }
+    // Mirror the running export's progress for the Release panel.
+    let progress = app.export.as_ref().map(|(_, p)| *p).unwrap_or(0.0);
+    if app.state.release.rendering && (app.state.release.progress - progress).abs() > 0.001 {
+        app.state.release.progress = progress;
+        app.invalidate();
+    }
+}
+
+impl App {
+    /// A Release render's export has finished (`App::export_tick`): record its files, or analyse the rendered
+    /// master, then start the next task. The song itself is never changed.
+    pub(crate) fn release_render_done(&mut self, task: Task, r: Result<(f64, Vec<PathBuf>), String>) {
+        let cancelled = self.state.release.cancel_requested;
+        let aborted = matches!(&r, Err(e) if e.starts_with(crate::export::ABORTED));
+        self.release_active = None;
+        if cancelled || aborted {
+            self.release_queue.clear();
+            self.state.release.rendering = false;
+            self.state.release.cancel_requested = false;
+            self.state.release.queue_len = 0;
+            self.state.release.progress = 0.0;
+            self.state.release.analysis_pending = false;
+            self.state.message = Some("Release render cancelled; the song was not changed".into());
+            self.invalidate();
+            return;
+        }
+        match r {
+            Ok((_, files)) => {
+                if task.analyze {
+                    if let Some(f) = files.iter().find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav"))).or_else(|| files.first()) {
+                        start_analysis_worker(self, f.clone());
+                    }
+                    next_task(self);
+                } else {
+                    for path in files {
+                        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        self.state.release.rendered.retain(|x| x.path != path);
+                        self.state.release.rendered.push(RenderedFile {
+                            deliverable: task.id.clone(),
+                            label: task.label.clone(),
+                            folder: task.package_folder,
+                            name,
+                            path,
+                        });
+                    }
+                    next_task(self);
+                }
+            }
+            Err(e) => {
+                self.release_queue.clear();
+                self.state.release.rendering = false;
+                self.state.release.queue_len = 0;
+                self.state.release.progress = 0.0;
+                self.state.release.analysis_pending = false;
+                self.state.message = Some(format!("Release render failed ({}): {e}", task.label));
+                self.invalidate();
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use os_model::ClipSource;
 
     fn test_app() -> App {
         let mut app = App::new(None);
@@ -444,28 +1034,42 @@ mod tests {
         app
     }
 
-    fn write_test_wav(path: &Path, rate: u32, secs: f32) {
-        let n = (rate as f32 * secs) as usize;
-        let data_len = n * 2 * 4;
-        let mut w = Vec::new();
-        w.extend_from_slice(b"RIFF");
-        w.extend_from_slice(&((36 + data_len) as u32).to_le_bytes());
-        w.extend_from_slice(b"WAVEfmt ");
-        w.extend_from_slice(&16u32.to_le_bytes());
-        w.extend_from_slice(&3u16.to_le_bytes());
-        w.extend_from_slice(&2u16.to_le_bytes());
-        w.extend_from_slice(&rate.to_le_bytes());
-        w.extend_from_slice(&(rate * 8).to_le_bytes());
-        w.extend_from_slice(&8u16.to_le_bytes());
-        w.extend_from_slice(&32u16.to_le_bytes());
-        w.extend_from_slice(b"data");
-        w.extend_from_slice(&(data_len as u32).to_le_bytes());
-        for i in 0..n {
-            let s = 0.2 * (2.0 * std::f32::consts::PI * 997.0 * i as f32 / rate as f32).sin();
-            w.extend_from_slice(&s.to_le_bytes());
-            w.extend_from_slice(&s.to_le_bytes());
+    /// An app with a rendered song: one audio-clip channel on insert 1 playing a tone, a clip in the playlist.
+    fn song_app(tag: &str) -> (App, PathBuf) {
+        let mut app = App::new(None);
+        app.plugins.effects = crate::plugins::builtin_effects();
+        app.state.session.project = crate::locked::Locked::new(crate::app::test_project());
+        app.state.tempo = 120.0;
+        app.state.song_mode = true;
+        let dir = std::env::temp_dir().join(format!("aquila-release-song-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let wav = dir.join("RawSample.wav");
+        let audio: Vec<_> = (0..22050).flat_map(|i| {
+            let v = (i as f32 * 0.05).sin() * 0.15;
+            [v, v * 0.7]
+        }).collect();
+        os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&wav).unwrap(), 44100, &audio).unwrap();
+        app.state.project.data_folder = Some(os_model::DataFolder { choice: os_model::DataFolder::SPECIFIED, folder: crate::data_folder::folder_text(&dir) });
+        let ch = &mut app.state.project.channels[0];
+        ch.kind = os_model::ChannelKind::AudioClip;
+        ch.sample_path = Some(wav.to_string_lossy().into_owned());
+        ch.mixer_track = 1;
+        ch.sound.sampler_flags = Some(os_model::ChannelSound::AUDIO_CLIP_FLAGS);
+        app.state.project.mixer[1].name = Some("Lead Vox".into());
+        crate::playlist::arr_mut(&mut app.state).clips.push(Clip::new(0, 96, 0, ClipSource::Channel(0)));
+        let _ = crate::settings_file::write("release_test", "");
+        (app, dir)
+    }
+
+    fn finish_release(app: &mut App) {
+        let t0 = std::time::Instant::now();
+        while app.export.is_some() || app.state.release.rendering || app.state.release.analysis_pending || app.state.release.package_busy || !app.release_workers.is_empty() {
+            assert!(t0.elapsed().as_secs() < 120, "Release render did not finish: {:?}", app.state.message);
+            app.export_tick();
+            tick(app);
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        std::fs::write(path, w).unwrap();
     }
 
     #[test]
@@ -477,6 +1081,7 @@ mod tests {
         assert!(app.state.release.open);
         assert_eq!(app.state.release.metadata.title, "My Song");
         assert_eq!(app.state.release.metadata.artist, "My Artist");
+        assert!(app.state.release.metadata.release_date.is_empty(), "release date starts empty");
         assert_eq!(TABS.len(), 8);
         assert!(app.state.release.metadata.validate().is_empty());
         for i in 0..TABS.len() {
@@ -488,61 +1093,143 @@ mod tests {
     }
 
     #[test]
-    fn analysis_reads_project_wav_and_preview_estimate_is_computed() {
-        let mut app = test_app();
-        let dir = std::env::temp_dir().join(format!("aquila-release-app-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let wav = dir.join("master.wav");
-        write_test_wav(&wav, 48_000, 2.0);
+    fn analysis_renders_the_song_and_measures_it_on_a_worker() {
+        let (mut app, dir) = song_app("analysis");
+        let before = app.state.project.clone();
+        let wav = dir.join("RawSample.wav");
         app.state.project.channels[0].sample_path = Some(wav.display().to_string());
         act(&mut app, RelAct::Analyze);
-        let a = app.state.release.analysis.clone().expect("analysis ran");
-        assert!((a.sample_rate - 48_000) as i64 == 0);
-        assert_eq!(a.bit_depth, 32);
-        assert!(a.integrated_lufs.is_finite() && a.integrated_lufs < -10.0);
-        assert!(a.integrated_lufs > -30.0);
+        finish_release(&mut app);
+        let a = app.state.release.analysis.clone().expect("analysis ran on the rendered song");
+        assert!(a.duration_secs > 0.0, "the song was rendered and measured");
+        assert_eq!(a.sample_rate, 48_000, "distribution master rate");
+        assert_eq!(a.bit_depth, 24);
+        assert!(a.integrated_lufs.is_finite() && a.integrated_lufs < -10.0 && a.integrated_lufs > -40.0, "{}", a.integrated_lufs);
         assert!(a.true_peak_db.is_finite());
+        assert!(app.state.release.analysis_source.contains("Song master"), "{}", app.state.release.analysis_source);
+        assert_eq!(app.state.project, before, "the open song is unchanged by analysis");
         let est = estimate(&app.state).unwrap();
         assert!(est.note.contains("gain"));
-        act(&mut app, RelAct::Profile(5));
-        assert_eq!(app.state.release.preview.target_lufs, -23.0);
-        act(&mut app, RelAct::Mono);
-        assert!(app.state.release.preview.mono);
-        let _ = std::fs::remove_file(&wav);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn package_and_metadata_and_lyrics_exports_write_real_files() {
-        let mut app = test_app();
+    fn deliverables_render_from_the_song_and_package_holds_only_rendered_files() {
+        let (mut app, dir) = song_app("deliverables");
         app.state.project.info.title = Some("Song".into());
         app.state.project.info.author = Some("Artist".into());
-        open(&mut app);
-        let release = app.state.release.metadata.release_date.clone();
+        app.state.release.metadata.title = "Song".into();
+        app.state.release.metadata.artist = "Artist".into();
+        app.state.release.roles.insert(1, Role::LeadVocal);
+        app.state.release.selected = vec!["distribution_master".into(), "instrumental".into(), "acapella".into(), "stems".into()];
+        let before = app.state.project.clone();
+        act(&mut app, RelAct::RenderSelected);
+        finish_release(&mut app);
+        assert!(app.state.release.rendered.len() >= 3, "deliverables rendered: {:?} {:?}", app.state.release.rendered, app.state.message);
+        assert_eq!(app.state.project, before, "the song is exactly as before after rendering");
+        for r in &app.state.release.rendered {
+            assert!(r.path.is_file(), "{} exists", r.path.display());
+            let bytes = std::fs::read(&r.path).unwrap();
+            let audio = os_release::analysis::read_wav(&bytes).unwrap();
+            assert!(!audio.frames.is_empty(), "{} holds audio", r.name);
+        }
+        let dist_name = app.state.release.rendered.iter().find(|r| r.deliverable == "distribution_master").unwrap().name.clone();
+        let dist_path = app.state.release.rendered.iter().find(|r| r.deliverable == "distribution_master").unwrap().path.clone();
+        let bytes = std::fs::read(&dist_path).unwrap();
+        let audio = os_release::analysis::read_wav(&bytes).unwrap();
+        assert_eq!((audio.rate, audio.bit_depth), (48_000, 24));
+        assert!(audio.frames.iter().any(|f| f[0].abs() > 0.001), "the rendered master is not silent");
+        let inst_name = app.state.release.rendered.iter().find(|r| r.deliverable == "instrumental").unwrap().name.clone();
+        let inst_path = app.state.release.rendered.iter().find(|r| r.deliverable == "instrumental").unwrap().path.clone();
+        let inst_audio = os_release::analysis::read_wav(&std::fs::read(&inst_path).unwrap()).unwrap();
+        assert!(inst_audio.frames.iter().all(|f| f[0].abs() < 0.0001), "instrumental leaves out the lead vocal track");
+        let acap_path = app.state.release.rendered.iter().find(|r| r.deliverable == "acapella").unwrap().path.clone();
+        let acap_audio = os_release::analysis::read_wav(&std::fs::read(&acap_path).unwrap()).unwrap();
+        assert!(acap_audio.frames.iter().any(|f| f[0].abs() > 0.001), "acapella keeps the vocal track");
+
+        // Package destination is chosen by the user; the package holds only rendered files, never the raw sample.
+        let pkg_parent = dir.join("Packages");
+        app.dialog_done(crate::dialog::Then::ReleasePackageDir, crate::dialog::Reply::File(Some(pkg_parent.clone())));
+        assert_eq!(app.state.release.package_parent.as_deref(), Some(pkg_parent.to_string_lossy().as_ref()));
         act(&mut app, RelAct::BuildPackage);
-        let root = app.state.release.package_dir.clone().expect("package written");
-        let root = PathBuf::from(&root);
-        assert!(root.join("Masters").is_dir());
+        finish_release(&mut app);
+        let root = PathBuf::from(app.state.release.package_dir.clone().expect("package written"));
+        assert!(root.starts_with(&pkg_parent));
+        assert!(root.join("Masters").join(&dist_name).is_file());
+        assert!(root.join("Instrumental").join(&inst_name).is_file());
+        let raw = std::fs::read(&dir.join("RawSample.wav")).unwrap();
+        for folder in ["Masters", "Instrumental", "Acapella", "Stems"] {
+            for e in std::fs::read_dir(root.join(folder)).unwrap().flatten() {
+                let b = std::fs::read(e.path()).unwrap();
+                assert_ne!(b, raw, "raw channel sample must not be packaged");
+            }
+        }
+        // Raw sample is not in the package under any name.
+        let mut found_raw = false;
+        for e in std::fs::read_dir(&root).unwrap().flatten() {
+            if e.path().is_dir() {
+                for f in std::fs::read_dir(e.path()).unwrap().flatten() {
+                    if std::fs::read(f.path()).ok().as_deref() == Some(raw.as_slice()) { found_raw = true; }
+                }
+            }
+        }
+        assert!(!found_raw, "no raw sample bytes anywhere in the package");
         assert!(root.join("Metadata").join("metadata.json").exists());
         assert!(root.join("Lyrics").join("lyrics.lrc").exists());
         assert!(root.join("Reports").join("quality-control.txt").exists());
         assert!(root.join("Checksums").join("SHA256SUMS.txt").exists());
         assert!(root.with_extension("zip").exists());
-        assert!(app.state.release.qc.iter().any(|q| q.contains("Missing media")), "missing audio is reported");
-        assert!(release == "2026-12-27" || !release.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rendering_can_be_cancelled_and_the_song_stays_as_before() {
+        let (mut app, dir) = song_app("cancel");
+        app.state.release.selected = vec!["distribution_master".into(), "hi_res_master".into()];
+        let before = app.state.project.clone();
+        act(&mut app, RelAct::RenderSelected);
+        act(&mut app, RelAct::CancelRender);
+        finish_release(&mut app);
+        assert!(!app.state.release.rendering);
+        assert_eq!(app.state.project, before, "cancel leaves the song exactly as before");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn package_without_renders_reports_missing_media_and_never_overwrites() {
+        let mut app = test_app();
+        app.state.project.info.title = Some("Song".into());
+        app.state.project.info.author = Some("Artist".into());
+        open(&mut app);
+        let dir = std::env::temp_dir().join(format!("aquila-release-pkg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        app.dialog_done(crate::dialog::Then::ReleasePackageDir, crate::dialog::Reply::File(Some(dir.clone())));
+        act(&mut app, RelAct::BuildPackage);
+        finish_release(&mut app);
+        let root = PathBuf::from(app.state.release.package_dir.clone().expect("package written"));
+        assert!(root.join("Metadata").join("metadata.json").exists());
+        assert!(root.join("Lyrics").join("lyrics.lrc").exists());
+        assert!(root.join("Reports").join("quality-control.txt").exists());
+        assert!(root.join("Checksums").join("SHA256SUMS.txt").exists());
+        assert!(root.with_extension("zip").exists());
+        assert!(app.state.release.qc.iter().any(|q| q.contains("Missing media")), "missing audio is reported: {:?}", app.state.release.qc);
+        // A second package goes into a new folder; the first is not written over.
+        act(&mut app, RelAct::BuildPackage);
+        finish_release(&mut app);
+        let root2 = PathBuf::from(app.state.release.package_dir.clone().unwrap());
+        assert_ne!(root, root2, "an existing package is not overwritten");
+        assert!(root.join("Metadata").join("metadata.json").exists());
         for kind in 0..3 {
             act(&mut app, RelAct::ExportMetadata(kind));
         }
         for kind in 0..6 {
             act(&mut app, RelAct::ExportLyrics(kind));
         }
-        let dir = base_dir(&app.state);
-        assert!(dir.join("metadata.csv").exists());
-        assert!(dir.join("lyrics.ttml").exists());
+        let base = base_dir(&app.state);
+        assert!(base.join("metadata.csv").exists());
+        assert!(base.join("lyrics.ttml").exists());
         act(&mut app, RelAct::ValidateLyrics);
-        // Clean up the package this test wrote.
-        let _ = std::fs::remove_dir_all(&root);
-        let _ = std::fs::remove_file(root.with_extension("zip"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(base.join("Releases"));
     }
 }
