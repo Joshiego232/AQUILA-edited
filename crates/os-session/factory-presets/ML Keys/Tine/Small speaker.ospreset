@@ -1,5 +1,5 @@
 OSPRESET 1
-plugin=ML Keys	id=clap:org.aquila.ml-keys	format=clap	body=params
+plugin=ML Keys	id=clap:com.aquila.studio.ml-keys	format=clap	body=params
 Cabinet = 1
 Drive = 60
 Bass = 100

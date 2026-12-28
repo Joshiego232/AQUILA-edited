@@ -342,11 +342,11 @@ add_test(NAME suite COMMAND gridline_tests_suite WORKING_DIRECTORY ${CMAKE_BINAR
 
 # AQUILA private adaptation: one stock instrument, no installation.
 file(WRITE ${CMAKE_BINARY_DIR}/generated/suite-ml-plasma.txt "ML Plasma ${GRIDLINE_VERSION_FULL} ${GRIDLINE_BUILD_ID}\n")
-gridline_plugin(ml_plasma_clap clap src/plugin/ClapEntry.cpp MLPlasmaView NAME "ML Plasma" SUITE ml-plasma BUNDLE_ID de.michaellane.MLPlasma)
+gridline_plugin(ml_plasma_clap clap src/plugin/ClapEntry.cpp MLPlasmaView NAME "ML Plasma" SUITE ml-plasma BUNDLE_ID com.aquila.studio.MLPlasma)
 
 # Explicit device-free test target only; not a dependency of the shipped payload.
 if(WIN32)
-  gridline_plugin(ml_plasma_editor_fixture clap src/plugin/ClapEntry.cpp MLPlasmaFixtureView NAME "ML Plasma Editor Test" SUITE ml-plasma BUNDLE_ID de.michaellane.MLPlasmaTest)
+  gridline_plugin(ml_plasma_editor_fixture clap src/plugin/ClapEntry.cpp MLPlasmaFixtureView NAME "ML Plasma Editor Test" SUITE ml-plasma BUNDLE_ID com.aquila.studio.MLPlasmaTest)
   target_compile_definitions(ml_plasma_editor_fixture PRIVATE ML_PLASMA_EDITOR_TESTING=1)
 endif()
 

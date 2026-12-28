@@ -64,7 +64,7 @@ impl Extension for Panel {
 }
 impl Unit for Shifter {
     const SPEC: &'static Spec = &specs::FREQUENCY;
-    const ID: &'static str = "com.mlstudio.frequencyshift";
+    const ID: &'static str = "com.aquila.studio.frequencyshift";
     const CLASS: [u8; 16] = *b"MLFrequency00001";
     fn prepare(&mut self, rate: f32, p: &FxParams) {
         self.rate = rate as f64;

@@ -1,5 +1,5 @@
 OSPRESET 1
-plugin=ML Pedals	id=clap:org.aquila.ml-pedals	format=clap	body=params
+plugin=ML Pedals	id=clap:com.aquila.studio.ml-pedals	format=clap	body=params
 Amp type = 5
 Amp gain = 68
 Cabinet type = 3

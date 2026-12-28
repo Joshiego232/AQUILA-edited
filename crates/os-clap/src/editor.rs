@@ -37,6 +37,11 @@ impl Editor {
         self.gui.try_lock().ok()?.as_mut().map(f)
     }
 
+    /// The instance for a main-thread call outside the audio lock, until it is retired.
+    pub(super) fn with_plugin<T>(&self, f: impl FnOnce(*const clap_plugin) -> T) -> Option<T> {
+        self.with_gui(|gui| f(gui.plugin))
+    }
+
     pub(super) fn perform(&self, action: os_host::EditorAction) -> Result<(u32, u32), String> {
         self.with_gui(|gui| {
             let result = match action {

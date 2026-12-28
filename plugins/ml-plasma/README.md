@@ -20,7 +20,7 @@ is required. Settings > Visibility can hide ML Plasma from plugin menus without
 preventing existing projects from loading and sounding. The normal studio window
 frame supplies detach/attach, close and visibility controls.
 
-Identity: CLAP de.michaellane.ml-plasma; native Plasma state and parameter numbers
+Identity: CLAP com.aquila.studio.ml-plasma; native Plasma state and parameter numbers
 are retained. The ML identity is separate from upstream Gridline Plasma, so both
 can coexist. The adapted editor uses a separate ml-plasma settings directory.
 

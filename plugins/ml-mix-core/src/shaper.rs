@@ -211,7 +211,7 @@ pub(crate) fn curve(points: &[f64], x: f64) -> f64 {
 impl Unit for Shaper {
     const CLAP_CATEGORY: nih_plug::prelude::ClapFeature = nih_plug::prelude::ClapFeature::Distortion;
     const SPEC: &'static Spec = &specs::SHAPER;
-    const ID: &'static str = "com.mlstudio.waveshaper";
+    const ID: &'static str = "com.aquila.studio.waveshaper";
     const CLASS: [u8; 16] = *b"MLWaveshaper0001";
     const LATENCY: u32 = 32;
     fn prepare(&mut self, rate: f32, p: &FxParams) {

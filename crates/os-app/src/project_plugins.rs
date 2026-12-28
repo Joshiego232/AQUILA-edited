@@ -284,7 +284,7 @@ pub(crate) fn slot_identity(slot: &SlotPlugin) -> Option<PluginRef> {
 const AUTOMATIC_KEY_PORT: i32 = -1;
 
 /// AQUILA's effects that another track can drive: name and CLAP id.
-const KEYED: [(&str, &str); 3] = [(ml_spacer::NAME, ml_spacer::ID), ("ML Gate", "org.aquila.ml-gate"), ("ML Bus Comp", "org.aquila.ml-bus-comp")];
+const KEYED: [(&str, &str); 3] = [(ml_spacer::NAME, ml_spacer::ID), ("ML Gate", "com.aquila.studio.ml-gate"), ("ML Bus Comp", "com.aquila.studio.ml-bus-comp")];
 
 pub(crate) fn finds_its_key(slot: &SlotPlugin) -> bool {
     KEYED.iter().any(|(name, id)| slot.name == *name || slot.name == WRAPPER && match wrapper::clap_id(&slot.state) {
@@ -535,7 +535,7 @@ fn find_installed(list: &[Available], r: &PluginRef, missing: &std::collections:
     };
     let available = |a: &Available| a.desc.format != Format::AudioUnit && !missing.contains(&a.desc.uid())
         && !(format == Some(Format::Clap) && a.desc.format == Format::Clap && !r.id.is_empty() &&
-            r.id != a.desc.id && !(is_builtin(&a.desc) && crate::plugins::stock_clap_id(&r.id) == a.desc.id))
+            r.id != a.desc.id && !(is_builtin(&a.desc) && crate::plugins::canonical_uid(&r.id) == a.desc.id))
         && architecture.is_none_or(|x86| a.desc.is_vst2_x86() == x86);
     if format == Some(Format::Vst2) && !r.path.is_empty() {
         let original = r.path.replace('\\', "/");
@@ -549,7 +549,7 @@ fn find_installed(list: &[Available], r: &PluginRef, missing: &std::collections:
     if let Some((index, _)) = list.iter().enumerate()
         .filter(|(_, a)| available(a) && !r.id.is_empty() && Some(a.desc.format) == format
             && (a.desc.id.eq_ignore_ascii_case(r.class_id()) ||
-                (a.desc.format == Format::Clap && is_builtin(&a.desc) && a.desc.id == crate::plugins::stock_clap_id(r.class_id()))))
+                (a.desc.format == Format::Clap && is_builtin(&a.desc) && a.desc.id == crate::plugins::canonical_uid(r.class_id()))))
         .min_by_key(|(_, a)| a.desc.is_vst2_x86()) {
         return Some(index);
     }
@@ -1018,7 +1018,7 @@ mod tests {
     fn stock_catalog_brands_current_metadata_and_resolves_legacy_clap_projects() {
         let instruments = crate::plugins::builtin();
         let effects = crate::plugins::builtin_effects();
-        // Identifiers stay AQUILA's (org.lemonstudio.*); the visible names and vendors do not say Lemon Studio.
+        // Identifiers are AQUILA's (`plugins::OWN`); the visible names and vendors do not say Lemon Studio.
         for plugin in instruments.iter().chain(&effects) {
             for field in [&plugin.desc.name, &plugin.desc.vendor] {
                 let field = field.to_ascii_lowercase();
@@ -1028,8 +1028,8 @@ mod tests {
 
         let missing = std::collections::HashSet::new();
         for (old, current) in [
-            ("org.lemonstudio.lemon-chop", "de.michaellane.ml-chop"),
-            ("org.lemonstudio.lemon-wave", "de.michaellane.ml-wave"),
+            ("org.lemonstudio.lemon-chop", "com.aquila.studio.ml-chop"),
+            ("org.lemonstudio.lemon-wave", "com.aquila.studio.ml-wave"),
         ] {
             let reference = PluginRef { format: "clap".into(), id: old.into(), ..Default::default() };
             let index = find_installed(&instruments, &reference, &missing).expect(old);

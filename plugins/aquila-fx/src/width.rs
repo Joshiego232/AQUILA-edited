@@ -85,7 +85,7 @@ impl Width {
 
 impl Effect for Width {
     const SPEC: &'static Spec = &SPEC;
-    const CLAP_ID: &'static str = "org.aquila.ml-width";
+    const CLAP_ID: &'static str = "com.aquila.studio.ml-width";
     const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::AudioEffect, ClapFeature::Utility, ClapFeature::Stereo];
     const VST3_ID: [u8; 16] = *b"AquilaMlWidth001";
     const VST3_KIND: &'static [Vst3SubCategory] = &[Vst3SubCategory::Fx, Vst3SubCategory::Spatial];

@@ -1,5 +1,5 @@
 OSPRESET 1
-plugin=Lemon Hall	id=clap:org.openstudio.lemon-hall	format=clap	body=params
+plugin=Lemon Hall	id=clap:com.aquila.studio.lemon-hall	format=clap	body=params
 Decay = 260
 Pre-delay = 180
 Early balance = 250

@@ -206,7 +206,7 @@ impl Plugin for LemonReverb {
 }
 
 impl ClapPlugin for LemonReverb {
-    const CLAP_ID: &'static str = "org.lemonstudio.lemon-reverb";
+    const CLAP_ID: &'static str = "com.aquila.studio.lemon-reverb";
     const CLAP_DESCRIPTION: Option<&'static str> = Some("Stereo Concert Hall and legacy Plate reverb with ducking");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;

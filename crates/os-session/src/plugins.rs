@@ -567,7 +567,7 @@ pub fn legacy_only_effect(d: &Descriptor) -> bool {
     if d.id.eq_ignore_ascii_case(time12::LEGACY_ID) {
         return true;
     }
-    d.id == "com.mlstudio.tuner"
+    canonical_uid(&d.id) == "com.aquila.studio.tuner"
         || d.id.eq_ignore_ascii_case("4D4C53747564696F54756E6572303031")
         || d.id.eq_ignore_ascii_case("74534C4D64756F6954756E6572303031")
 }
@@ -1390,7 +1390,7 @@ impl Plugins {
         }
         // Parameter-list presets made before the Mode control describe Plate.
         #[cfg(feature = "stock-reverb")]
-        if canonical_uid(&p.desc().id) == "org.lemonstudio.lemon-reverb"
+        if canonical_uid(&p.desc().id) == "com.aquila.studio.lemon-reverb"
             && list.iter().any(|(name, _)| lemon_reverb::params::DEFS.iter().any(|d| d.name.eq_ignore_ascii_case(name)))
             && !list.iter().any(|(name, _)| name.eq_ignore_ascii_case("Mode"))
             && let Some(mode) = infos.iter().find(|info| info.name == "Mode")
@@ -1913,25 +1913,23 @@ pub const OLD_NAMES: [(&str, &str); 29] = [
     ("Open 3x Osc", crate::osc3::LEMON_TRIO),
 ];
 
-/// Maps legacy `org.openstudio.*` CLAP ids and `OpenStudio*` VST3 class ids (bare or prefixed with `clap:` / `vst3:`)
-/// to their current `org.lemonstudio.*` / `LemonStudio*` identity, so presets, plugin preferences, saved projects, and
-/// containers written before the rename keep loading cleanly.
+/// How the CLAP ids of this program's own plugins begin.
+pub const OWN: &str = "com.aquila.studio.";
+/// How they began in Lemon Studio, ML Studio and AQUILA before 28.1.
+const OWN_BEFORE: [&str; 5] = ["org.lemonstudio.", "org.openstudio.", "org.aquila.", "com.mlstudio.", "de.michaellane."];
+
+/// Maps the CLAP ids that this program's plugins had before (`OWN_BEFORE`) and `OpenStudio*` VST3 class ids (bare or
+/// prefixed with `clap:` / `vst3:`) to the ones they have now, so songs, presets, plugin preferences and containers made
+/// with them, also in Lemon Studio and ML Studio, keep loading.
 pub fn canonical_uid(uid: &str) -> std::borrow::Cow<'_, str> {
     use std::borrow::Cow;
     let (prefix, rest) = match uid.split_once(':') {
         Some((p, r)) if p.eq_ignore_ascii_case("clap") || p.eq_ignore_ascii_case("vst3") => (Some(p), r),
         _ => (None, uid),
     };
-    let mapped: Option<Cow<'static, str>> = if rest.eq_ignore_ascii_case("org.openstudio.open-sampler") {
-        Some(Cow::Borrowed("org.lemonstudio.lemon-sampler"))
-    } else if rest.eq_ignore_ascii_case("org.openstudio.open-parametric-eq-2") {
-        Some(Cow::Borrowed("org.lemonstudio.lemon-parametric-eq"))
-    } else if rest.eq_ignore_ascii_case("org.openstudio.open-3x-osc") {
-        Some(Cow::Borrowed("org.lemonstudio.lemon-trio"))
-    } else if stock_clap_id(rest) != rest {
-        Some(Cow::Owned(stock_clap_id(rest).to_owned()))
-    } else if rest.len() > "org.openstudio.".len() && rest[.."org.openstudio.".len()].eq_ignore_ascii_case("org.openstudio.") {
-        Some(Cow::Owned(format!("org.lemonstudio.{}", &rest["org.openstudio.".len()..])))
+    let own = |before: &&str| rest.get(..before.len()).filter(|start| start.eq_ignore_ascii_case(before)).map(|start| &rest[start.len()..]);
+    let mapped: Option<Cow<'static, str>> = if let Some(name) = OWN_BEFORE.iter().find_map(own) {
+        Some(Cow::Owned(format!("{OWN}{}", name_now(name))))
     } else if rest.eq_ignore_ascii_case("4F70656E53747564696F53616D706C72") {
         // Legacy VST3 FUID for "OpenStudioSamplr" -> "LemonStudioSmplr"
         Some(Cow::Borrowed("4C656D6F6E53747564696F536D706C72"))
@@ -1951,7 +1949,7 @@ pub fn canonical_uid(uid: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// Whether two plugin identities refer to the same plugin (accepting legacy `org.openstudio.*` / `OpenStudio*` aliases).
+/// Whether two plugin identities refer to the same plugin, one of them maybe by an id it had before (`canonical_uid`).
 pub fn same_uid(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b) || canonical_uid(a).eq_ignore_ascii_case(&canonical_uid(b))
 }
@@ -2016,13 +2014,13 @@ pub fn press_state_from_fl(fl: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-/// Stock CLAP ids that projects and presets carried before ML Chop and ML Wave had their own (`canonical_uid`).
-pub fn stock_clap_id(id: &str) -> &str {
-    match id {
-        "org.lemonstudio.lemon-chop" | "org.openstudio.lemon-chop" => "de.michaellane.ml-chop",
-        "org.lemonstudio.lemon-wave" | "org.openstudio.lemon-wave" => "de.michaellane.ml-wave",
-        _ => id,
-    }
+/// The name in an own plugin's id now, for one that changed (`canonical_uid`).
+fn name_now(name: &str) -> &str {
+    const RENAMED: [(&str, &str); 5] = [
+        ("open-sampler", "lemon-sampler"), ("open-parametric-eq-2", "lemon-parametric-eq"), ("open-3x-osc", "lemon-trio"),
+        ("lemon-chop", "ml-chop"), ("lemon-wave", "ml-wave"),
+    ];
+    RENAMED.iter().find(|(old, _)| old.eq_ignore_ascii_case(name)).map_or(name, |&(_, now)| now)
 }
 
 /// A built-in plugin's name now, for one it had earlier (`OLD_NAMES`).

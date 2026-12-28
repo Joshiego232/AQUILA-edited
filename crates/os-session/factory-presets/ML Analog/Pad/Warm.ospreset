@@ -1,5 +1,5 @@
 OSPRESET 1
-plugin=ML Analog	id=clap:org.aquila.ml-analog	format=clap	body=params
+plugin=ML Analog	id=clap:com.aquila.studio.ml-analog	format=clap	body=params
 Voices = 1
 Detune = 30
 Drift = 45

@@ -339,7 +339,7 @@ impl LemonWave {
     }
 }
 impl ClapPlugin for LemonWave {
-    const CLAP_ID: &'static str = "de.michaellane.ml-wave";
+    const CLAP_ID: &'static str = "com.aquila.studio.ml-wave";
     const CLAP_DESCRIPTION: Option<&'static str> = Some("Polyphonic wavetable synthesizer");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;

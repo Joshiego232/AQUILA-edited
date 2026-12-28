@@ -141,7 +141,7 @@ impl Synth for DrumSynth {
     const SPEC: &'static Spec = &SPEC;
     const PARAMS: &'static [Param] = &PARAMS;
     const ACCENT: Color = Color::rgb(0xe2564f);
-    const CLAP_ID: &'static str = "org.aquila.ml-drum-synth";
+    const CLAP_ID: &'static str = "com.aquila.studio.ml-drum-synth";
     const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::Instrument, ClapFeature::DrumMachine, ClapFeature::Drum, ClapFeature::Synthesizer, ClapFeature::Stereo];
     const VST3_ID: [u8; 16] = *b"AquilaMlDrumSyn1";
     const VST3_KIND: &'static [Vst3SubCategory] = &[Vst3SubCategory::Instrument, Vst3SubCategory::Drum, Vst3SubCategory::Synth, Vst3SubCategory::Stereo];

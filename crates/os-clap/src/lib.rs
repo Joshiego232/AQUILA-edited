@@ -1061,10 +1061,10 @@ impl Plugin {
             let dialects = note_dialects(note_ports, plugin);
             let bend = (dialects & CLAP_NOTE_DIALECT_CLAP == 0).then(os_engine::TuningBend::default);
             // These stock devices implement note expressions and do not need a patch's wheel range.
-            let named_tuning = matches!(id, "org.lemonstudio.lemon-trio" | "org.lemonstudio.citrus" | "org.lemonstudio.smith"
-                | "org.lemonstudio.lemon-soundfont" | "de.michaellane.ml-plasma" | "de.michaellane.ml-chop" | "de.michaellane.ml-drums");
+            let named_tuning = matches!(id, "com.aquila.studio.lemon-trio" | "com.aquila.studio.citrus" | "com.aquila.studio.smith"
+                | "com.aquila.studio.lemon-soundfont" | "com.aquila.studio.ml-plasma" | "com.aquila.studio.ml-chop" | "com.aquila.studio.ml-drums");
             let draw_by_wheel = !named_tuning && !matches!(id,
-                "org.lemonstudio.lemon-sampler" | "de.michaellane.ml-wave"
+                "com.aquila.studio.lemon-sampler" | "com.aquila.studio.ml-wave"
             ) && dialects & (CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_MIDI_MPE) != 0;
             let ranges = params::read_ranges(params, plugin);
             #[cfg(all(unix, not(target_os = "macos")))]
@@ -1248,7 +1248,7 @@ impl Plugin {
         self.aux_ins = ins.get(1..).unwrap_or_default().to_vec();
         self.aux_outs = outs.get(1..).unwrap_or_default().to_vec();
         self.aux.configure(self.aux_outs.len(), self.max_frames as usize);
-        if self.desc.id == "de.michaellane.ml-chop" { self.aux.split = true; }
+        if self.desc.id == "com.aquila.studio.ml-chop" { self.aux.split = true; }
         let (aux_in, aux_out): (usize, usize) = (self.aux_ins.iter().sum(), self.aux_outs.iter().sum());
         self.scratch = vec![0.0; (self.ins + self.outs + aux_in + aux_out) * self.max_frames as usize];
         self.in_ptrs = Vec::with_capacity(self.ins + aux_in);
@@ -1390,10 +1390,27 @@ impl Plugin {
     }
 
     fn normalize(&self, id: u32, plain: f64) -> f64 {
-        match self.range(id) {
-            Some((lo, hi)) if hi > lo => ((plain - lo) / (hi - lo)).clamp(0.0, 1.0),
-            _ => plain,
-        }
+        self.range(id).map_or(plain, |range| normalized(range, plain))
+    }
+
+    /// Reads the values of the parameters at `range`: `get_value` is the main thread's, and may run beside `process`.
+    fn values_job(&self, range: std::ops::Range<usize>) -> Option<os_host::ParamValuesJob> {
+        let get = unsafe { self.params.as_ref() }?.get_value?;
+        let n = self.ranges.len();
+        // A change still in the queue is the value the plugin will have.
+        let list: Vec<_> = self.ranges[range.start.min(n)..range.end.min(n)].iter()
+            .map(|r| (r.0, (r.1, r.2), self.param_queue.iter().rev().find(|q| q.0 == r.0).map(|q| q.1)))
+            .collect();
+        let (editor, lib) = (Arc::clone(&self.editor), self._lib.clone());
+        Some(Box::new(move || {
+            let values = editor.with_plugin(|plugin| list.into_iter().filter_map(|(id, range, queued)| {
+                let mut v = 0.0;
+                let plain = queued.or_else(|| unsafe { get(plugin, id, &mut v) }.then_some(v))?;
+                Some((id, normalized(range, plain)))
+            }).collect());
+            drop(lib);
+            values.unwrap_or_default()
+        }))
     }
 
     fn plain(&self, id: u32, norm: f64) -> f64 {
@@ -2282,6 +2299,17 @@ impl os_host::Plugin for Plugin {
         if self.params.is_null() { 0 } else { unsafe { (*self.params).count.map_or(0, |c| c(self.plugin)) as usize } }
     }
 
+    fn param_values_job(&self) -> Option<os_host::ParamValuesJob> {
+        self.param_values_job_range(0..self.ranges.len())
+    }
+
+    /// Some plugins take half a second for their bank: never with the audio waiting. One linked into this program
+    /// answers at once, and only while it is locked.
+    fn param_values_job_range(&self, range: std::ops::Range<usize>) -> Option<os_host::ParamValuesJob> {
+        if self.linked { return None; }
+        self.values_job(range)
+    }
+
     fn param_info(&self, index: usize) -> Option<os_host::ParamInfo> {
         // Parameterless meters and stale automation indices must never reach a
         // plugin's get_info with an out-of-range index (some wrappers panic).
@@ -2535,7 +2563,7 @@ impl os_engine::Instrument for Plugin {
     fn draw_pitch(&mut self, offset: u32, key: u8, base: f32, semitones: f32, range: u8) {
         if self.draw_by_wheel {
             let wheel = self.bend.as_mut().unwrap_or(&mut self.draw_wheel);
-            let range = if self.desc.id == "com.mlstudio.pureplayer" { 2 } else { range };
+            let range = if self.desc.id == "com.aquila.studio.pureplayer" { 2 } else { range };
             if let Some(event) = wheel.draw(key, base + semitones, range) {
                 self.midi_queue.push((offset, event));
             }
@@ -2629,7 +2657,7 @@ impl os_engine::Instrument for Plugin {
         self.song = Some(*info);
     }
 
-    fn set_split_outputs(&mut self, split: bool) { self.aux.split = split || self.desc.id == "de.michaellane.ml-chop"; }
+    fn set_split_outputs(&mut self, split: bool) { self.aux.split = split || self.desc.id == "com.aquila.studio.ml-chop"; }
     fn extra_outputs(&self) -> usize { self.aux.count() }
     fn extra_output(&mut self, port: usize, left: &mut [f32], right: &mut [f32]) -> bool {
         self.aux.read(port, left, right)
@@ -2824,6 +2852,10 @@ fn transport_event(t: &os_engine::TransportInfo) -> clap_event_transport {
         tsig_num: t.numerator,
         tsig_denom: t.denominator,
     }
+}
+
+fn normalized((lo, hi): (f64, f64), plain: f64) -> f64 {
+    if hi > lo { ((plain - lo) / (hi - lo)).clamp(0.0, 1.0) } else { plain }
 }
 
 impl Drop for Plugin {
@@ -3131,6 +3163,25 @@ mod tests {
                 recalled.deactivate();assert!(recalled.activate(rate));assert_eq!(recalled.latency_now,delay);
             }
         }
+    }
+
+    /// A bank read beside the sound says what the instance says while it is locked, with the changes that wait for it; one
+    /// asked for before its plugin went reads nothing.
+    #[test]
+    fn a_values_job_reads_what_the_instance_would_say() {
+        let entry = &lemon_parametric_eq_2::LINKED_CLAP_ENTRY as *const _ as *const std::ffi::c_void;
+        let lib = unsafe { Library::from_entry(entry, Path::new("Lemon Parametric EQ.clap")) }.expect("linked EQ");
+        let mut p = Plugin::new(&lib, &lib.plugins[0].id).unwrap();
+        let ids: Vec<u32> = (0..os_host::Plugin::param_count(&p)).filter_map(|i| os_host::Plugin::param_info(&p, i)).map(|info| info.id).collect();
+        assert!(ids.len() > 8 && os_host::Plugin::param_values_job(&p).is_none(), "one of ours answers while it is locked");
+        os_host::Plugin::set_param(&mut p, ids[3], 0.625);
+        let want: Vec<(u32, f64)> = ids.iter().map(|&id| (id, os_host::Plugin::param_value(&p, id).unwrap())).collect();
+        assert_eq!(p.values_job(0..ids.len()).unwrap()(), want);
+        assert_eq!(p.values_job(2..5).unwrap()(), want[2..5]);
+        assert!(p.values_job(ids.len()..ids.len() + 9).unwrap()().is_empty());
+        let late = p.values_job(0..ids.len()).unwrap();
+        drop(p);
+        assert!(late().is_empty());
     }
 
     /// The built-in Lemon Parametric EQ, linked into the test binary.
@@ -3603,7 +3654,7 @@ mod tests {
         assert!(p.param_text(start.id, 0.25).is_some_and(|t| !t.is_empty()));
         let saved = String::from_utf8_lossy(&p.save_state().unwrap()[8..]).into_owned();
         assert!(saved.contains("\"start_offset\":{\"f32\":0.25"), "{saved}");
-        assert_eq!(p.desc().uid(), "clap:org.lemonstudio.lemon-sampler");
+        assert_eq!(p.desc().uid(), "clap:com.aquila.studio.lemon-sampler");
     }
 
     #[test]

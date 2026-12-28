@@ -1062,9 +1062,7 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
         if y < heads.bottom() {
             ui.c.fill_rect(Rect::new(heads.x, y, heads.w, heads.bottom() - y), if s.studio { t.window_body } else { t.grid_gap });
         }
-        if s.studio {
-            if y < heads.bottom() { studio::next_track(ui, heads, bottom); }
-        } else if (g.rows.count == 0 || crate::workspace_visibility::shown("visible_playlist-add-track"))
+        if !s.studio && (g.rows.count == 0 || crate::workspace_visibility::shown("visible_playlist-add-track"))
             && bottom >= heads.y - 1. && bottom < heads.bottom() {
             let button = Rect::new(heads.cx() - 12., bottom + 2., 24., 24.).intersect(&heads);
             let hot = ui.hit(button, Action::PlAddTrack, "Add a Playlist track");
@@ -1211,7 +1209,7 @@ fn header_width(s: &State) -> f32 {
     if s.studio {return studio::HEADS_W;}
     if s.fl_aero && s.work_rect().w >= 950. { return 211.; }
     if s.ml_smooth { return if s.work_rect().w >= 950. {212.} else {161.}; }
-    let stock = if crate::attached_mixer::active(s) || crate::playlist_tracks::enabled() { 144.0 } else { 98.0 };
+    let stock = if crate::attached_mixer::active(s) || crate::playlist_tracks::enabled() { 144.0 } else { 128.0 };
     crate::clean_preview::design(s).and_then(|d| d.playlist_header_width)
         .map_or(stock, |width| if crate::attached_mixer::active(s) { width.max(stock) } else { width })
 }

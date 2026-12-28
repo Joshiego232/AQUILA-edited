@@ -8,7 +8,7 @@ pub struct PitchShift;
 impl Tool for PitchShift {
     type Dsp = Pitch;
     const SPEC: &'static Spec = &specs::PITCH;
-    const ID: &'static str = "com.mlstudio.pitch-shift";
+    const ID: &'static str = "com.aquila.studio.pitch-shift";
     const CLASS: [u8; 16] = *b"MLStudioPitch001";
     fn paint(c: &mut Canvas, d: &Readings) {
         readout(c, 430., 112., "HOST LATENCY", d.get(0), "ms");

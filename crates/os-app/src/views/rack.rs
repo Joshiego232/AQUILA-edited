@@ -44,6 +44,14 @@ const SMOOTH_ROW_INSET: f32 = 2.0;
 const STUDIO_NAME_X: f32 = 104.0;
 const STUDIO_NAME_W: f32 = 128.0;
 const STUDIO_CONTROLS_W: f32 = 151.0;
+/// Each row's pitch and whether it follows the song's, and the song's in the title bar: only for who asks for them. Most
+/// songs never touch them, and they were the loudest thing in the rack.
+pub(crate) const PITCH_VISIBILITY: &str = "visible_rack-pitch";
+const PITCH_W: f32 = 66.0;
+
+/// The room they do not take while they are hidden.
+fn no_pitch() -> f32 { if crate::workspace_visibility::shown(PITCH_VISIBILITY) { 0.0 } else { PITCH_W } }
+
 const STUDIO_SCROLL_GUTTER: f32 = 12.0;
 const STUDIO_GRAPH_H: f32 = 43.0;
 
@@ -146,7 +154,7 @@ pub fn cols(s: &State) -> Cols {
         name_w,
         dx: name_w - STUDIO_NAME_W,
         slot_x: 24.0,
-        step_x: STUDIO_NAME_X + name_w + STUDIO_CONTROLS_W,
+        step_x: STUDIO_NAME_X + name_w + STUDIO_CONTROLS_W - no_pitch(),
         loop_w: if s.rack.loop_mode { rk::LOOP_W } else { 0.0 },
     }
 }

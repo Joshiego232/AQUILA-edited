@@ -558,7 +558,7 @@ impl Synth for Pluck {
     const SPEC: &'static Spec = &SPEC;
     const PARAMS: &'static [Param] = &PARAMS;
     const ACCENT: Color = Color::rgb(0xc7a35a);
-    const CLAP_ID: &'static str = "org.aquila.ml-pluck";
+    const CLAP_ID: &'static str = "com.aquila.studio.ml-pluck";
     const VST3_ID: [u8; 16] = *b"AquilaMlPluck001";
     type Voice = Course;
     type Picture = Picture;

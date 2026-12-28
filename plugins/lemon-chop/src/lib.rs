@@ -623,7 +623,7 @@ impl Plugin for LemonChop {
     }
 }
 impl ClapPlugin for LemonChop {
-    const CLAP_ID: &'static str = "de.michaellane.ml-chop";
+    const CLAP_ID: &'static str = "com.aquila.studio.ml-chop";
     const CLAP_DESCRIPTION: Option<&'static str> =
         Some("32-pad sample chopping and stem instrument");
     const CLAP_MANUAL_URL: Option<&'static str> = None;

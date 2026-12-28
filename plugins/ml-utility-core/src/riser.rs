@@ -106,7 +106,7 @@ impl Extension for Panel {
 
 impl Unit for BuildUp {
     const SPEC: &'static Spec = &specs::RISER;
-    const ID: &'static str = "com.mlstudio.riser";
+    const ID: &'static str = "com.aquila.studio.riser";
     const CLASS: [u8; 16] = *b"MLRiser000000001";
     fn prepare(&mut self, rate: f32, p: &FxParams) {
         self.rate = rate as f64;

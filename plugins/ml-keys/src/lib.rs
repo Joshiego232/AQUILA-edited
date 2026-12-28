@@ -130,7 +130,7 @@ impl Synth for Keys {
     const SPEC: &'static Spec = &SPEC;
     const PARAMS: &'static [Param] = &PARAMS;
     const ACCENT: Color = Color::rgb(0x5fb7a6);
-    const CLAP_ID: &'static str = "org.aquila.ml-keys";
+    const CLAP_ID: &'static str = "com.aquila.studio.ml-keys";
     const VST3_ID: [u8; 16] = *b"AquilaMlKeys0001";
     const VST3_KIND: &'static [Vst3SubCategory] = &[Vst3SubCategory::Instrument, Vst3SubCategory::Piano, Vst3SubCategory::Stereo];
     type Voice = Tone;

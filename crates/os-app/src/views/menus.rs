@@ -38,6 +38,8 @@ pub enum MenuCmd {
     /// About: `FILE_NEW`, ...).
     None,
     SaveToNewFolder,
+    /// VIEW ▸ Simple mode (`crate::simple`).
+    Simple,
     SaveAsTemplate,
     DeleteUnused,
     ExportZip,
@@ -382,6 +384,7 @@ const VIEW_ITEMS: &[Item] = &[
     it("Remote control", "").cmd(MenuCmd::Jump(crate::browser::Jump::Section(crate::views::browser::REMOTE_CONTROL))),
     it("Plugin library", "Shift+F8").cmd(MenuCmd::Jump(crate::browser::Jump::PluginDb)),
     it("Score Editor", "").on().tick().cmd(MenuCmd::Window(Win::Score)),
+    it(crate::simple::MODE.label, "").on().tick().cmd(MenuCmd::Simple),
 ];
 
 const OPTIONS: &[Item] = &[
@@ -682,6 +685,7 @@ pub fn label_now(s: &State, menu: usize, item: &Item) -> std::borrow::Cow<'stati
 pub fn in_menu(s: &State, menu: usize, item: &Item) -> bool {
     // ML Studio's helper (Melli) installs its files from ML Studio's own server: not offered in AQUILA.
     if menu == HELP_MENU && item.label == crate::studio_helper::LABEL { return false; }
+    if item.kind == Kind::Item && crate::simple::on() && !crate::simple::keeps(menu, item.label) { return false; }
     // The Studio skin's menus list what there is, not what may come.
     if s.studio && item.kind == Kind::Item && !item.sub && !works(menu, item) { return false; }
     if item.label=="MIDI routing"{return crate::midi_routing::shown();}
@@ -895,6 +899,7 @@ fn mark_of(s: &State, menu: usize, item: &Item) -> Mark {
             MenuCmd::Window(Win::Browser) => s.show_browser,
             MenuCmd::Window(w) => s.shown(w),
             MenuCmd::Typing => s.toggles.contains(&"typing"),
+            MenuCmd::Simple => crate::simple::on(),
             MenuCmd::Metronome => crate::metronome::on(),
             MenuCmd::Record(o) => o.on(),
             MenuCmd::Autoscroll => crate::autoscroll::on(),

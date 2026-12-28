@@ -357,7 +357,7 @@ impl Extension for Panel {
 }
 impl Unit for Detector {
     const SPEC: &'static Spec = &specs::TUNER;
-    const ID: &'static str = "com.mlstudio.tuner";
+    const ID: &'static str = "com.aquila.studio.tuner";
     const CLASS: [u8; 16] = *b"MLStudioTuner001";
     fn prepare(&mut self, rate: f32, p: &FxParams) {
         self.rate = rate as f64;

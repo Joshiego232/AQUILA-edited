@@ -8,7 +8,7 @@ pub struct Meter;
 impl Tool for Meter {
     type Dsp = Measure;
     const SPEC: &'static Spec = &specs::METER;
-    const ID: &'static str = "com.mlstudio.meter";
+    const ID: &'static str = "com.aquila.studio.meter";
     const CLASS: [u8; 16] = *b"MLStudioMeter001";
     const METER: bool = true;
     fn paint(c: &mut Canvas, d: &Readings) {

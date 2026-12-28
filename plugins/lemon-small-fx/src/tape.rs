@@ -143,7 +143,7 @@ pub const SPEC:&Spec=&Spec{name:"ML Tape",word:"TAPE",about:"Tape color powered 
 pub struct TapeKind;
 impl Kind for TapeKind{
     const SPEC:&'static Spec=SPEC;
-    const CLAP_ID:&'static str="org.openstudio.lemon-tape";
+    const CLAP_ID:&'static str="com.aquila.studio.lemon-tape";
     const CLAP_DESCRIPTION:&'static str="Tape saturation, softness, head bump and flutter; Airwindows ToTape6";
     const CLAP_FEATURES:&'static [ClapFeature]=&[ClapFeature::AudioEffect,ClapFeature::Distortion,ClapFeature::Stereo];
     const VST3_CLASS_ID:[u8;16]=*b"LemonStudioTape1";

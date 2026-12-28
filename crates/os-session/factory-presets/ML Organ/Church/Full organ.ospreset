@@ -1,5 +1,5 @@
 OSPRESET 1
-plugin=ML Organ	id=clap:org.aquila.ml-organ	format=clap	body=params
+plugin=ML Organ	id=clap:com.aquila.studio.ml-organ	format=clap	body=params
 Drawbar 16' = 8
 Drawbar 5 1/3' = 6
 Drawbar 8' = 8

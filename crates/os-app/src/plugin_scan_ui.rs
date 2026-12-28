@@ -16,13 +16,18 @@ use crate::plugin_db::{self as db, Cache, Mode, Record, Scanned, Status};
 use crate::plugin_scan::*;
 
 impl App {
-    /// Startup lists the built-in plugins and the last scan's cache. Discovery is manual.
+    /// Startup lists the built-in plugins and the last scan's cache, and looks for what was installed since, or for all of
+    /// them the first time: in the background, out of the way of the sound, and without a word when there is nothing new.
     pub fn start_plugins(&mut self) {
         #[cfg(all(windows,target_arch="x86_64"))]
         if std::env::var_os("OPENSTUDIO_NATIVE").is_none() && crate::prefs::text("host_installed_fl_plugins").as_deref()==Some("1") {
             os_native::set_enabled(true);
         }
         self.load_plugins();
+        if crate::prefs::check(&crate::prefs::SCAN_AT_START) {
+            self.start_scan(Mode::Changed);
+            self.scan_quiet = true;
+        }
     }
 
     /// The built-in plugins plus the last scan's, and the user's choices.
@@ -45,6 +50,7 @@ impl App {
 
     /// Starts a scan, or queues it after the running one (one at a time).
     pub fn start_scan(&mut self, mode: Mode) {
+        self.scan_quiet = false;
         if self.sweep.is_some() {
             let q = &mut self.scan_queued;
             *q = Some(if *q == Some(Mode::All) { Mode::All } else { mode });
@@ -100,7 +106,7 @@ impl App {
         db.progress = None;
         db.rebuild(&self.state.session.plugins);
         crate::plugin_menu::sync_user_folders(&self.state);
-        self.state.message = Some(report.message());
+        if !self.scan_quiet || report.added + report.gone > 0 { self.state.message = Some(report.message()); }
         self.invalidate();
     }
 

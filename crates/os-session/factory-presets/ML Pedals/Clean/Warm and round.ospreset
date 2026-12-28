@@ -1,5 +1,5 @@
 OSPRESET 1
-plugin=ML Pedals	id=clap:org.aquila.ml-pedals	format=clap	body=params
+plugin=ML Pedals	id=clap:com.aquila.studio.ml-pedals	format=clap	body=params
 Amp type = 0
 Amp gain = 45
 Bass = 150

@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
 
-//! Where ML Studio keeps its own files: settings, the remembered theme and design, presets, browser folders.
+//! Where AQUILA keeps its own files: settings, the remembered theme and design, presets, browser folders.
 //!
 //! One folder per user, shared by the application and its own plugins (a plugin runs in its own module and reads the
 //! theme from here itself):
 //!
-//! - Windows: `%APPDATA%\ML Studio`
-//! - macOS: `~/Library/Application Support/ML Studio`
-//! - Linux and other Unix: `$XDG_CONFIG_HOME/ML Studio`, else `~/.config/ML Studio`
+//! - Windows: `%APPDATA%\AQUILA`
+//! - macOS: `~/Library/Application Support/AQUILA`
+//! - Linux and other Unix: `$XDG_CONFIG_HOME/AQUILA`, else `~/.config/AQUILA`
 //!
 //! `OPENSTUDIO_USER_DIR` overrides the folder on every platform. Targets without a file system (the web) have none.
 
@@ -18,14 +18,14 @@ use std::path::PathBuf;
 pub mod control_input;
 
 #[cfg(any(windows, unix))]
-mod profile_migration;
+mod own_profile;
 
-/// Current names for profiles. The old name remains a fallback and compatibility path.
 pub const APP_NAME: &str = "AQUILA";
 pub const PREVIEW_NAME: &str = "AQUILA Public Preview";
 const DEVELOPMENT_EXE: &str = "ML Studio Development";
-const LEGACY_APP: &str = "Lemon Studio";
-const LEGACY_PREVIEW: &str = "Lemon Studio Public Preview";
+/// The folder that AQUILA had in common with Lemon Studio and ML Studio before 28.1 (`own_profile`).
+#[cfg(any(windows, unix))]
+const SHARED: &str = "Lemon Studio";
 
 /// The active profile, with the launcher's explicit choice taking precedence.
 pub fn user_dir() -> Option<PathBuf> {
@@ -33,37 +33,26 @@ pub fn user_dir() -> Option<PathBuf> {
         return Some(dir);
     }
     let root = platform_dir()?;
-    Some(profile_dir(&root, is_development_build()))
+    if is_development_build() { return Some(root.join(PREVIEW_NAME)); }
+    #[cfg(any(windows, unix))]
+    return Some(own_profile::folder(&root));
+    #[cfg(not(any(windows, unix)))]
+    Some(root.join(APP_NAME))
 }
 
-fn profile_dir(root: &std::path::Path, development: bool) -> PathBuf {
-    let (current, legacy) = if development { (PREVIEW_NAME, LEGACY_PREVIEW) } else { (APP_NAME, LEGACY_APP) };
-    let current = root.join(current);
-    let legacy = root.join(legacy);
-    if current.exists() || !legacy.is_dir() { current } else { legacy }
-}
-
-/// Run before the desktop app reads its settings, including on its first launch after an update.
-pub fn migrate_public_profile() -> std::io::Result<()> {
+/// Run before the desktop app reads its settings: AQUILA takes its own out of the folder it shared (`own_profile`).
+pub fn adopt_profile() -> std::io::Result<()> {
     #[cfg(any(windows, unix))]
     if var("OPENSTUDIO_USER_DIR").is_none() && !is_development_build()
         && let Some(root) = platform_dir()
     {
-        profile_migration::migrate(&root)?;
+        own_profile::adopt(&root)?;
     }
     Ok(())
 }
 
-/// The original OpenStudio profile, migrated by the main app on first launch.
-pub fn legacy_dir() -> Option<PathBuf> {
-    if var("OPENSTUDIO_USER_DIR").is_some() || is_development_build() {
-        return None;
-    }
-    platform_dir().map(|dir| dir.join("OpenStudio"))
-}
-
 pub fn is_preview_profile(path: &std::path::Path) -> bool {
-    path.file_name().and_then(|name| name.to_str()).is_some_and(|name| matches!(name, PREVIEW_NAME | LEGACY_PREVIEW))
+    path.file_name().is_some_and(|name| name == PREVIEW_NAME)
 }
 
 /// Identifies personal builds even when their launcher supplies a different profile.
@@ -155,29 +144,5 @@ mod tests {
         assert!(development_exe(Some(Path::new("LEMONSTUDIO-DEVELOPMENT.exe"))));
         assert!(!development_exe(Some(Path::new("lemonstudio.exe"))));
         assert!(!development_exe(None));
-    }
-
-    #[test]
-    fn new_profiles_use_ml_brand_and_existing_profiles_keep_their_paths() {
-        let root = std::env::temp_dir().join(format!("ml-studio-profile-test-{}", std::process::id()));
-        std::fs::create_dir(&root).unwrap();
-        assert_eq!(profile_dir(&root, false), root.join(APP_NAME));
-        assert_eq!(profile_dir(&root, true), root.join(PREVIEW_NAME));
-        let legacy = root.join(LEGACY_APP);
-        let preview = root.join(LEGACY_PREVIEW);
-        std::fs::create_dir(&legacy).unwrap();
-        assert_eq!(profile_dir(&root, false), legacy);
-        assert_eq!(profile_dir(&root, true), root.join(PREVIEW_NAME));
-        std::fs::create_dir(&preview).unwrap();
-        assert_eq!(profile_dir(&root, true), preview);
-        assert!(is_preview_profile(&preview));
-        assert!(is_preview_profile(&root.join(PREVIEW_NAME)));
-        assert!(!is_preview_profile(&legacy));
-        let current = root.join(APP_NAME);
-        std::fs::create_dir(&current).unwrap();
-        assert_eq!(profile_dir(&root, false), current);
-        for dir in [current, preview, legacy, root] {
-            std::fs::remove_dir(dir).unwrap();
-        }
     }
 }

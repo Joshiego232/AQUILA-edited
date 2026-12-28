@@ -225,7 +225,7 @@ pub struct TransientProcessorKind;
 
 impl Kind for TransientProcessorKind {
     const SPEC: &'static Spec = SPEC;
-    const CLAP_ID: &'static str = "org.lemonstudio.lemon-transient-processor";
+    const CLAP_ID: &'static str = "com.aquila.studio.lemon-transient-processor";
     const CLAP_DESCRIPTION: &'static str = "AQUILA's transient processor";
     const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::AudioEffect, ClapFeature::TransientShaper, ClapFeature::Stereo];
     const VST3_CLASS_ID: [u8; 16] = *b"LemonStudioTrPro";

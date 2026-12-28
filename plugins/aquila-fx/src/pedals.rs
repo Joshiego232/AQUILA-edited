@@ -344,7 +344,7 @@ impl Pedals {
 
 impl Effect for Pedals {
     const SPEC: &'static Spec = &SPEC;
-    const CLAP_ID: &'static str = "org.aquila.ml-pedals";
+    const CLAP_ID: &'static str = "com.aquila.studio.ml-pedals";
     const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::AudioEffect, ClapFeature::Distortion, ClapFeature::Stereo];
     const VST3_ID: [u8; 16] = *b"AquilaMlPedals01";
     const VST3_KIND: &'static [Vst3SubCategory] = &[Vst3SubCategory::Fx, Vst3SubCategory::Distortion];

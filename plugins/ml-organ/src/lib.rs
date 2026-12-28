@@ -171,7 +171,7 @@ impl Synth for Organ {
     const SPEC: &'static Spec = &SPEC;
     const PARAMS: &'static [Param] = &PARAMS;
     const ACCENT: Color = Color::rgb(0xd9a441);
-    const CLAP_ID: &'static str = "org.aquila.ml-organ";
+    const CLAP_ID: &'static str = "com.aquila.studio.ml-organ";
     const VST3_ID: [u8; 16] = *b"AquilaMlOrgan001";
     type Voice = Key;
     type Picture = Picture;

@@ -134,7 +134,7 @@ impl Extension for Panel {
 impl Unit for Splitter {
     const CLAP_CATEGORY: nih_plug::prelude::ClapFeature = nih_plug::prelude::ClapFeature::Utility;
     const SPEC: &'static Spec = &specs::SPLIT;
-    const ID: &'static str = "com.mlstudio.split";
+    const ID: &'static str = "com.aquila.studio.split";
     const CLASS: [u8; 16] = *b"MLStudioSplit001";
     fn prepare(&mut self, rate: f32, p: &FxParams) {
         self.rate = rate as f64;

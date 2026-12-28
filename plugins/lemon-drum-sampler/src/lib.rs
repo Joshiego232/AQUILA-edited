@@ -245,7 +245,7 @@ impl Plugin for LemonDrumSampler {
 }
 
 impl ClapPlugin for LemonDrumSampler {
-    const CLAP_ID: &'static str = "org.lemonstudio.lemon-drum-sampler";
+    const CLAP_ID: &'static str = "com.aquila.studio.lemon-drum-sampler";
     const CLAP_DESCRIPTION: Option<&'static str> = Some("AQUILA's pad drum sampler");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;

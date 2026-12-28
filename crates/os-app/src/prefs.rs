@@ -695,6 +695,11 @@ pub const EXTERNAL_INPUT: Combo = Combo {
 };
 
 /// The declared checks.
+/// The wheel over a knob, a fader or a value turns it; else what they are in scrolls, and Ctrl and the wheel turn them.
+/// Scrolling the mixer turned the knobs that came under the pointer. Tests turn them as before, and ask for the rest.
+pub const WHEEL_TURNS: Check = Check { key: "wheel_turns_controls", label: "Turn knobs and faders with the wheel", default: cfg!(test) };
+/// Plugins: what was installed since the last time is found at start (`App::start_plugins`).
+pub const SCAN_AT_START: Check = Check { key: "scan_plugins_at_startup", label: "Scan for new plugins at startup", default: true };
 pub const DOUBLE_CLICK_RESET: Check = Check { key: "double_click_reset", label: "Double-click resets faders and knobs", default: false };
 pub const LEGACY_BROWSER: Check = Check { key: "browser_legacy_layout", label: "Use legacy browser", default: false };
 
@@ -715,11 +720,14 @@ pub const FIT_DROPS: Check = Check { key: "playlist_fit_sample_drops", label: "F
 pub const SYNTHWAVE: Check = Check { label: "Synthwave", key: "appearance_3036_synthwave", default: false };
 
 pub const CHECKS: &[&Check] = &[
+    &crate::simple::MODE,
     &crate::dock::ONE_WINDOW,
     &crate::inspector::OPEN,
     &crate::views::piano::studio::INSPECTOR,
     &crate::tips::SHOWN,
     &SYNTHWAVE,
+    &WHEEL_TURNS,
+    &SCAN_AT_START,
     &DOUBLE_CLICK_RESET,
     &HOVER_MENUS,
     &LEGACY_BROWSER,

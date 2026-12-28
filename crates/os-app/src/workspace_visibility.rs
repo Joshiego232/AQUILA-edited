@@ -329,6 +329,7 @@ pub(crate) const GROUPS: &[(&str, &[(&str, &str)])] = &[
         ("Mixer routing menu", crate::rack_controls::ROUTING_VISIBILITY),
         ("Apply channel name to linked tracks", crate::rack::LINKED_NAME_VISIBILITY),
         ("Live MIDI note glow", crate::midi_play::RACK_ACTIVITY),
+        ("Pitch controls", crate::views::rack::PITCH_VISIBILITY),
         ("Loop mode button", "visible_rack-loop"),
         ("Loop Starter", crate::loop_starter::VISIBILITY),
         ("Personal loop folders", "visible_loop-starter-folders"),
@@ -510,11 +511,11 @@ const DEFAULT_HIDDEN: &[&str] = &[
 ];
 
 pub(crate) fn default_shown(key: &str) -> bool {
-    !DEFAULT_HIDDEN.contains(&key)
+    !DEFAULT_HIDDEN.contains(&key) && (cfg!(test) || key != crate::views::rack::PITCH_VISIBILITY)
 }
 
 pub(crate) fn shown(key: &str) -> bool {
-    settings_file::flag(key, default_shown(key))
+    settings_file::flag(key, default_shown(key) && !crate::simple::hides(key))
 }
 
 pub(crate) fn toggle(key: &str) {

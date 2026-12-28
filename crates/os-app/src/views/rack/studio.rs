@@ -7,10 +7,11 @@
 use super::*;
 use os_theme::chrome::Chrome;
 
-const FACE: u32 = 0x232326;
-const BODY: u32 = 0x141416;
-const LABEL: u32 = 0xa2a2ab;
-const INK: u32 = 0xe1e1e7;
+// The blue greys of the toolbar and the arrangement around it.
+const FACE: u32 = 0x2f373b;
+const BODY: u32 = 0x1e2326;
+const LABEL: u32 = 0xa3adb2;
+const INK: u32 = 0xe4e9ec;
 const RADIUS: f32 = 5.0;
 /// The line over a step's value.
 pub(super) const STEP_LINE: f32 = 2.0;
@@ -232,7 +233,7 @@ fn header(ui: &mut Ui, s: &State, window: Rect, frame: &FrameInfo, show_steps: b
         ui.c.fill_rrect(
             Rect::new(top.x, top.y, top.w, top.h + 10.0),
             9.0,
-            if s.graphite { ui.t.window_title } else { ui.t.s(0x1a1a1c) },
+            if s.graphite { ui.t.window_title } else { ui.t.s(0x272e32) },
         );
         crate::views::standard::bar(ui.c, ui.t, top.inset(1.), ui.t.window_title, ui.t.splitter_dark);
         ui.c.pop_clip();
@@ -243,7 +244,7 @@ fn header(ui: &mut Ui, s: &State, window: Rect, frame: &FrameInfo, show_steps: b
         top.right(),
         top.bottom(),
         1.0,
-        if studio { ui.t.window_border } else { ui.t.s(0x28282b) },
+        if studio { ui.t.window_border } else { ui.t.s(0x161a1c) },
     );
     ui.hit(
         top,
@@ -334,42 +335,32 @@ fn header(ui: &mut Ui, s: &State, window: Rect, frame: &FrameInfo, show_steps: b
     let compact_header = show_steps && window.w < 615.0;
     let show_add = crate::workspace_visibility::shown(super::PATTERN_ADD_VISIBILITY);
     let add_space = if show_add { 30.0 } else { 0.0 };
-    if !compact_header {
+    let pitched = super::no_pitch() == 0.0;
+    if pitched && !compact_header {
         label(ui, left(108.0 + gap, 70.0), "Global pitch", text(ui, false), false);
     }
     let follow = left(if compact_header { 108.0 } else { 183.0 + gap }, 28.0);
     let following = crate::rack_controls::all_follow(s);
     let hint = "Global Pitch Follow for all channels: preserve current pitch";
-    follow_switch(ui, follow, usize::MAX, hint, following);
+    if pitched { follow_switch(ui, follow, usize::MAX, hint, following); }
     let pitch = if compact_header {
         left(140.0, 51.0)
     } else {
         left(218.0 + gap, if show_steps { 91.0 } else { 64.0 })
     };
-    face(
-        ui,
-        pitch,
-        Action::Knob(KnobId::MasterPitch),
-        &s.knob_text(KnobId::MasterPitch),
-        false,
-    );
-    label(
-        ui,
-        pitch,
-        &format!(
-            "{:+.2} st",
-            s.project.main_pitch.unwrap_or(0) as f32 / 100.0
-        ),
-        text(ui, true),
-        false,
-    );
+    if pitched {
+        face(ui, pitch, Action::Knob(KnobId::MasterPitch), &s.knob_text(KnobId::MasterPitch), false);
+        let value = format!("{:+.2} st", s.project.main_pitch.unwrap_or(0) as f32 / 100.0);
+        label(ui, pitch, &value, text(ui, true), false);
+    }
 
     let filter = if show_steps {
-        let x = if compact_header { 198.0 } else { 317.0 + gap };
+        let x = if !pitched { 116.0 } else if compact_header { 198.0 } else { 317.0 + gap };
         let available = (window.w - 171.0 - x - add_space - 7.0).max(0.0);
         left(x, (available * 0.40).clamp(22.0, 101.0))
     } else {
-        left(290.0, (window.w - 328.0 - shift).min(140.0))
+        let x = if pitched { 290.0 } else { 116.0 };
+        left(x, (window.w - x - 38.0 - shift).min(140.0))
     };
     let group = match s.rack.filter {
         rk::Filter::All => "All",
@@ -395,7 +386,12 @@ fn header(ui: &mut Ui, s: &State, window: Rect, frame: &FrameInfo, show_steps: b
     label(ui, filter, group, text(ui, true), true);
     let pattern_x = filter.right() + 7.0;
     let pattern_w = (window.right() - 171.0 - pattern_x - add_space).clamp(24.0, 102.0);
+    // The toolbar names the pattern; here only while it does not.
+    let named = !studio && crate::workspace_visibility::shown("visible_pattern");
+    let (pattern_x, pattern_w) = if named { (filter.right(), 0.0) } else { (pattern_x, pattern_w) };
     let pattern = Rect::new(pattern_x, filter.y, pattern_w, filter.h);
+    let show_add = show_add && !named;
+    if !named {
     let name = crate::patterns::name_of(s, s.pattern.max(1));
     face(
         ui,
@@ -415,6 +411,7 @@ fn header(ui: &mut Ui, s: &State, window: Rect, frame: &FrameInfo, show_steps: b
         true,
     );
     glyph(ui, Icon::ArrowDown, menu, 10.0, text(ui, hot));
+    }
 
     if show_add {
         let add = Rect::new(pattern.right() + 4.0, pattern.y, 26.0, pattern.h);
@@ -675,13 +672,7 @@ fn ruler(ui: &mut Ui, window: Rect, columns: Cols, grid: Option<&Grid>) {
         return;
     }
     label(ui, name, if ui.t.style.graphite { "Channel Rack" } else { "Tracks" }, text(ui, false), false);
-    label(
-        ui,
-        Rect::new(name.right() + 40.0, y, 34.0, name.h),
-        "Pitch",
-        text(ui, false),
-        false,
-    );
+    if super::no_pitch() == 0.0 { label(ui, Rect::new(name.right() + 40.0, y, 34.0, name.h), "Pitch", text(ui, false), false); }
     let grip = Rect::new(name.right() - 3.0, y + 2.0, 9.0, name.h - 4.0);
     let hot = ui.hit(grip, Action::RackDots, "Drag to resize channel buttons");
     for index in 0..3 {
@@ -776,13 +767,10 @@ fn controls(
             text(ui, hot)
         },
     );
-    for (center, knob, bipolar) in [
-        (x + 55.0, KnobId::ChanPan(index), true),
-        (x + 83.0, KnobId::ChanVol(index), false),
-        (name.right() + 57.0, KnobId::ChanPitch(index), true),
-    ] {
-        dial(ui, s, center, name.cy(), knob, bipolar);
-    }
+    dial(ui, s, x + 55.0, name.cy(), KnobId::ChanPan(index), true);
+    dial(ui, s, x + 83.0, name.cy(), KnobId::ChanVol(index), false);
+    let no_pitch = super::no_pitch();
+    if no_pitch == 0.0 { dial(ui, s, name.right() + 57.0, name.cy(), KnobId::ChanPitch(index), true); }
 
     let hot = ui.hit(
         name,
@@ -900,9 +888,9 @@ fn controls(
     let follow_x = name.right() + if show_selection { 11.0 } else { 6.0 };
     let follow = Rect::new(follow_x, y + 3.0, 28.0, name.h - 6.0);
     let hint = "Global Pitch Follow: toggle without changing the current pitch";
-    follow_switch(ui, follow, index, hint, channel.misc.main_pitch);
-    let mute = Rect::new(name.right() + 80.0, y, 29.0, name.h);
-    let solo = Rect::new(name.right() + 115.0, y, 29.0, name.h);
+    if no_pitch == 0.0 { follow_switch(ui, follow, index, hint, channel.misc.main_pitch); }
+    let mute = Rect::new(name.right() + 80.0 - no_pitch, y, 29.0, name.h);
+    let solo = Rect::new(name.right() + 115.0 - no_pitch, y, 29.0, name.h);
     if ui.t.style.studio() {
         use os_theme::design::lemon::{MUTE, SOLO};
         let hot = ui.hit(mute, Action::ChannelEnable(index), "Mute selected channels when this row is selected (Shift: lock, Ctrl/Alt: solo)");

@@ -10,7 +10,7 @@ use os_dsp::glide::{Glide, plugin_limit};
 use std::{num::NonZeroU32, sync::Arc};
 
 pub const NAME: &str = "ML 12 Bit FX";
-pub const ID: &str = "de.michaellane.ml-12-bit-fx";
+pub const ID: &str = "com.aquila.studio.ml-12-bit-fx";
 pub const VISIBILITY: &str = "visible_plugin-ml-12-bit-fx";
 
 #[derive(Params)]

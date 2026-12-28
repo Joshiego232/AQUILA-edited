@@ -404,7 +404,7 @@ pub const SPEC: &Spec = &Spec {
 pub struct HallKind;
 impl Kind for HallKind {
     const SPEC: &'static Spec = SPEC;
-    const CLAP_ID: &'static str = "org.openstudio.lemon-hall";
+    const CLAP_ID: &'static str = "com.aquila.studio.lemon-hall";
     const CLAP_DESCRIPTION: &'static str =
         "Hall reverb with early reflections and a modulated tail; Dragonfly / Freeverb3";
     const CLAP_FEATURES: &'static [ClapFeature] = &[

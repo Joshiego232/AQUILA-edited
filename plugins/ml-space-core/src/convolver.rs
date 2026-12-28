@@ -619,7 +619,7 @@ impl Plugin for Convolver {
     }
 }
 impl ClapPlugin for Convolver {
-    const CLAP_ID: &'static str = "com.mlstudio.convolver";
+    const CLAP_ID: &'static str = "com.aquila.studio.convolver";
     const CLAP_DESCRIPTION: Option<&'static str> = Some("Stereo impulse-response convolution");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;

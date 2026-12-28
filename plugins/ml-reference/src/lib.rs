@@ -865,7 +865,7 @@ impl Plugin for Reference {
 }
 
 impl ClapPlugin for Reference {
-    const CLAP_ID: &'static str = "com.mlstudio.reference";
+    const CLAP_ID: &'static str = "com.aquila.studio.reference";
     const CLAP_DESCRIPTION: Option<&'static str> =
         Some("Reference comparison and match balance, width and loudness");
     const CLAP_MANUAL_URL: Option<&'static str> = None;

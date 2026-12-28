@@ -14,7 +14,7 @@
 //! version), which the bundle's version follows; otherwise it is the workspace's. With `LEMON_CHANNEL` set to `nightly`
 //! it is an app of its own beside the stable one.
 //!
-//! The macOS counterpart of Linux's desktop entry (`crates/os-app/assets/lemonstudio.desktop`).
+//! The macOS counterpart of Linux's desktop entry (`crates/os-app/assets/com.aquila.studio.desktop`).
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -31,9 +31,9 @@ struct Identity {
 
 fn identity(channel: Option<&str>) -> Identity {
     if channel == Some("nightly") {
-        Identity { name: "AQUILA Nightly", identifier: "io.github.itsalphaneon.lemonstudio.nightly", icon: "lemonstudio-nightly" }
+        Identity { name: "AQUILA Nightly", identifier: "com.aquila.studio.nightly", icon: "lemonstudio-nightly" }
     } else {
-        Identity { name: "AQUILA", identifier: "io.github.itsalphaneon.lemonstudio", icon: "lemonstudio" }
+        Identity { name: "AQUILA", identifier: "com.aquila.studio", icon: "lemonstudio" }
     }
 }
 
@@ -168,12 +168,12 @@ mod tests {
     #[test]
     fn a_nightly_is_an_app_of_its_own() {
         let plist = info_plist(&identity(Some("nightly")));
-        assert!(plist.contains("<string>AQUILA Nightly</string>") && plist.contains("<string>io.github.itsalphaneon.lemonstudio.nightly</string>"), "{plist}");
+        assert!(plist.contains("<string>AQUILA Nightly</string>") && plist.contains("<string>com.aquila.studio.nightly</string>"), "{plist}");
         for channel in [None, Some("stable")] {
             let id = identity(channel);
             let plist = info_plist(&id);
             assert_eq!(id.icon, "lemonstudio");
-            assert!(plist.contains("<string>AQUILA</string>") && plist.contains("<string>io.github.itsalphaneon.lemonstudio</string>"), "{plist}");
+            assert!(plist.contains("<string>AQUILA</string>") && plist.contains("<string>com.aquila.studio</string>"), "{plist}");
         }
         // The generated ICNS file provides the icon; the legacy catalog stays for updater compatibility.
         let nightly = info_plist(&identity(Some("nightly")));

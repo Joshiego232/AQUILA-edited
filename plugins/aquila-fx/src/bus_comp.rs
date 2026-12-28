@@ -104,7 +104,7 @@ impl BusComp {
 
 impl Effect for BusComp {
     const SPEC: &'static Spec = &SPEC;
-    const CLAP_ID: &'static str = "org.aquila.ml-bus-comp";
+    const CLAP_ID: &'static str = "com.aquila.studio.ml-bus-comp";
     const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::AudioEffect, ClapFeature::Compressor, ClapFeature::Stereo];
     const VST3_ID: [u8; 16] = *b"AquilaMlBusCmp01";
     const VST3_KIND: &'static [Vst3SubCategory] = &[Vst3SubCategory::Fx, Vst3SubCategory::Dynamics];

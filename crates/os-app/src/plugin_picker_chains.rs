@@ -429,7 +429,7 @@ pub(crate) fn place_hall(app: &mut App, track: u16, label: &str, seconds: f64, g
 }
 
 /// ML Vocal Tune.
-const TUNER: &str = "com.mlstudio.vocaltune";
+const TUNER: &str = "com.aquila.studio.vocaltune";
 /// The steps of its scales, in the order it lists them (`os_dsp::snaptune::SCALES`), as bits over the key.
 const TUNER_SCALES: [u16; 13] = [
     0b1111_1111_1111, 0b1010_1011_0101, 0b0101_1010_1101, 0b1001_1010_1101, 0b1010_1010_1101, 0b0010_1001_0101, 0b0100_1010_1001,

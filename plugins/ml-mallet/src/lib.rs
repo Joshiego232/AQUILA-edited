@@ -139,7 +139,7 @@ impl Synth for Mallet {
     const SPEC: &'static Spec = &SPEC;
     const PARAMS: &'static [Param] = &PARAMS;
     const ACCENT: Color = Color::rgb(0x7aa7e8);
-    const CLAP_ID: &'static str = "org.aquila.ml-mallet";
+    const CLAP_ID: &'static str = "com.aquila.studio.ml-mallet";
     const VST3_ID: [u8; 16] = *b"AquilaMlMallet01";
     type Voice = Tone;
     type Picture = Picture;

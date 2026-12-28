@@ -606,7 +606,7 @@ mod tests {
 
     #[test]
     fn preset_files_round_trip() {
-        let h = Header { plugin: "Lemon Sampler".into(), id: "org.lemonstudio.lemon-sampler".into(), format: "clap".into(), body: String::new() };
+        let h = Header { plugin: "Lemon Sampler".into(), id: "com.aquila.studio.lemon-sampler".into(), format: "clap".into(), body: String::new() };
         let state = b"\x05\0\0\0\0\0\0\0{\"a\"}\n\x00binary";
         let b = encode(&h, state);
         let (h2, s2) = decode(&b).unwrap();
@@ -617,7 +617,7 @@ mod tests {
         let p = file_for(&dir, "Deep: bass?");
         assert_eq!(p.file_name().unwrap(), "Deep_ bass_.ospreset");
         save(&p, &h, state).unwrap();
-        assert_eq!(state_of(load(&p, "org.lemonstudio.lemon-sampler")), state);
+        assert_eq!(state_of(load(&p, "com.aquila.studio.lemon-sampler")), state);
         assert!(load(&p, "some.other.plugin").is_err(), "presets of another plugin are refused");
         assert!(load(&p, "").is_ok());
         let _ = std::fs::remove_dir_all(&dir);
@@ -631,20 +631,25 @@ mod tests {
         let old = Header { plugin: "Lemon Sampler".into(), id: "clap:org.openstudio.open-sampler".into(), format: "clap".into(), body: String::new() };
         let state = b"payload";
         save(&p, &old, state).unwrap();
-        assert_eq!(state_of(load(&p, "clap:org.lemonstudio.lemon-sampler")), state);
-        assert_eq!(uid_of(&p).as_deref(), Some("clap:org.lemonstudio.lemon-sampler"));
-        assert!(same_uid("clap:org.openstudio.open-parametric-eq-2", "clap:org.lemonstudio.lemon-parametric-eq"));
-        assert!(same_uid("clap:org.openstudio.open-3x-osc", "clap:org.lemonstudio.lemon-trio"));
-        assert!(same_uid("clap:org.openstudio.press", "clap:org.lemonstudio.press"));
+        assert_eq!(state_of(load(&p, "clap:com.aquila.studio.lemon-sampler")), state);
+        assert_eq!(uid_of(&p).as_deref(), Some("clap:com.aquila.studio.lemon-sampler"));
+        assert!(same_uid("clap:org.openstudio.open-parametric-eq-2", "clap:com.aquila.studio.lemon-parametric-eq"));
+        assert!(same_uid("clap:org.openstudio.open-3x-osc", "clap:com.aquila.studio.lemon-trio"));
+        assert!(same_uid("clap:org.openstudio.press", "clap:com.aquila.studio.press"));
+        for (before, now) in [
+            ("clap:org.lemonstudio.lemon-trio", "clap:com.aquila.studio.lemon-trio"), ("org.aquila.ml-gate", "com.aquila.studio.ml-gate"),
+            ("clap:com.mlstudio.tuner", "clap:com.aquila.studio.tuner"), ("clap:de.michaellane.ml-plasma", "clap:com.aquila.studio.ml-plasma"),
+            ("clap:org.lemonstudio.lemon-wave", "clap:com.aquila.studio.ml-wave"), ("clap:org.surge-synth-team.six-sines", "clap:org.surge-synth-team.six-sines"),
+        ] { assert_eq!(canonical_uid(before), now); }
         assert_eq!(canonical_uid("vst3:4F70656E53747564696F53616D706C72"), "vst3:4C656D6F6E53747564696F536D706C72");
         assert_eq!(canonical_uid("vst3:4F70656E53747564696F506172455132"), "vst3:4C656D6F6E53747564696F5061724551");
         assert_eq!(canonical_uid("vst3:4F70656E53747564696F33784F736321"), "vst3:4C656D6F6E53747564696F5472696F21");
         // Plugin manager favorites/hidden written under legacy IDs stay matched and toggle cleanly.
         let mut prefs = crate::plugin_db::Prefs::default();
         prefs.favorites.push("clap:org.openstudio.open-sampler".into());
-        assert!(prefs.is_favorite("clap:org.lemonstudio.lemon-sampler"));
-        prefs.toggle_favorite("clap:org.lemonstudio.lemon-sampler");
-        assert!(!prefs.is_favorite("clap:org.lemonstudio.lemon-sampler"));
+        assert!(prefs.is_favorite("clap:com.aquila.studio.lemon-sampler"));
+        prefs.toggle_favorite("clap:com.aquila.studio.lemon-sampler");
+        assert!(!prefs.is_favorite("clap:com.aquila.studio.lemon-sampler"));
         assert!(prefs.favorites.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }

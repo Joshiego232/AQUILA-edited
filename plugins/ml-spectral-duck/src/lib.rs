@@ -15,7 +15,7 @@ use dsp::{ATTACK, DEPTH, Ducker, FREQUENCY, RELEASE, Settings, THRESHOLD, WIDTH,
 mod tests;
 
 pub const NAME: &str = "Spectral Duck";
-pub const ID: &str = "org.aquila.spectral-duck";
+pub const ID: &str = "com.aquila.studio.spectral-duck";
 
 /// Native CLAP state for a Mix Lens proposal. Ranges and defaults match the host parameters.
 pub fn preset_state(frequency_hz: f32, width_octaves: f32, threshold_db: f32) -> Vec<u8> {

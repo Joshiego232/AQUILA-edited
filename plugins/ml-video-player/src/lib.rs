@@ -13,7 +13,7 @@ use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 pub const NAME: &str = "ML Video Player";
-pub const ID: &str = "de.michaellane.ml-video-player";
+pub const ID: &str = "com.aquila.studio.ml-video-player";
 pub const VISIBILITY: &str = "visible_plugin-video-player";
 pub const WIDTH: usize = 640;
 pub const HEIGHT: usize = 360;

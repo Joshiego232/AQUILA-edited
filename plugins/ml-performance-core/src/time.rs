@@ -342,7 +342,7 @@ pub(super) fn curve_value(points: &[f64; 16], phase: f64, shape: i32) -> f64 {
 impl Unit for Time {
     const CLAP_CATEGORY: nih_plug::prelude::ClapFeature = nih_plug::prelude::ClapFeature::Utility;
     const SPEC: &'static Spec = &specs::TIME;
-    const ID: &'static str = "com.mlstudio.timeshaper";
+    const ID: &'static str = "com.aquila.studio.timeshaper";
     const CLASS: [u8; 16] = *b"MLTimeShaper0001";
     const MIDI: MidiConfig = MidiConfig::Basic;
     fn plugin_params(&self, p: Arc<FxParams>) -> Arc<dyn Params> {

@@ -100,7 +100,7 @@ fn linked_clap_round_trips_the_proposal_state() {
     .unwrap();
     let descriptor = &library.plugins[0];
     assert_eq!(descriptor.name, "Spectral Duck");
-    assert_eq!(descriptor.id, "org.aquila.spectral-duck");
+    assert_eq!(descriptor.id, "com.aquila.studio.spectral-duck");
     let mut plugin = os_clap::Plugin::new(&library, &descriptor.id).unwrap();
     assert!(plugin.load_state(&preset_state(117., 1.7, -32.)));
     assert!(plugin.activate(RATE));

@@ -1,2 +1,2 @@
 OSPRESET 1
-plugin=ML Organ	id=clap:org.aquila.ml-organ	format=clap	body=params
+plugin=ML Organ	id=clap:com.aquila.studio.ml-organ	format=clap	body=params

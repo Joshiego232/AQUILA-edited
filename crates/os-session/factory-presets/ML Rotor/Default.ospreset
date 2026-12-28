@@ -1,2 +1,2 @@
 OSPRESET 1
-plugin=ML Rotor	id=clap:org.aquila.ml-rotor	format=clap	body=params
+plugin=ML Rotor	id=clap:com.aquila.studio.ml-rotor	format=clap	body=params

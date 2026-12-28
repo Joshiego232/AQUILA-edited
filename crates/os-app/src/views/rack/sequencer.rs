@@ -101,8 +101,9 @@ pub(super) fn paint(ui: &mut Ui, s: &State, frame: &FrameInfo) {
             if !lane.intersect(&rows).is_empty() { values(ui, s, Rect::new(heads.x, lane.y, window.w - SCROLL, lane.h), bars, steps); }
             end = end.max(lane.bottom());
         }
-        // Under the last row, the next one.
-        if end + 20.0 < rows.bottom() { next(ui, Rect::new(heads.x, end, heads.w, ROW_H)); }
+        if let Some(steps) = steps.as_ref().filter(|_| notes.is_empty()) {
+            crate::simple::first_step(ui, Rect::span(steps.area.x, steps.area.right(), end, rows.bottom()), "Click the squares to make a rhythm, then press Space");
+        }
     });
     draw_row_drag(ui, rows, frame);
     ui.c.pop_clip();
@@ -185,8 +186,7 @@ fn ruler(ui: &mut Ui, s: &State, r: Rect, steps: Option<&Steps>, f: &FrameInfo) 
     let heads = cols(s).step_x;
     let corner = Rect::new(r.x, r.y, heads, r.h);
     ui.c.fill_cell(corner, t.window_title);
-    let add = Rect::new(corner.x + 8.0, corner.cy() - 9.0, 30.0, 18.0);
-    pane::sign(ui, add, &glyphs::PLUS, Action::RackAdd, Language::current().text("Add an instrument"), false);
+    pane::add(ui, corner.x + 8.0, corner.cy(), "Instrument", Action::RackAdd);
     let line = Rect::new(corner.right(), r.y, r.w - heads, r.h);
     ui.c.fill_rect_gradient(line, t.ruler.shade(0.02), t.ruler.shade(-0.01), 0.0);
     if let Some(steps) = steps {
@@ -440,15 +440,4 @@ fn values(ui: &mut Ui, s: &State, lane: Rect, bars: Rect, steps: &Steps) {
     ui.c.pop_clip();
     ui.hit(bars, Action::RackGraphArea, format!("{} - click or drag to set", tab.label()));
     ui.c.fill_cell(Rect::new(lane.x, lane.bottom() - px, lane.w, px), t.rack_control_border);
-}
-
-fn next(ui: &mut Ui, r: Rect) {
-    let language = Language::current();
-    let hot = ui.hit(r, Action::RackAdd, language.text("Add an instrument"));
-    let ink = if hot { ui.t.glyph } else { ui.t.text_faint };
-    if hot { ui.c.fill_cell(r, WHITE.with_alpha(9)); }
-    glyphs::draw(ui, &glyphs::PLUS, Rect::new(r.x + 20.0, r.y, 24.0, r.h), 13.0, ink);
-    let font = Font::new(13);
-    let y = r.cy() - ui.c.line_height(font) / 2.0;
-    ui.c.text(font, r.x + 52.0, y, ink, language.text("Instrument"));
 }

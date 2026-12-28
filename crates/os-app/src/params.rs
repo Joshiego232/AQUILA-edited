@@ -19,6 +19,15 @@ use crate::app::{Action, App, State};
 use crate::playlist::{Cmd, Mark, PItem, Popup};
 use crate::plugins::{fx_key, fx_of, MEMBER_KEY};
 
+/// Reads that `p` hands out to be made once it is unlocked: the values from `from` on, a few at a time, each with the place
+/// it ends at. None when the format reads them only while it is locked.
+fn pieces(p: &dyn os_host::Plugin, from: usize, count: usize) -> Vec<(usize, os_host::ParamValuesJob)> {
+    (from..count).step_by(PIECE).map_while(|at| {
+        let end = (at + PIECE).min(count);
+        Some((end, p.param_values_job_range(at..end)?))
+    }).collect()
+}
+
 /// The values of an instance's parameters, by id.
 fn read_values(p: &dyn os_host::Plugin, params: &[Entry]) -> BTreeMap<u32, f64> {
     let ids: Vec<u32> = params.iter().map(|e| e.id).collect();
@@ -73,6 +82,10 @@ pub struct List {
     /// whose value it does not know: `ParamUi::reread`).
     pub read_at: std::time::Instant,
     pub reread: bool,
+    /// The whole bank is being read and goes on from `poll_index` at the next tick (`FILL_BUDGET`), and the time it has
+    /// taken: it is not begun again before a while that suits it.
+    filling: bool,
+    took: std::time::Duration,
 }
 
 /// `values` are read again at most this often when the plugin reports something other than its editor's edits (an
@@ -83,6 +96,10 @@ const REREAD_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
 /// a slow plugin never holds the interface up, and the others get their turn (`ParamUi::poll_after`).
 const POLL_BATCH: usize = 32;
 const POLL_BUDGET: std::time::Duration = std::time::Duration::from_millis(2);
+/// A whole bank is read as fast as this lets it, so nearly every one in a single tick. Some plugins look through all their
+/// parameters for each one that is asked for, and take half a second: the window stood still for it, and the song too.
+const FILL_BUDGET: std::time::Duration = std::time::Duration::from_millis(8);
+const PIECE: usize = 8;
 
 /// Something the user moved last (spec §5).
 #[derive(Debug, Clone, PartialEq)]
@@ -599,7 +616,8 @@ impl App {
         for (&key, h) in hosted {
             // Only an instance with something new is locked, and never waited for: one the audio thread is rendering
             // is read again next tick (its events stay queued).
-            let Some(look) = h.due(ui.lists.get(&key).map_or(crate::plugins::Look::never(), |l| l.seen), false) else { continue };
+            let (last, filling) = ui.lists.get(&key).map_or((crate::plugins::Look::never(), false), |l| (l.seen, l.filling));
+            let Some(look) = h.due(last, filling) else { continue };
             // A plugin's parameters can take a few ms to read (`lock_for_tick`).
             let Some(mut p) = crate::plugins::lock_for_tick(&h.plugin, h.meter.as_deref()) else { continue };
             // The dropout log is Linux only; elsewhere the hold is only timed.
@@ -626,7 +644,7 @@ impl App {
             #[cfg(not(any(windows, target_os = "macos")))]
             let defer_docked_poll = false;
             // The values to read once the instance is unlocked: a large bank never holds the audio thread up.
-            let mut job = None;
+            let mut jobs = Vec::new();
             if stale {
                 // Keep discovery's complete baseline for Undo and explicit
                 // parameter tools. On a frame tick, give other plugin instances
@@ -643,11 +661,12 @@ impl App {
                         None => Entry { id: u32::MAX, name: String::new(), hidden: true, read_only:true, automatable:false, default: 0.0, steps: 0 },
                     })
                     .collect();
-                job = p.param_values_job();
-                let values = if job.is_none() { read_values(&*p, &params) } else { BTreeMap::new() };
+                jobs = pieces(&*p, 0, count);
+                let values = if jobs.is_empty() { read_values(&*p, &params) } else { BTreeMap::new() };
                 ui.lists.insert(key, List {
                     uid: p.desc().uid(), revision, poll_index: 0, plugin: weak, params, seen: look, values, open: BTreeMap::new(),
                     read_at: std::time::Instant::now(), reread: false, gestures: BTreeMap::new(),
+                    filling: !jobs.is_empty(), took: std::time::Duration::ZERO,
                 });
                 if frame && native_controller {
                     poll_time += at.elapsed();
@@ -756,20 +775,23 @@ impl App {
                 // automation), or the host set what it doesn't know: the whole bank is read again, so an undo moves
                 // back to what was there. Otherwise a large one goes batch by batch.
                 let whole = list.open.is_empty()
-                    && (list.reread || (events.is_empty() && moved_count && list.read_at.elapsed() >= REREAD_EVERY));
-                let (start, end) = match whole || count <= 64 {
+                    && (list.reread || (!list.filling && events.is_empty() && moved_count && list.read_at.elapsed() >= REREAD_EVERY.max(list.took * 8)));
+                let (start, end) = match whole {
                     true => (0, count),
+                    false if list.filling || count <= 64 => (list.poll_index.min(count), count),
                     false => {
                         let start = list.poll_index.min(count - 1);
                         (start, (start + POLL_BATCH).min(count))
                     }
                 };
                 if whole {
-                    (list.read_at, list.reread) = (at, false);
+                    (list.read_at, list.reread, list.filling, list.took) = (at, false, true, std::time::Duration::ZERO);
                 }
-                list.poll_index = if end == count { 0 } else { end };
-                job = if (start, end) == (0, count) { p.param_values_job() } else { p.param_values_job_range(start..end) };
-                if job.is_none() {
+                list.poll_index = start;
+                jobs = pieces(&*p, start, end);
+                if jobs.is_empty() {
+                    list.poll_index = if end == count { 0 } else { end };
+                    list.filling = false;
                     for (id, v) in read_values(&*p, &list.params[start..end]) {
                         if v.is_finite() && !list.open.contains_key(&id) && !list.gestures.contains_key(&id) {
                             list.values.insert(id, v);
@@ -793,7 +815,10 @@ impl App {
             drop(p);
             // Automation and host changes establish the next gesture's starting value without making history or
             // replacing an active gesture's. No UI messages are pumped by the host here.
-            if let Some(job) = job {
+            let budget = if list.filling { FILL_BUDGET } else { POLL_BUDGET };
+            for (end, job) in jobs {
+                // What is left of the time is shared; the next tick goes on from here.
+                if poll_time >= budget { break; }
                 let at = std::time::Instant::now();
                 for (id, value) in job() {
                     if !value.is_finite() || list.open.contains_key(&id) || list.gestures.contains_key(&id) {
@@ -805,9 +830,11 @@ impl App {
                     }
                     list.values.insert(id, value);
                 }
-                if !stale || (frame && native_controller) {
-                    poll_time += at.elapsed();
-                }
+                poll_time += at.elapsed();
+                if list.filling { list.took += at.elapsed(); }
+                list.poll_index = if end == count { 0 } else { end };
+                if end == count { list.filling = false; }
+                ui.poll_after = Some(key);
             }
         }
         // An edit in a plugin's window is an undo step (by the owner's id, so it follows moves): a gesture's from its
@@ -1154,7 +1181,7 @@ mod tests {
         assert_eq!(key_of(s, Target::ChannelParam(ch, 7)), Some((0, 7)));
         assert_eq!(key_of(s, Target::SlotParam(2, 3, 35)), Some((fx_key(2, 3), 35)));
         let cutoff = Entry { id: 9, name: "Cutoff".into(), hidden: false, read_only: false, automatable: true, default: 1.0, steps: 0 };
-        s.params.lists.insert(0, List { uid: String::new(), revision: 0, poll_index: 0, plugin: Weak::<Mutex<Dummy>>::new(), params: vec![cutoff], seen: crate::plugins::Look::never(), values: BTreeMap::new(), open: BTreeMap::new(), read_at: std::time::Instant::now(), reread: false, gestures: Default::default() });
+        s.params.lists.insert(0, List { uid: String::new(), revision: 0, poll_index: 0, filling: false, took: Default::default(), plugin: Weak::<Mutex<Dummy>>::new(), params: vec![cutoff], seen: crate::plugins::Look::never(), values: BTreeMap::new(), open: BTreeMap::new(), read_at: std::time::Instant::now(), reread: false, gestures: Default::default() });
         assert_eq!(clip_name(s, 0, 0), "Lead - Cutoff");
         // Last tweaked keeps the two newest, newest first, without repeats.
         let p = &mut s.params;
@@ -2115,6 +2142,40 @@ mod tests {
         app.mouse_up();
         assert!(crate::typein::is_open(&app.state));
     }
+    /// Ticks until every bank is read.
+    fn read_all(app: &mut App) -> usize {
+        let mut ticks = 0;
+        while ticks == 0 || app.state.params.lists.values().any(|list| list.filling) { app.params_tick(); ticks += 1; }
+        ticks
+    }
+
+    /// Some plugins take milliseconds for a few of their many values: the window goes on between them, and the sound, which
+    /// needs the instance, is never kept waiting (`CapturePlugin`'s jobs check that it is free).
+    #[test]
+    fn a_slow_bank_is_read_over_many_ticks() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let (mut app, key) = eq_app();
+        let desc = app.plugins.hosted[&key].plugin.lock().unwrap().desc().clone();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let concrete = Arc::new(Mutex::new(CapturePlugin { delay: std::time::Duration::from_millis(3), bank: 200, ..CapturePlugin::new(desc, events.clone(), 0.2) }));
+        let plugin: Arc<Mutex<dyn os_host::Plugin>> = concrete.clone();
+        concrete.lock().unwrap().snapshot = Some(Arc::downgrade(&plugin));
+        let reads = concrete.lock().unwrap().reads.clone();
+        host_as(&mut app, key, plugin);
+        app.params_tick();
+        assert!((PIECE..=3 * PIECE).contains(&reads.load(Relaxed)), "8 ms of it, not 75");
+        // A value that changes in its window meanwhile stays what the window said.
+        events.lock().unwrap().push(os_host::ParamEvent::Value(7 + 199, 0.7));
+        assert!(read_all(&mut app) > 5);
+        let list = &app.state.params.lists[&key];
+        assert_eq!((list.values.len(), list.values[&(7 + 199)]), (200, 0.7));
+        // The host changed what it does not know: everything again, in the same way.
+        concrete.lock().unwrap().value = 0.9;
+        app.state.params.reread(key);
+        read_all(&mut app);
+        assert!(app.state.params.lists[&key].values.values().all(|&v| v == 0.9));
+    }
+
     #[test]
     fn large_controller_refresh_is_incremental_and_events_stay_immediate() {
         use os_host::ParamEvent::{Begin, Value, End};
@@ -2126,13 +2187,13 @@ mod tests {
         let plugin: Arc<Mutex<dyn os_host::Plugin>>=concrete.clone();
         concrete.lock().unwrap().snapshot=Some(Arc::downgrade(&plugin));
         host_as(&mut app,key,plugin);
-        app.params_tick();
+        read_all(&mut app);
         app.state.history.reset();
         let reads=concrete.lock().unwrap().reads.clone();
         reads.store(0,Ordering::Relaxed);
         concrete.lock().unwrap().value=0.3;
         app.params_tick();
-        assert_eq!(reads.load(Ordering::Relaxed),POLL_BATCH);
+        assert!((PIECE..=POLL_BATCH).contains(&reads.load(Ordering::Relaxed)));
         // A gesture near the end of the bank must bypass the passive refresh cursor.
         let id=7+872;
         events.lock().unwrap().extend([os_host::ParamEvent::Sync(id,0.3),Begin(id),Value(id,0.8),End(id)]);
@@ -2144,12 +2205,12 @@ mod tests {
         app.key(&winit::keyboard::Key::Character("y".into()),true,false);app.host_commands();
         assert_eq!(concrete.lock().unwrap().value,0.8);
         let before = reads.load(Ordering::Relaxed);
-        for _ in 0..30 { app.params_tick(); }
+        for _ in 0..873/PIECE+2 { app.params_tick(); }
         assert!(app.state.params.lists[&key].values.values().all(|&v| v==0.8));
         assert_eq!(app.state.history.len(),1,"background refresh creates no undo action");
-        assert!(reads.load(Ordering::Relaxed)-before<=30*POLL_BATCH);
+        assert!(reads.load(Ordering::Relaxed)-before<=(873/PIECE+2)*POLL_BATCH);
         app.state.params.lists.remove(&key);
-        app.params_tick();
+        read_all(&mut app);
         assert_eq!(app.state.params.lists[&key].params.len(),873);
         assert_eq!(app.state.params.lists[&key].values[&id],0.8);
     }
@@ -2170,17 +2231,17 @@ mod tests {
             app.plugins.hosted.insert(key+n,crate::plugins::Hosted::new(plugin));
             probes.push((events,reads));
         }
-        app.params_tick();
+        read_all(&mut app);
         for (_,reads) in &probes { reads.store(0,Ordering::Relaxed); }
         for tick in 0..9 {
             for (events,_) in &probes { events.lock().unwrap().push(os_host::ParamEvent::Value(879,0.5+tick as f64/100.)); }
             let before:usize=probes.iter().map(|(_,r)|r.load(Ordering::Relaxed)).sum();
             app.params_tick();
             let after:usize=probes.iter().map(|(_,r)|r.load(Ordering::Relaxed)).sum();
-            assert_eq!(after-before,POLL_BATCH,"one slow batch exhausts the shared budget");
+            assert_eq!(after-before,PIECE,"one slow piece exhausts the shared budget");
             for n in 0..3 { assert_eq!(app.state.params.lists[&(key+n)].values[&879],0.5+tick as f64/100.); }
         }
-        for (_,reads) in &probes { assert_eq!(reads.load(Ordering::Relaxed),3*POLL_BATCH,"no plugin starved"); }
+        for (_,reads) in &probes { assert_eq!(reads.load(Ordering::Relaxed),3*PIECE,"no plugin starved"); }
     }
 
     #[test]
@@ -2200,7 +2261,7 @@ mod tests {
         let plugin: Arc<Mutex<dyn os_host::Plugin>> = concrete.clone();
         concrete.lock().unwrap().snapshot = Some(Arc::downgrade(&plugin));
         host_as(&mut app, key, plugin);
-        app.params_tick();
+        read_all(&mut app);
         app.state.history.reset();
         reads.store(0, Relaxed);
 
@@ -2213,13 +2274,13 @@ mod tests {
         assert_eq!(app.state.params.last[0], Tweak::Plugin { key, index: 872 });
 
         app.update_params(true, false);
-        assert_eq!(reads.load(Relaxed), POLL_BATCH);
+        assert!((PIECE..=POLL_BATCH).contains(&reads.load(Relaxed)));
         app.key(&winit::keyboard::Key::Character("z".into()), true, false);app.host_commands();
         assert_eq!(concrete.lock().unwrap().value, 0.2);
     }
 
     #[test]
-    fn frame_spreads_slow_vst3_parameter_discovery_across_instances() {
+    fn frame_spreads_slow_vst3_parameter_discovery_over_instances_and_frames() {
         let (mut app, first) = eq_app();
         let mut desc = app.plugins.hosted[&first].plugin.lock().unwrap().desc().clone();
         desc.format = os_host::Format::Vst3;
@@ -2234,12 +2295,15 @@ mod tests {
             concrete.lock().unwrap().snapshot = Some(Arc::downgrade(&plugin));
             app.plugins.hosted.insert(key, crate::plugins::Hosted::new(plugin));
         }
+        let read = |app: &App| app.state.params.lists.values().map(|list| list.values.len()).sum::<usize>();
         for initialized in 1..=3 {
+            let before = read(&app);
             app.update_params(true, false);
             assert_eq!(app.state.params.lists.len(), initialized);
-            let list = &app.state.params.lists[&(first + initialized - 1)];
-            assert_eq!(list.values.len(), 873, "Undo's full baseline is retained");
+            assert!((PIECE..=3 * PIECE).contains(&(read(&app) - before)));
         }
+        while app.state.params.lists.values().any(|list| list.filling) { app.update_params(true, false); }
+        assert_eq!(read(&app), 3 * 873, "Undo's full baseline");
     }
 
     #[cfg(any(windows, target_os = "macos"))]

@@ -539,7 +539,7 @@ impl Plugin for MlPhase {
     }
 }
 impl ClapPlugin for MlPhase {
-    const CLAP_ID: &'static str = "com.mlstudio.phase";
+    const CLAP_ID: &'static str = "com.aquila.studio.phase";
     const CLAP_DESCRIPTION: Option<&'static str> =
         Some("Time and polarity alignment with reference sidechain");
     const CLAP_MANUAL_URL: Option<&'static str> = None;

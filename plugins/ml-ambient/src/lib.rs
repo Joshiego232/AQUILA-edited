@@ -18,7 +18,7 @@ use engine::Engine;
 use params::AmbientParams;
 
 pub const NAME: &str = "ML Ambient";
-pub const ID: &str = "com.mlstudio.ambient";
+pub const ID: &str = "com.aquila.studio.ambient";
 pub const VISIBILITY: &str = "visible_plugin-ambient";
 const DRONE_KEYS: [&str; 6] = [
     "d1_gate", "d2_gate", "d3_gate", "d4_gate", "d5_gate", "d6_gate",

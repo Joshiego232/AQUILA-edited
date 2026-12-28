@@ -43,8 +43,8 @@ lemonstudio --serve /tmp/inspect.sock --control-level read song.flp
 
 Without a window, the app reads the user folder's settings (Settings > MIDI's enabled inputs for `--serve-midi`, the
 Autosave timer) and the plugins of the last scan as the window's app would. The user folder is
-`~/Library/Application Support/Lemon Studio/` on macOS, `~/.config/Lemon Studio/` on Linux (`$XDG_CONFIG_HOME` when
-set) and `%APPDATA%\Lemon Studio\` on Windows; `OPENSTUDIO_USER_DIR` overrides it.
+`~/Library/Application Support/AQUILA/` on macOS, `~/.config/AQUILA/` on Linux (`$XDG_CONFIG_HOME` when
+set) and `%APPDATA%\AQUILA\` on Windows; `OPENSTUDIO_USER_DIR` overrides it.
 
 ## Levels
 

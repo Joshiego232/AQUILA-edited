@@ -1,5 +1,5 @@
 OSPRESET 1
-plugin=ML Drum Synth	id=clap:org.aquila.ml-drum-synth	format=clap	body=params
+plugin=ML Drum Synth	id=clap:com.aquila.studio.ml-drum-synth	format=clap	body=params
 Kick character = 0
 Kick level = 92
 Kick tune = 8

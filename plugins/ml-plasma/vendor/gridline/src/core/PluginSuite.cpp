@@ -14,7 +14,7 @@ namespace {
 // ---- suites: one line each (the bundle: cmake/GridlinePlugins.cmake gridline_suite()) ----
 const std::vector<Suite> kSuites = {
     {"gridline", "Gridline Suite", "org.gridline.GridlineSuite"},
-    {"ml-plasma", "ML Plasma", "de.michaellane.MLPlasma"},
+    {"ml-plasma", "ML Plasma", "com.aquila.studio.MLPlasma"},
     {"mini", "Gridline Suite Mini", "org.gridline.GridlineSuiteMini"},
 };
 
@@ -219,7 +219,7 @@ const Tables& tables() {
       for (const char* s : kSidechain)
         if (info.type == s) m.sidechain = !m.instrument;
       const std::string stem = info.type.rfind("gl.", 0) == 0 ? info.type.substr(3) : info.type;
-      m.clapId = info.type == "gl.plasma" ? "de.michaellane.ml-plasma" : "org.gridline.suite." + stem;
+      m.clapId = info.type == "gl.plasma" ? "com.aquila.studio.ml-plasma" : "org.gridline.suite." + stem;
       const uint32_t h = fnv1a32(info.type);
       m.vst3Uid[0] = info.type == "gl.plasma" ? 0x4D4C504C : kVst3Uid0;
       m.vst3Uid[1] = kVst3Uid1;

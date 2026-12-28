@@ -234,6 +234,19 @@ pub(crate) fn sign(ui: &mut Ui, r: Rect, icon: &TablerIcon, action: Action, hint
     glyphs::draw(ui, icon, r, 15.0_f32.min(r.h - 6.0), ink);
 }
 
+/// A key that adds what it names. Returns its right end.
+pub(crate) fn add(ui: &mut Ui, x: f32, cy: f32, label: &str, action: Action) -> f32 {
+    let label = crate::prefs::language::Language::current().text(label);
+    let font = Font::new(11);
+    let r = Rect::new(x, cy - 10.0, ui.c.text_width(font, label).ceil() + 34.0, 20.0);
+    let hover = ui.hit(r, action, label.to_owned());
+    face(ui, r, if hover { ui.t.button_hi } else { ui.t.button });
+    glyphs::draw(ui, &glyphs::PLUS, Rect::new(r.x + 6.0, r.y, 16.0, r.h), 12.0, ui.t.glyph);
+    let y = cy - ui.c.line_height(font) / 2.0;
+    ui.c.text(font, r.x + 25.0, y, ui.t.text, label);
+    r.right()
+}
+
 /// The box of something that is on or off.
 pub(crate) fn tick(ui: &mut Ui, r: Rect, on: bool, hover: bool) {
     let px = 1.0 / ui.c.scale;

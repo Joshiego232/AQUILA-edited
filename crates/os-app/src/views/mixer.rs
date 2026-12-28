@@ -670,6 +670,8 @@ const REF_H: f32 = 997.0;
 const REF_TOP: f32 = 83.0;
 /// Height of the parts that do not scale: header, head-panel controls and the bottom controls.
 const FIXED_H: f32 = 218.0;
+/// The least height of a row of the channel's knobs in the Studio skin's strips.
+const KNOB_ROW: f32 = 38.0;
 const FADER_COMPRESSION: f32 = 0.88;
 const STRIP_FADER_COMPRESSION:f32=0.55;
 
@@ -1848,7 +1850,8 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
         (low(LED_Y)-ly.y(PANEL_Y0)-46.).max(40.)
     } else if logic {
         let room = (low(LED_Y) - 6. - (curve.bottom() + 4. + 8.)).max(0.);
-        (room - 6.0 * 54.0).clamp(69.0, 155.0)
+        // The channel's knobs, or the room they would have taken for its effects when they would be too small to turn.
+        if n == 0 || room - 69.0 >= KNOB_ROW * if track.is_some_and(|m| m.is_vocal()) { 8.0 } else { 6.0 } { (room - 6.0 * 54.0).clamp(69.0, 155.0) } else { room }
     } else {
         (ly.y(METER_Y1)-ly.y(METER_Y0)-26.).clamp(35.,69.)
     };

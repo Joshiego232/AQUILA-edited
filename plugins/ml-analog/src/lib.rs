@@ -345,7 +345,7 @@ impl Synth for Analog {
     const SPEC: &'static Spec = &SPEC;
     const PARAMS: &'static [Param] = &PARAMS;
     const ACCENT: Color = Color::rgb(0xf08a4b);
-    const CLAP_ID: &'static str = "org.aquila.ml-analog";
+    const CLAP_ID: &'static str = "com.aquila.studio.ml-analog";
     const VST3_ID: [u8; 16] = *b"AquilaMlAnalog01";
     type Voice = Tone;
     type Picture = Picture;

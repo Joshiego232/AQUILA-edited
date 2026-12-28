@@ -110,7 +110,7 @@ impl Descriptor {
         self.kind == Kind::Effect
     }
 
-    /// The plugin's identity for project files and plugin lists: `format:id` (e.g. `clap:org.lemonstudio.lemon-sampler`,
+    /// The plugin's identity for project files and plugin lists: `format:id` (e.g. `clap:com.aquila.studio.lemon-sampler`,
     /// `vst3:` + 32 hex digits). The path is not part of it (plugins move between folders and machines).
     pub fn uid(&self) -> String {
         let architecture = if self.is_vst2_x86() { ":x86" } else { "" };

@@ -40,7 +40,7 @@ unsafe fn called(p: *const clap_plugin, call: &'static str, audio: bool) {
     CALLS.with_borrow_mut(|calls| calls.push((call, right)));
 }
 
-pub const ID: &CStr = c"org.lemonstudio.test.mono";
+pub const ID: &CStr = c"com.aquila.studio.test.mono";
 
 struct Shared<T>(T);
 // SAFETY: read-only tables of static strings.

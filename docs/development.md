@@ -41,9 +41,9 @@ to wait until the render is done.
 
 | System | Folder |
 |---|---|
-| Windows | `%APPDATA%\Lemon Studio` |
-| Linux | `$XDG_CONFIG_HOME/Lemon Studio` (usually `~/.config/Lemon Studio`) |
-| macOS | `~/Library/Application Support/Lemon Studio` |
+| Windows | `%APPDATA%\AQUILA` |
+| Linux | `$XDG_CONFIG_HOME/AQUILA` (usually `~/.config/AQUILA`) |
+| macOS | `~/Library/Application Support/AQUILA` |
 
 Plugins are found in these folders, plus any added in Settings > Plugins:
 

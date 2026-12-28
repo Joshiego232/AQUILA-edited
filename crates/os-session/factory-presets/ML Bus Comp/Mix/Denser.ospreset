@@ -1,5 +1,5 @@
 OSPRESET 1
-plugin=ML Bus Comp	id=clap:org.aquila.ml-bus-comp	format=clap	body=params
+plugin=ML Bus Comp	id=clap:com.aquila.studio.ml-bus-comp	format=clap	body=params
 Threshold = 200
 Ratio = 1
 Attack ms = 4

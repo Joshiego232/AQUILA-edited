@@ -15,7 +15,7 @@ BASE = 'https://michaellanemusic.de/lemon-studio/'
 DOWNLOAD_PAGE = 'https://michaellanemusic.de/ml-studio/'
 SERVICE = 'Lemon Studio publishing'  # Existing credential-store entry.
 LINUX_LAUNCHER_FILES = [(ROOT/'crates/os-app/assets'/name, name, 0o644)
-                        for name in ('lemonstudio.desktop', 'lemonstudio.png')]
+                        for name in ('com.aquila.studio.desktop', 'lemonstudio.png')]
 
 def run(*args, cwd=ROOT, env=None):
     subprocess.run([str(x) for x in args], cwd=cwd, env=env, check=True)

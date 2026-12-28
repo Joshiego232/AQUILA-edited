@@ -8,7 +8,7 @@ pub struct DeEsser;
 impl Tool for DeEsser {
     type Dsp = DeEss;
     const SPEC: &'static Spec = &specs::DEESSER;
-    const ID: &'static str = "com.mlstudio.de-esser";
+    const ID: &'static str = "com.aquila.studio.de-esser";
     const CLASS: [u8; 16] = *b"MLStudioDeEss001";
     fn paint(c: &mut Canvas, d: &Readings) {
         readout(c, 370., 54., "REDUCTION (RMS)", d.get(0), "dB");

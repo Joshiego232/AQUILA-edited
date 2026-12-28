@@ -35,6 +35,7 @@ mod visualizer_video;
 mod visual_scenes;
 mod context;
 mod new_tracks;
+mod simple;
 mod stage;
 mod notation;
 mod helper_install;

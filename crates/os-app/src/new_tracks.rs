@@ -444,6 +444,7 @@ mod tests {
         }
     }
 
+
     fn studio() -> (App, Canvas) {
         let mut app = App::new(None);
         crate::prefs::set_check(&crate::dock::ONE_WINDOW, true);
@@ -687,17 +688,23 @@ mod tests {
 
     #[test]
     fn the_pattern_is_pulled_out_of_its_box_into_the_song() {
-        for (attached, over_tracks) in [(false, false), (true, false), (false, true), (true, true)] {
+        for attached in [false, true] {
             let (mut app, mut c) = studio();
             if attached { crate::attached_mixer::toggle(&mut app); }
             app.paint(&mut c, None);
-            // The display's and the one over the tracks.
-            let (action, win) = if over_tracks { (Action::PlClips, Some(Win::Playlist)) } else { (Action::PatternPrev, None) };
-            let bx = app.hits.iter().find(|h| h.action == action && h.win == win).unwrap().rect;
+            app.paint(&mut c, None);
+            // It is named once, in the bar at the top; over the tracks stands only what else the brush would paint.
+            let boxes = |app: &App| [Action::PatternPrev, Action::PlClips].map(|action| app.hits.iter().filter(|h| h.action == action).count());
+            assert_eq!(boxes(&app), [1, 0]);
+            app.state.playlist.source = Some(ClipSource::Pattern(2));
+            app.paint(&mut c, None);
+            assert_eq!(boxes(&app), [1, 1]);
+            app.state.playlist.source = None;
+            app.paint(&mut c, None);
+            let bx = app.hits.iter().find(|h| h.action == Action::PatternPrev).unwrap().rect;
             // Where it was pressed it is its menu, as ever.
             click(&mut app, bx.cx(), bx.cy());
-            assert_eq!((app.state.menu_open.take(), app.state.playlist.popup.take().is_some()),
-                ((!over_tracks).then_some(crate::views::menus::PATTERNS), over_tracks));
+            assert_eq!(app.state.menu_open.take(), Some(crate::views::menus::PATTERNS));
             app.paint(&mut c, None);
             let grid = app.pl_grid().unwrap();
             let pull = |app: &mut App, c: &mut Canvas, y: f32| {

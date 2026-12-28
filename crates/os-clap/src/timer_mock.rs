@@ -24,7 +24,7 @@ pub static FAULT: AtomicBool = AtomicBool::new(false);
 /// How many times the timer ran without faulting.
 pub static TICKS: AtomicU32 = AtomicU32::new(0);
 
-pub const ID: &CStr = c"org.lemonstudio.test.timer";
+pub const ID: &CStr = c"com.aquila.studio.test.timer";
 
 struct Shared<T>(T);
 // SAFETY: read-only tables of static strings.

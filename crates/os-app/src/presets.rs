@@ -343,18 +343,7 @@ pub fn decode(bytes: &[u8]) -> Option<(Header, &[u8])> {
     for kv in line.split('\t') {
         match kv.split_once('=') {
             Some(("plugin", v)) => h.plugin = crate::plugins::canonical_name(v).to_string(),
-            Some(("id", v)) => {
-                h.id = match v.split_once(':') {
-                    Some((p, r)) if p.eq_ignore_ascii_case("clap") || p.eq_ignore_ascii_case("vst3") => {
-                        let m = crate::plugins::stock_clap_id(r);
-                        if m != r { format!("{}:{m}", p.to_ascii_lowercase()) } else { v.to_string() }
-                    }
-                    _ => {
-                        let m = crate::plugins::stock_clap_id(v);
-                        if m != v { m.to_string() } else { v.to_string() }
-                    }
-                };
-            }
+            Some(("id", v)) => h.id = crate::plugins::canonical_uid(v).into_owned(),
             Some(("format", v)) => h.format = v.to_string(),
             Some(("body", v)) => h.body = v.to_string(),
             _ => {}
@@ -1258,7 +1247,7 @@ mod tests {
         let bytes = b"OSPRESET 1\nplugin=Lemon Wave\tid=clap:org.lemonstudio.lemon-wave\tformat=clap\nstate";
         let (header, state) = decode(bytes).expect("legacy Wave preset");
         assert_eq!(header.plugin, "ML Wave");
-        assert_eq!(header.id, "clap:de.michaellane.ml-wave");
+        assert_eq!(header.id, "clap:com.aquila.studio.ml-wave");
         assert_eq!(state, b"state");
     }
 
@@ -1283,7 +1272,7 @@ mod tests {
         let state = b"\x05\0\0\0\0\0\0\0{\"a\"}\n\x00binary";
         let b = encode(&h, state);
         let (h2, s2) = decode(&b).unwrap();
-        assert_eq!(h2, h);
+        assert_eq!(h2, Header { id: "com.aquila.studio.lemon-sampler".into(), ..h }, "its id is the one it has now");
         assert_eq!(s2, state);
         assert!(decode(b"not a preset").is_none());
         let dir = tmp("rt");

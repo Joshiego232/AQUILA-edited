@@ -662,7 +662,7 @@ impl Plugin for Amp {
     }
 }
 impl ClapPlugin for Amp {
-    const CLAP_ID: &'static str = "com.mlstudio.amp";
+    const CLAP_ID: &'static str = "com.aquila.studio.amp";
     const CLAP_DESCRIPTION: Option<&'static str> = Some("NAM and SimpleRNN JSON captures with cabinet convolution");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;

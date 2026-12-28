@@ -62,8 +62,10 @@ pub(super) fn toolbar(ui: &mut Ui, s: &State, bar: Rect) {
     let snap = language.text(pl::grid_snap(s).label());
     let w = pane::field_width(ui, false, true, snap).max(84.0);
     x = pane::field(ui, Rect::new(x, bar.y, w, bar.h), None, Some(&glyphs::MAGNET), snap, Action::PlSnap, language.text("Snap")) + 8.0;
-    if shown("visible_playlist-clips") {
-        let source = pl::source(s);
+    // The pattern has its box in the bar at the top. What else the brush paints, a sound or a curve, is named here.
+    let source = pl::source(s);
+    let named = source == os_model::ClipSource::Pattern(s.pattern.max(1)) && crate::views::control_bar::names_the_pattern(s);
+    if shown("visible_playlist-clips") && !named {
         let name = pl::source_name(s, source);
         let color = pl::source_color(s, source).map(rgb).unwrap_or(ui.t.text_faint);
         let w = pane::field_width(ui, true, false, &name).clamp(96.0, 180.0);
@@ -80,7 +82,7 @@ pub(super) fn toolbar(ui: &mut Ui, s: &State, bar: Rect) {
     // The name a new arrangement comes with.
     let name = if name == "Arrangement" { language.text("Arrangement").to_string() } else { name };
     let w = pane::field_width(ui, false, true, &name).clamp(90.0, 190.0);
-    if right - w > x + 12.0 {
+    if right - w > x + 12.0 && (s.project.arrangements.len() > 1 || !crate::simple::on()) {
         pane::field(ui, Rect::new(right - w, bar.y, w, bar.h), None, Some(&glyphs::TRACKS), &name, Action::PlArrangement, "Arrangement");
         right -= w + 8.0;
     }
@@ -109,16 +111,13 @@ pub(super) fn toolbar(ui: &mut Ui, s: &State, bar: Rect) {
 pub(super) fn corner(ui: &mut Ui, s: &State, strip: Rect) {
     let t = ui.t;
     ui.c.fill_cell(strip, t.window_title);
-    let mut x = strip.x + 8.0;
-    for (icon, action, hint) in [
-        (&glyphs::PLUS, Action::NewTracks, "New track"),
-        (&glyphs::DUPLICATE, Action::PlDuplicateTrack, "Another track like this one"),
-    ] {
-        let r = Rect::new(x, strip.y + (RULER_H - 20.0) / 2.0, 30.0, 20.0);
-        let hot = ui.hit(r, action, hint);
+    let x = pane::add(ui, strip.x + 8.0, strip.y + RULER_H / 2.0, "New track", Action::NewTracks);
+    // Another like the selected one, once there is one.
+    if !crate::new_tracks::empty(s) {
+        let r = Rect::new(x + 6.0, strip.y + (RULER_H - 20.0) / 2.0, 30.0, 20.0);
+        let hot = ui.hit(r, Action::PlDuplicateTrack, "Another track like this one");
         lk::raised_face(ui.c, r, 5.0, if hot { t.button_hi } else { t.button });
-        glyphs::draw(ui, icon, r, 13.0, t.glyph);
-        x = r.right() + 6.0;
+        glyphs::draw(ui, &glyphs::DUPLICATE, r, 13.0, t.glyph);
     }
     if crate::workspace_visibility::shown(crate::scoring::TRACKS_MENU) && crate::scoring::tracks_menu_available() {
         let r = Rect::new(strip.right() - 38.0, strip.y + (RULER_H - 20.0) / 2.0, 30.0, 20.0);
@@ -377,18 +376,6 @@ pub(super) fn head(ui: &mut Ui, s: &State, f: &FrameInfo, g: &PGeom, row: u16, h
     }
     crate::vocal::keys(ui, s, g, row, Rect::new(r.x + 4.0, r.y, r.w - 4.0, full));
     ui.hit_in(heads, Rect::new(r.x, y + full - 3.0, r.w, 4.0), Action::PlRowResize(row), "");
-}
-
-/// Under the last track, its head's room: the next one.
-pub(super) fn next_track(ui: &mut Ui, heads: Rect, y: f32) {
-    let r = Rect::new(heads.x, y, heads.w, 38.0);
-    let hot = ui.hit(r.intersect(&heads), Action::NewTracks, "New track");
-    let ink = if hot { ui.t.glyph } else { ui.t.text_faint };
-    if hot { ui.c.fill_cell(r, WHITE.with_alpha(9)); }
-    glyphs::draw(ui, &glyphs::PLUS, Rect::new(r.x + 8.0, r.y, 24.0, r.h), 13.0, ink);
-    let font = Font::new(13);
-    let y = r.cy() - ui.c.line_height(font) / 2.0;
-    ui.c.text(font, r.x + 40.0, y, ink, Language::current().text("New track"));
 }
 
 #[cfg(test)]

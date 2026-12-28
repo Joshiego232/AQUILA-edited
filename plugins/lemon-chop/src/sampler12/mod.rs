@@ -24,7 +24,7 @@ use std::{
 };
 
 pub const NAME: &str = "ML 12 Bit";
-pub const ID: &str = "de.michaellane.ml-12-bit";
+pub const ID: &str = "com.aquila.studio.ml-12-bit";
 pub use os_plugkit::visibility::{ML12_EDITOR_TOOLS, ML12_INSTRUMENT};
 pub const VISIBILITY: &str = "visible_plugin-ml-12-bit";
 const STATE: &str = "ml-12-bit-document";

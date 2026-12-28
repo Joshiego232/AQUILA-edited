@@ -9,6 +9,14 @@ Right-click a Mixer insert, open **Track presets**, and drag **Save mixer track 
 
 For one effect, open its slot-arrow menu, choose **Presets**, and drag **Save preset as...** onto a Mixer track or an effect slot. A track drop uses the first free user slot on each selected destination track. Dropping onto a particular slot replaces that slot, including an occupied one. Plugin settings, wet level, bypass and slot appearance are copied. The source effect stays in place. You can also drag an effect directly from its slot onto another Mixer strip to copy it after the last effect there. AQUILA reveals an extra slot when needed. Drag between slots on the same insert to reorder the chain. Clicking a Save command normally still opens its file dialog; Escape or dropping outside the Mixer cancels a drag. To turn dragging off and keep ordinary saving, use **Settings > Visibility > Mixer presets > Drag from Save menus**. Existing Copy-menu drag and Paste also follow the selected destinations.
 
+### Begin with Simple mode
+Keywords: simple mode beginner novice easy hide menus show everything first song start
+AQUILA starts in **Simple mode** the first time it is opened: the menus, the bars and what a right click offers keep what a first song needs, and an empty piano roll or rack says how to begin. **View > Simple mode**, also in Settings > General, brings everything back, and hides it again. It only hides: keyboard shortcuts and the function search still reach every command, and what you show or hide yourself in Settings > Visibility stays so.
+
+### Turn knobs and faders with the wheel
+Keywords: scroll wheel trackpad knob fader changes by accident mixer turn control sensitivity
+Scrolling over a knob, a fader or a value scrolls the Mixer, the rack or the page it is in, and changes nothing. Hold Ctrl (Command on a Mac) and scroll to turn it. To turn controls with the wheel alone, switch on **Settings > Controls > Turn knobs and faders with the wheel**.
+
 ### Rename and color tracks and patterns
 Keywords: rename F2 random recent color pattern playlist mixer name cancel undo
 Press **F2** for the selected pattern, Channel Rack channel, Playlist track or Mixer track. Double-clicking a Playlist or Mixer track name opens the same name-and-color dialog. Click its color tab to choose a swatch or a custom color. Further presses of **F2** first select the most recently used color, then choose a different random color each time. **Enter** accepts the name and color together; **Escape** cancels them. One Undo restores both, including an existing linked Playlist/Mixer name. Explicit color-only menu commands continue applying their choices immediately. You can hide the color control and F2 color cycling under **Settings > Visibility > Track naming > Colors in rename dialogs**.
@@ -1669,7 +1677,7 @@ Select the audio files in the Browser and right-click one of them. Choose **Plac
 Keywords: plugin scan vst vst3 vst2 clap plugin manager add folders missing plugin
 Related: Search, favorite and manage the plugin picker | Load and save presets | Recover a missing plugin or preset
 Guide: plugin-scan
-Open Settings > Plugins. Add the folders where your plugins are installed, then click Find new plugins. Use Rescan all when the inventory needs rebuilding.
+AQUILA looks for your plugins by itself, in the background, the first time it opens, and at each start for the ones installed since. **Settings > Plugins > Scan for new plugins at startup** turns that off. If a plugin is in a folder of its own, add the folder there and click **Scan for new plugins**. Use **Rescan all** when the inventory needs rebuilding.
 Use a plugin format and architecture that match your system. After a scan, find instruments in Add or the rack picker, and effects in a Mixer slot's picker.
 Current menus offer **ML Time Shaper** and **ML Filter**. Projects with existing **TIME-12** or **ML Tuner** inserts still recall them, though those effects are hidden for new inserts. **ML Filter** also opens existing ML Pulp Filter states.
 

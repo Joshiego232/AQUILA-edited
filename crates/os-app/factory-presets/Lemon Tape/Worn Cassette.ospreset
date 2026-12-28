@@ -1,5 +1,5 @@
 OSPRESET 1
-plugin=Lemon Tape	id=clap:org.openstudio.lemon-tape	format=clap	body=params
+plugin=Lemon Tape	id=clap:com.aquila.studio.lemon-tape	format=clap	body=params
 Input = 600
 Soften = 850
 Head bump = 400

@@ -42,7 +42,7 @@ impl Unit for Vocal {
     const CLAP_CATEGORY: nih_plug::prelude::ClapFeature =
         nih_plug::prelude::ClapFeature::Custom("pitch-correction");
     const SPEC: &'static Spec = &specs::VOCAL;
-    const ID: &'static str = "com.mlstudio.vocaltune";
+    const ID: &'static str = "com.aquila.studio.vocaltune";
     const CLASS: [u8; 16] = *b"MLVocalTune00001";
     fn latency(&self) -> u32 {
         self.delay.len() as u32

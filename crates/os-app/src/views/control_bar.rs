@@ -48,6 +48,15 @@ pub(super) fn native() -> bool {
     cfg!(target_os = "macos") && !cfg!(test)
 }
 
+thread_local! {
+    static NAMES_PATTERN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the pattern that is worked on stands in this bar, which has room for it: nobody else needs to name it then.
+pub(crate) fn names_the_pattern(s: &State) -> bool {
+    active(s) && NAMES_PATTERN.get()
+}
+
 pub(super) fn paint(ui: &mut Ui, s: &State, f: &FrameInfo, width: f32) {
     let t = ui.t;
     let face = t.toolbar;
@@ -63,6 +72,7 @@ pub(super) fn paint(ui: &mut Ui, s: &State, f: &FrameInfo, width: f32) {
     // The transport and the display stand in the middle of the window while they fit there.
     let room = right - left - 28.0;
     let patterns = room >= 760.0;
+    NAMES_PATTERN.set(patterns);
     let practice = crate::practice::controls_shown() && room >= 1080.0;
     let sides = 5.0 * 38.0 + 10.0 + 10.0 + 2.0 * 34.0 + if patterns { 182.0 } else { 0.0 } + if practice { 184.0 } else { 0.0 };
     let display = (room - sides).clamp(250.0, 430.0);
@@ -357,7 +367,7 @@ fn display(ui: &mut Ui, s: &State, f: &FrameInfo, r: Rect) {
     let captions = Font::new(9).bold();
 
     // From the left: what plays, the position, the tempo, the time signature, the load.
-    let load = if r.w >= 380.0 { 56.0 } else { 0.0 };
+    let load = if r.w >= 380.0 && !crate::simple::on() { 56.0 } else { 0.0 };
     let signature = if r.w >= 300.0 { 54.0 } else { 0.0 };
     let (mode, tempo) = (66.0, 84.0);
     let clock = r.w - mode - tempo - signature - load;

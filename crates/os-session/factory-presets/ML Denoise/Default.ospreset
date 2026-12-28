@@ -1,2 +1,2 @@
 OSPRESET 1
-plugin=ML Denoise	id=clap:org.aquila.ml-denoise	format=clap	body=params
+plugin=ML Denoise	id=clap:com.aquila.studio.ml-denoise	format=clap	body=params

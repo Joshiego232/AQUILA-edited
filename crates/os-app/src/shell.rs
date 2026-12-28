@@ -1086,7 +1086,7 @@ impl ApplicationHandler<ShellEvent> for Shell {
             let icon = |s: u32| Icon::from_resource(1, Some(PhysicalSize::new(s, s))).ok();
             attrs.with_window_icon(icon(16)).with_taskbar_icon(icon(32))
         };
-        // Linux: the app id names the desktop entry (`lemonstudio.desktop`), where Wayland compositors find the icon;
+        // Linux: the app id names the desktop entry (`com.aquila.studio.desktop`), where Wayland compositors find the icon;
         // X11 takes the icon from the window.
         #[cfg(all(unix, not(target_os = "macos")))]
         let attrs = {
@@ -1891,10 +1891,10 @@ impl ApplicationHandler<ShellEvent> for Shell {
     }
 }
 
-/// The application id on Linux: Wayland's app id and X11's WM_CLASS, matching `assets/lemonstudio.desktop` (a nightly's
-/// AppImage: `lemonstudio-nightly.desktop`, `tools/package/appimage.sh`).
+/// The application id on Linux: Wayland's app id and X11's WM_CLASS, matching `assets/com.aquila.studio.desktop` (a nightly's
+/// AppImage: `com.aquila.studio.nightly.desktop`, `tools/package/appimage.sh`).
 #[cfg(all(unix, not(target_os = "macos")))]
-const APP_ID: &str = if version::NIGHTLY { "lemonstudio-nightly" } else { "lemonstudio" };
+const APP_ID: &str = if version::NIGHTLY { "com.aquila.studio.nightly" } else { "com.aquila.studio" };
 
 /// The app icon as RGBA bytes, width and height: `assets/lemonstudio.png` (a nightly's: `lemonstudio-nightly.png`), 256 px
 /// (X11 windows show it; Wayland takes the desktop entry's).
@@ -2594,8 +2594,8 @@ fn attach_console() {
 #[cfg(target_os = "linux")]
 fn name_audio_streams() {
     let names = [
-        ("PIPEWIRE_ALSA", "{ application.name = \"AQUILA\" node.description = \"AQUILA\" application.icon-name = \"lemonstudio\" }"),
-        ("PULSE_PROP", "application.name='AQUILA' application.icon_name=lemonstudio"),
+        ("PIPEWIRE_ALSA", "{ application.name = \"AQUILA\" node.description = \"AQUILA\" application.icon-name = \"com.aquila.studio\" }"),
+        ("PULSE_PROP", "application.name='AQUILA' application.icon_name=com.aquila.studio"),
     ];
     for (var, value) in names {
         if std::env::var_os(var).is_none() {
@@ -2673,10 +2673,11 @@ pub fn run() {
     if args.first().map(String::as_str) == Some("--plugin-window-check") {
         os_host::guard::exit(plugins::window_check::run(&args[1..]));
     }
-    if let Err(error) = os_paths::migrate_public_profile() {
-        eprintln!("AQUILA profile migration: {error}");
+    if let Err(error) = os_paths::adopt_profile() {
+        eprintln!("AQUILA's own settings folder: {error}");
     }
-    app::move_old_settings();
+    // Before anything is written there.
+    let first = os_paths::user_dir().is_none_or(|dir| !dir.join("settings.txt").exists());
     // Hold the profile lease until shutdown has finished writing the workspace.
     let (_profile_lease, reset_notice) = match settings_reset::begin() {
         Ok((lease, message)) => (lease, message),
@@ -2807,7 +2808,7 @@ pub fn run() {
     splash::step(&splash, splash::SETTINGS, if start { "Reading settings" } else { "Opening project" });
     // Before the look is read, and before this start's report takes the place of the last one's.
     if let Some(dir) = os_paths::user_dir() {
-        app::own_look(&dir);
+        app::own_look(&dir, first);
     }
     let mut app = App::new(None);
     app.load_attempt_path = os_paths::user_file(loading::OpenAttempt::FILE_NAME);

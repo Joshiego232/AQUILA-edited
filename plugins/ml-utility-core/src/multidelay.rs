@@ -139,7 +139,7 @@ impl Extension for Panel {
 }
 impl Unit for Multidelay {
     const SPEC: &'static Spec = &specs::MULTIDELAY;
-    const ID: &'static str = "com.mlstudio.multibanddelay";
+    const ID: &'static str = "com.aquila.studio.multibanddelay";
     const CLASS: [u8; 16] = *b"MLMultidelay0001";
     fn prepare(&mut self, rate: f32, p: &FxParams) {
         self.rate = rate as f64;

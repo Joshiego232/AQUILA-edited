@@ -145,7 +145,7 @@ impl Gate {
 
 impl Effect for Gate {
     const SPEC: &'static Spec = &SPEC;
-    const CLAP_ID: &'static str = "org.aquila.ml-gate";
+    const CLAP_ID: &'static str = "com.aquila.studio.ml-gate";
     const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::AudioEffect, ClapFeature::Gate, ClapFeature::Stereo];
     const VST3_ID: [u8; 16] = *b"AquilaMlGate0001";
     const VST3_KIND: &'static [Vst3SubCategory] = &[Vst3SubCategory::Fx, Vst3SubCategory::Dynamics];

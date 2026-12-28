@@ -2214,6 +2214,8 @@ pub struct App {
     pub(crate) clip_normalization: Option<crate::clip_normalize::Job>,
     pub(crate) vocal_align: Option<crate::vocal_align::Job>,
     pub(crate) scan_queued: Option<crate::plugin_db::Mode>,
+    /// The running scan began by itself (`App::start_plugins`).
+    pub(crate) scan_quiet: bool,
     /// Wrapped plugin channels (rows) and slots (`fx_key`) whose plugin was not found or did not start (not retried).
     pub(crate) wrap_failed: Vec<usize>,
     pub(crate) placed_cursor_at: Option<(f32,f32)>,
@@ -2634,6 +2636,7 @@ impl App {
             clip_cleanups:Vec::new(),
             vocal_align: None,
             scan_queued: None,
+            scan_quiet: false,
             wrap_failed: Vec::new(),
             placed_cursor_at: None,
             range_cursor: std::cell::Cell::new(false),
@@ -13448,6 +13451,21 @@ impl App {
     }
 
     /// The wheel's work; returns the window when only that window's view moved (else everything is repainted).
+    /// What a scroll acts on where the pointer is over a knob, a fader or a value: what they are in (`prefs::WHEEL_TURNS`).
+    fn scrolled_over(&self, area: Option<Action>) -> Option<Action> {
+        use crate::mixer::MHit;
+        use views::settings::SAct;
+        let win = self.top_hit(self.mouse.0, self.mouse.1).and_then(|hit| hit.win);
+        match area? {
+            Action::Knob(_) | Action::Fader(_) if win == Some(Win::Mixer) => Some(Action::MixerArea),
+            Action::Mix(MHit::SlotName(_) | MHit::SlotArrow(_)) if !self.alt => Some(Action::Mix(MHit::SlotScroll)),
+            Action::Knob(_) | Action::Fader(_) if win.is_some() => None,
+            Action::RackMixer(_) | Action::RackLen | Action::RackLoopBox(_) => None,
+            Action::Settings(SAct::Slider(..) | SAct::Number(_) | SAct::ThemeKnob(_) | SAct::Ppi | SAct::PlaylistBrightness(..)) => Some(Action::Scrollbar(Scroll::Settings)),
+            other => Some(other),
+        }
+    }
+
     fn wheel_act(&mut self, dx: f32, dy: f32, shift: bool, ctrl: bool) -> Option<Win> {
         let (x, y) = self.mouse;
         let area = self.top_hit(x, y).map(|h| match h.action {
@@ -13456,6 +13474,7 @@ impl App {
             ref a if inline_audio_surface(a) => Action::PlaylistArea,
             _ => h.action.clone(),
         });
+        let area = if ctrl || crate::prefs::check(&crate::prefs::WHEEL_TURNS) { area } else { self.scrolled_over(area) };
         use crate::mixer::MHit;
         // The compact insert bank may have fewer than ten rows. Route wheel
         // input to its own scrollbar, leaving wet/dry, Alt+wheel moves and
@@ -16886,6 +16905,10 @@ impl App {
             MenuCmd::SaveAudioClip => self.save_audio_clipboard(),
             MenuCmd::Diagnostics => self.save_diagnostics(),
             MenuCmd::Collaborate => crate::collaboration::open(self),
+            MenuCmd::Simple => {
+                crate::prefs::toggle(&crate::simple::MODE);
+                self.invalidate();
+            }
             MenuCmd::CheckUpdates => self.check_updates_now(),
             MenuCmd::NewPattern => {
                 let at = crate::patterns::box_at_mouse(self.mouse);
@@ -17843,19 +17866,6 @@ fn load_theme() -> Theme {
     t
 }
 
-/// The settings folder from before the rename to AQUILA (`OpenStudio`, e.g. `%APPDATA%/OpenStudio`) moves to the
-/// user folder (`os_paths::user_dir`, e.g. `%APPDATA%/AQUILA`) once, at start, so dropped browser folders, presets,
-/// the design and the theme carry over (spec: ui/lemon-design.md §12).
-pub fn move_old_settings() {
-    if cfg!(test) {
-        return;
-    }
-    let (Some(old), Some(new)) = (os_paths::legacy_dir(), os_paths::user_dir()) else { return };
-    if old.is_dir() && !new.exists() {
-        let _ = std::fs::rename(&old, &new);
-    }
-}
-
 /// The theme and the design that AQUILA keeps for its next start, in the user folder. ML Studio and Lemon Studio keep
 /// theirs in `current.flstheme` and `design.txt`, and the folder may be the same one.
 pub(crate) const KEPT_THEME: &str = "aquila.flstheme";
@@ -17863,9 +17873,10 @@ const KEPT_DESIGN: &str = "aquila-design.txt";
 
 /// Once, at start: the look is AQUILA's own from then on. In a folder that another program used, it came up looking like
 /// that program, and was taken for it. Who used AQUILA here last keeps what it looked like; else it begins with its own
-/// look, and what the other program shows stays as it is.
-pub(crate) fn own_look(dir: &std::path::Path) {
+/// look, and what the other program shows stays as it is. `first`: nobody opened anything in this folder before.
+pub(crate) fn own_look(dir: &std::path::Path, first: bool) {
     use crate::vintage::Featured;
+    if first { crate::simple::begin(); }
     if Featured::kept() { return; }
     let last = std::fs::read_to_string(dir.join("startup-report.txt")).unwrap_or_default();
     let ours = last.lines().find_map(|line| line.strip_prefix("executable=")).is_some_and(|program| program.to_ascii_lowercase().contains("aquila"));
@@ -17906,8 +17917,15 @@ pub fn design_theme(d: Design, saved: bool) -> Theme {
     match d {
         Design::Lemon => skin_theme(d, d.name(), saved.then(saved_fl_text).flatten().as_deref()),
         Design::Citrus if saved => load_theme_inner(),
-        Design::Citrus => Theme::default(),
+        Design::Citrus => console_theme(),
     }
+}
+
+/// The Console look's own colours: the measured ones, with the browser's list in a grey of the panels around it.
+fn console_theme() -> Theme {
+    let mut theme = Theme::default();
+    theme.colors.browser_list = Color::rgb(0x171b1d);
+    theme
 }
 
 /// Skin `d` coloured by the `.flstheme` text `fl` (`None`: the skin's own colours; spec: ui/theme-presets.md "Skins").
@@ -17943,7 +17961,7 @@ fn load_theme_inner() -> Theme {
     if cfg!(test) {
         return Theme::default();
     }
-    let Some(dir) = os_paths::user_dir() else { return Theme::default() };
+    let Some(dir) = os_paths::user_dir() else { return console_theme() };
     if let Some(text) = saved_fl_text().filter(|t| crate::advanced_theme::is_editor_theme(t)) {
         return skin_theme(Design::Citrus, "Current theme", Some(&text));
     }
@@ -17956,7 +17974,7 @@ fn load_theme_inner() -> Theme {
             }
         }
     }
-    Theme::default()
+    console_theme()
 }
 
 #[cfg(test)]
@@ -19265,7 +19283,7 @@ mod tests {
         // A factory preset (a state preset) gives the slot its Maximus state, saved back under the file's name
         // (spec: plugins/factory-presets.md "Press (Maximus) and Pulp Filter").
         let p = crate::presets::factory(PRESS).into_iter().find(|p| p.name == "Mastering/Max loudness").expect("the preset");
-        let Ok((_, crate::presets::Body::State(blob))) = crate::presets::load(&p.path, "clap:org.lemonstudio.press") else { panic!("a state preset") };
+        let Ok((_, crate::presets::Body::State(blob))) = crate::presets::load(&p.path, "clap:com.aquila.studio.press") else { panic!("a state preset") };
         assert!(a.state.session.plugins.set_state(key, &blob));
         let max = press::fl_from_plugin_state(&blob).unwrap();
         assert_eq!(a.state.session.plugins.maximus_file_state(key), Some(max.clone()));
@@ -25285,6 +25303,34 @@ mod tests {
             app.wheel(0.0, -1.0, false, false);
         }
         assert_eq!(vol(&app), 0.0, "stops at the bottom");
+    }
+
+    /// Scrolling the mixer or the rack turns nothing that comes under the pointer; with Ctrl it is meant.
+    #[test]
+    fn a_scroll_turns_no_knob_and_no_fader() {
+        use crate::knobs::KnobId;
+        let mut app = App::new(None);
+        let mut c = Canvas::new(1100, 800, 1.0).unwrap();
+        crate::prefs::set_check(&crate::prefs::WHEEL_TURNS, false);
+        *app.state.session.project = test_project();
+        app.state.z = vec![Win::Mixer];
+        frame(&mut app, &mut c, None);
+        let id = KnobId::MixPan(3);
+        let (knob, fader) = (hit_rect(&app, &Action::Knob(id)), hit_rect(&app, &Action::Fader(4)));
+        let values = |app: &App| (app.state.knob(id), app.state.displayed_volume(4));
+        let before = values(&app);
+        for at in [knob, fader] {
+            let scroll = app.state.mixer_scroll;
+            app.mouse_move(at.cx(), at.cy());
+            app.wheel(0.0, -1.0, false, false);
+            assert!(app.state.mixer_scroll > scroll, "the mixer scrolls");
+            assert_eq!(values(&app), before);
+            app.state.mixer_scroll = scroll;
+            frame(&mut app, &mut c, None);
+        }
+        app.mouse_move(knob.cx(), knob.cy());
+        app.wheel(0.0, 1.0, false, true);
+        assert!(app.state.knob(id) > before.0, "Ctrl and the wheel turn it");
     }
 
     #[test]

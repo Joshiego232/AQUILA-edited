@@ -163,14 +163,14 @@ fn aquila_has_a_look_of_its_own() {
         std::fs::write(file("design.txt"), "citrus").unwrap();
         if let Some(program) = program { std::fs::write(file("startup-report.txt"), format!("executable=Ok({program:?})\narguments=[]\n")).unwrap(); }
         crate::settings_file::write_all(&[(LOOK_KEY.into(), String::new()), (CLEAR_KEY.into(), "1".into())]);
-        crate::app::own_look(dir.path());
+        crate::app::own_look(dir.path(), false);
         assert_eq!(std::fs::read_to_string(file("current.flstheme")).unwrap(), "Theirs=1");
         assert_eq!(crate::settings_file::get(CLEAR_KEY).as_deref(), Some("1"), "ML Studio's own choice");
         let first = (Featured::load(), file(crate::app::KEPT_THEME).exists());
         // Chosen here, it stays, whatever the other program does.
         Featured::Neon.store();
         crate::settings_file::set_flag(AERO_KEY, true);
-        crate::app::own_look(dir.path());
+        crate::app::own_look(dir.path(), false);
         assert_eq!(Featured::load(), Featured::Neon);
         crate::settings_file::set_flag(AERO_KEY, false);
         first

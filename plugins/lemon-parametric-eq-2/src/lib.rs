@@ -320,7 +320,7 @@ impl Plugin for LemonEq {
 // CLAP id and VST3 class id keep the spelling of the plugin's earlier "Open" name: hosts find saved sessions'
 // plugins by them (spec: plugins/plugin-formats.md, identity).
 impl ClapPlugin for LemonEq {
-    const CLAP_ID: &'static str = "org.lemonstudio.lemon-parametric-eq";
+    const CLAP_ID: &'static str = "com.aquila.studio.lemon-parametric-eq";
     const CLAP_DESCRIPTION: Option<&'static str> = Some("AQUILA's 7-band parametric EQ");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;

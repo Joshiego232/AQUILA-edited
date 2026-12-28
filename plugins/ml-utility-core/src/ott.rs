@@ -18,7 +18,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 pub const NAME: &str = "ML OTT";
-pub const ID: &str = "com.mlstudio.mlott";
+pub const ID: &str = "com.aquila.studio.mlott";
 pub const VISIBILITY: &str = "visible_ml-ott";
 
 pub type MLOtt = Fx<Ott>;

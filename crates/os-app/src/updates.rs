@@ -470,12 +470,6 @@ fn last_error() -> Result<Option<String>> {
 }
 pub fn take_result() -> Option<String> {
     let file=cache().ok()?.join("last-update-result.txt");
-    // An older updater may have installed this build and left its restart notice in the old cache.
-    #[cfg(windows)]
-    let file=if !file.exists() {
-        let legacy=PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Lemon Studio/Updates/last-update-result.txt");
-        if legacy.is_file() {legacy} else {file}
-    } else {file};
     let message=fs::read_to_string(&file).ok()?;
     let _=fs::remove_file(file);
     #[cfg(windows)]

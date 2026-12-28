@@ -441,6 +441,9 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
     let ghost = if detail.enabled("detail_ghost") {t.detail_ghost} else {t.text_faint}
         .with_alpha(detail.ghost_alpha.unwrap_or(110));
     let ghosts = active_clip.is_none() && s.piano.ghosts && crate::workspace_visibility::shown("visible_piano-ghost");
+    if ch.is_some() && active_clip.is_none() && !notes.iter().any(|n| Some(n.channel) == ch) {
+        crate::simple::first_step(ui, l.grid, "Click to write a note, then press Space");
+    }
     for n in notes.iter().filter(|n| ghosts && Some(n.channel) != ch) {
         if let Some(nr) = g.note_rect(n).filter(|nr| nr.intersect(&l.grid).w > 0.0) {
             let radius = if lemon { 3.0 } else { 2.0 };

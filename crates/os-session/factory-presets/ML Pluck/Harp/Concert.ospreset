@@ -1,5 +1,5 @@
 OSPRESET 1
-plugin=ML Pluck	id=clap:org.aquila.ml-pluck	format=clap	body=params
+plugin=ML Pluck	id=clap:com.aquila.studio.ml-pluck	format=clap	body=params
 Body = 3
 Pluck place = 34
 Hardness = 46

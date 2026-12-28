@@ -21,7 +21,7 @@ mod tests;
 
 pub mod ml11766 {
     pub const NAME: &str = "ML 11766";
-    pub const ID: &str = "com.mlstudio.11766";
+    pub const ID: &str = "com.aquila.studio.11766";
     pub const VISIBILITY: &str = "visible_plugin-ml-11766";
     pub type Effect = super::Fx<super::Fet>;
     os_plugkit::linked_clap_entry!(Effect);
@@ -29,7 +29,7 @@ pub mod ml11766 {
 
 pub mod ml_la2aa {
     pub const NAME: &str = "ML LA2AA";
-    pub const ID: &str = "com.mlstudio.la2aa";
+    pub const ID: &str = "com.aquila.studio.la2aa";
     pub const VISIBILITY: &str = "visible_plugin-ml-la2aa";
     pub type Effect = super::Fx<super::Opto>;
     os_plugkit::linked_clap_entry!(Effect);

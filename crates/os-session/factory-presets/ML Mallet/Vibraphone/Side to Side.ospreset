@@ -1,5 +1,5 @@
 OSPRESET 1
-plugin=ML Mallet	id=clap:org.aquila.ml-mallet	format=clap	body=params
+plugin=ML Mallet	id=clap:com.aquila.studio.ml-mallet	format=clap	body=params
 Bars = 4
 Depth = 85
 Song time = 10

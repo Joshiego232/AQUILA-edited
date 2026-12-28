@@ -218,7 +218,7 @@ pub struct OrbitKind;
 
 impl Kind for OrbitKind {
     const SPEC: &'static Spec = SPEC;
-    const CLAP_ID: &'static str = "org.aquila.ml-orbit";
+    const CLAP_ID: &'static str = "com.aquila.studio.ml-orbit";
     const CLAP_DESCRIPTION: &'static str = "Turns a sound around the listener's head";
     const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::AudioEffect, ClapFeature::Stereo, ClapFeature::Mixing];
     const VST3_CLASS_ID: [u8; 16] = *b"AquilaMlOrbit001";

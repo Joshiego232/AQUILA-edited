@@ -7,7 +7,7 @@ use lemon_small_fx::{Card, Control, Mark, Setting, Spec, editor::Extension, para
 use std::sync::Arc;
 
 pub const NAME: &str = "ML Gain";
-pub const ID: &str = "com.mlstudio.gain";
+pub const ID: &str = "com.aquila.studio.gain";
 pub const VISIBILITY: &str = "visible_plugin-ml-gain";
 pub type Effect = Fx<Gain>;
 os_plugkit::linked_clap_entry!(Effect);

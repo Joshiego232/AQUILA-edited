@@ -295,7 +295,6 @@ pub const NATIVE_HOST_CHECK: &str = "Load installed FL Studio plugins (experimen
 /// never by the built-in ML Studio recreations (spec plugins/fruity-abi.md "Opened projects").
 pub const NATIVE_FIRST_CHECK: &str = "Experimental: real native plugins instead of AQUILA recreations";
 /// Plugin manager checks (spec: ui/plugin-manager.md §2).
-pub const STARTUP_CHECK: &str = "Scan for new plugins at startup";
 pub const ERRORS_CHECK: &str = "Rescan plugins with errors";
 pub const COMBINE_CHECK: &str = "Combine formats of the same plugin";
 
@@ -795,7 +794,7 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
             let mut groups = vec![g("Mouse and keyboard", vec![InputBindings(crate::input_bindings::editor_height(s))])];
             if crate::workspace_visibility::shown(crate::prefs::CONTROL_SPEED_VISIBILITY) {
                 groups.push(g("Control sensitivity", vec![Slider(crate::prefs::CONTROL_DRAG.label, 0.),
-                    Slider(crate::prefs::CONTROL_WHEEL.label, 0.)]));
+                    Slider(crate::prefs::CONTROL_WHEEL.label, 0.), Check(crate::prefs::WHEEL_TURNS.label, false)]));
             }
             groups
         }
@@ -1073,7 +1072,7 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
                         rows.push(Check(crate::prefs::LEGACY_BROWSER.label, false));
                     }
                     if s.studio {
-                        for check in [&crate::dock::ONE_WINDOW, &crate::inspector::OPEN, &crate::views::piano::studio::INSPECTOR, &crate::tips::SHOWN] {
+                        for check in [&crate::simple::MODE, &crate::dock::ONE_WINDOW, &crate::inspector::OPEN, &crate::views::piano::studio::INSPECTOR, &crate::tips::SHOWN] {
                             rows.push(Check(check.label, check.default));
                         }
                         rows.push(Check(crate::views::control_bar::CUSTOM, crate::views::control_bar::custom()));
@@ -1265,6 +1264,7 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
                     scanning.push(Check(NATIVE_FIRST_CHECK, os_native::prefer_native()));
                 }
             }
+            scanning.push(Check(crate::prefs::SCAN_AT_START.label, false));
             scanning.push(Buttons(vec![("Scan for new plugins", 130.0), ("Rescan all", 100.0)]));
             scanning.push(Text(d.status_line(), true));
             vec![

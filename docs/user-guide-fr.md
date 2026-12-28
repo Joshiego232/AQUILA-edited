@@ -10,6 +10,16 @@ Cliquez droit sur une piste du mixeur, ouvrez **Track presets**, puis glissez **
 
 Pour un effet, ouvrez le menu de la flèche de son slot, puis **Presets**, et glissez **Save preset as...** sur une piste du mixeur ou un slot. Sur une piste, le premier slot utilisateur libre de chaque destination sélectionnée est utilisé. Sur un slot précis, celui-ci est remplacé, même s’il contient déjà un effet. Les réglages du plug-in, le mixage, le bypass et l’apparence du slot sont copiés ; l’effet source reste en place. Un clic normal conserve la boîte de sauvegarde habituelle. Échap ou un dépôt hors du mixeur annule le glissement. **Paramètres > Visibilité > Mixer presets** contient **Drag from Save menus** et **Effect preset menu**. Désactiver le glissement conserve la sauvegarde normale. Le glissement depuis Copy et la commande Paste respectent aussi les destinations sélectionnées.
 
+### Commencer en mode simple
+<!-- article-id: Begin with Simple mode -->
+Keywords: simple mode beginner novice easy hide menus show everything first song start
+À sa première ouverture, AQUILA démarre en **mode simple** : les menus, les barres et les menus du clic droit gardent ce qu'il faut pour un premier morceau, et un piano roll ou un rack vide dit comment commencer. **Affichage > Mode simple**, aussi dans Paramètres > Général, fait tout réapparaître, et le cache de nouveau. Il ne fait que cacher : les raccourcis clavier et la recherche de fonctions atteignent toujours chaque commande, et ce que vous affichez ou cachez vous-même dans Paramètres > Visibilité reste ainsi.
+
+### Tourner boutons et faders avec la molette
+<!-- article-id: Turn knobs and faders with the wheel -->
+Keywords: scroll wheel trackpad knob fader changes by accident mixer turn control sensitivity
+Faire défiler au-dessus d'un bouton, d'un fader ou d'une valeur fait défiler le mixeur, le rack ou la page où il se trouve, et ne change rien. Maintenez Ctrl (Commande sur Mac) et faites défiler pour le tourner. Pour tourner les commandes avec la molette seule, activez **Paramètres > Contrôles > Tourner boutons et faders avec la molette**.
+
 ### Renommer et colorer les pistes et les patterns
 <!-- article-id: Rename and color tracks and patterns -->
 Keywords: rename F2 random recent color pattern playlist mixer name cancel undo
@@ -1859,7 +1869,7 @@ Sélectionnez les fichiers audio dans le navigateur et faites un clic droit sur 
 Keywords: plugin scan vst vst3 vst2 clap plugin manager add folders missing plugin
 Related: Search, favorite and manage the plugin picker | Load and save presets | Recover a missing plugin or preset
 Guide: plugin-scan
-Ouvrez Paramètres > Plugins. Ajoutez les dossiers où vos plugins sont installés, puis cliquez sur Trouver de nouveaux plugins. Utilisez Rescan tous quand l'inventaire a besoin de reconstruction.
+AQUILA cherche vos plugins tout seul, en arrière-plan, à sa première ouverture, puis à chaque démarrage ceux qui ont été installés depuis. **Paramètres > Plugins > Chercher les nouveaux plug-ins au démarrage** désactive cela. Si un plugin est dans un dossier à part, ajoutez-y ce dossier et cliquez sur **Scan for new plugins**. Utilisez **Rescan all** quand l'inventaire doit être refait.
 Utilisez un format de plugin et une architecture qui correspondent à votre système. Après un scan, trouvez des instruments dans Add ou le sélecteur de rack, et les effets dans un slot de mixeur.
 Offre de menus actuels **ML Time Shaper** et **ML Filter**. Projets avec projets existants **TIME-12** ou **ML Tuner** Les inserts les rappellent encore, bien que ces effets soient cachés pour les nouveaux inserts. **ML Filter** ouvre également les états ML Pulp Filter existants.
 

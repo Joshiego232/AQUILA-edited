@@ -161,7 +161,7 @@ fn mac_bundle(lib: &Path, bundle: &Path, pkg: &str, name: &str) {
     std::fs::copy(lib, arch.join(bundle_module(name))).expect("copy module");
     let format = bundle.extension().and_then(|e| e.to_str()).unwrap_or_default();
     std::fs::write(contents.join("PkgInfo"), "BNDL????").expect("PkgInfo");
-    std::fs::write(contents.join("Info.plist"), info_plist(&format!("de.michaellane.mlstudio.{pkg}.{format}"), name)).expect("Info.plist");
+    std::fs::write(contents.join("Info.plist"), info_plist(&format!("com.aquila.studio.plugin.{pkg}.{format}"), name)).expect("Info.plist");
     let signed = Command::new("codesign").args(["--force", "--sign", "-"]).arg(bundle).status().is_ok_and(|s| s.success());
     assert!(signed, "could not sign {}", bundle.display());
 }

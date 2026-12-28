@@ -21,9 +21,12 @@ pub const CATEGORIES: [&str; 11] = [
 ];
 pub const FIELD: &str = "lemon-wave-program-v1";
 const HEADER: &[u8] =
-    b"OSPRESET 1\nplugin=ML Wave\tid=clap:de.michaellane.ml-wave\tformat=clap\n";
-const LEGACY_HEADER: &[u8] =
-    b"OSPRESET 1\nplugin=Lemon Wave\tid=clap:org.lemonstudio.lemon-wave\tformat=clap\n";
+    b"OSPRESET 1\nplugin=ML Wave\tid=clap:com.aquila.studio.ml-wave\tformat=clap\n";
+/// What the presets begin with that were saved in AQUILA before 28.1, in ML Studio and in Lemon Studio.
+const LEGACY_HEADERS: [&[u8]; 2] = [
+    b"OSPRESET 1\nplugin=ML Wave\tid=clap:de.michaellane.ml-wave\tformat=clap\n",
+    b"OSPRESET 1\nplugin=Lemon Wave\tid=clap:org.lemonstudio.lemon-wave\tformat=clap\n",
+];
 const LIMIT: usize = MAX_STATE + 8 * 1024 * 1024;
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Debug)]
 pub struct Origin {
@@ -92,7 +95,7 @@ pub fn users(root: &Path, category: &str) -> Result<Vec<String>, String> {
 }
 fn decode(bytes: &[u8]) -> Result<PluginState, String> {
     let body = bytes
-        .strip_prefix(HEADER).or_else(|| bytes.strip_prefix(LEGACY_HEADER))
+        .strip_prefix(HEADER).or_else(|| LEGACY_HEADERS.iter().find_map(|old| bytes.strip_prefix(*old)))
         .ok_or("Choose an ML Wave preset.")?;
     let size = u64::from_le_bytes(
         body.get(..8)

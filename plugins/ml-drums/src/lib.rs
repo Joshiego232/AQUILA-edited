@@ -48,7 +48,7 @@ mod util {
 pub use util::audio_file::set_live_resampling_points;
 
 pub const NAME: &str = "ML Drums";
-pub const ID: &str = "de.michaellane.ml-drums";
+pub const ID: &str = "com.aquila.studio.ml-drums";
 pub const VISIBILITY: &str = "visible_plugin-drums";
 pub const PAD_EDITOR_VISIBILITY: &str = "visible_plugin-drums-pad-editor";
 os_plugkit::linked_clap_entry!(plugin::Autokit);

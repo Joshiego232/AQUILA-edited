@@ -13,7 +13,7 @@ use std::{
 };
 
 pub const NAME: &str = "ML Plasma";
-pub const ID: &str = "de.michaellane.ml-plasma";
+pub const ID: &str = "com.aquila.studio.ml-plasma";
 pub const VISIBILITY: &str = "visible_plugin-plasma";
 const FILE: &str = "ML Plasma.clap";
 const BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/plasma.zip"));

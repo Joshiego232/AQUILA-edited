@@ -28,7 +28,7 @@ High cut = 40
 
 - Line 1 is exactly `OSPRESET 1`.
 - Line 2 is tab-separated `key=value` pairs. `plugin` is the plugin's shown name. `id` is its identity
-  (`Descriptor::uid`, e.g. `clap:org.lemonstudio.lemon-reverb`, `vst3:<32 hex digits>`). An empty `id` matches any
+  (`Descriptor::uid`, e.g. `clap:com.aquila.studio.lemon-reverb`, `vst3:<32 hex digits>`). An empty `id` matches any
   plugin. `body=params` marks a parameter list.
 - Each further line is `<parameter name> = <value>`. The name is the parameter's name as the plugin reports it (the
   browser's Current project › Effects/Generators › plugin lists them). The value is in the range the plugin reports
