@@ -6529,6 +6529,13 @@ Keywords: visibility: live midi note glow (channel rack) reference controls opti
 Pour afficher ou masquer **Live MIDI note glow**, ouvrez **Paramètres > Visibilité > Rack de canaux > Live MIDI note glow**. Par défaut, cette option est **activée**. Ce réglage est enregistré dans votre profil.
 Revenez dans l’éditeur pour utiliser la commande. Si elle reste masquée, vérifiez la disposition des barres d’outils et la personnalisation des menus.
 
+### Visibilité · Pitch controls (Rack de canaux)
+<!-- article-id: Visibility: Pitch controls (Channel Rack) -->
+Keywords: visibility: pitch controls (channel rack) reference controls options settings
+Pour afficher ou masquer **Pitch controls**, ouvrez **Paramètres > Visibilité > Rack de canaux > Pitch controls**. Par défaut, cette option est **désactivée**. Ce réglage est enregistré dans votre profil.
+Revenez dans l’éditeur pour utiliser la commande. Si elle reste masquée, vérifiez la disposition des barres d’outils et la personnalisation des menus.
+Ce sont le bouton de hauteur de chaque canal, son **G** (suivre la hauteur du morceau) et la hauteur du morceau dans la barre de titre du rack, dans tous les aspects sauf Studio.
+
 ### Visibilité · Loop mode button (Rack de canaux)
 <!-- article-id: Visibility: Loop mode button (Channel Rack) -->
 Keywords: visibility: loop mode button (channel rack) reference controls options settings

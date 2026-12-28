@@ -1209,7 +1209,7 @@ fn header_width(s: &State) -> f32 {
     if s.studio {return studio::HEADS_W;}
     if s.fl_aero && s.work_rect().w >= 950. { return 211.; }
     if s.ml_smooth { return if s.work_rect().w >= 950. {212.} else {161.}; }
-    let stock = if crate::attached_mixer::active(s) || crate::playlist_tracks::enabled() { 144.0 } else { 128.0 };
+    let stock = if crate::attached_mixer::active(s) || crate::playlist_tracks::enabled() { 144.0 } else { 98.0 };
     crate::clean_preview::design(s).and_then(|d| d.playlist_header_width)
         .map_or(stock, |width| if crate::attached_mixer::active(s) { width.max(stock) } else { width })
 }

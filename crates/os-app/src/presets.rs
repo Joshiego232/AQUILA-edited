@@ -1272,7 +1272,7 @@ mod tests {
         let state = b"\x05\0\0\0\0\0\0\0{\"a\"}\n\x00binary";
         let b = encode(&h, state);
         let (h2, s2) = decode(&b).unwrap();
-        assert_eq!(h2, Header { id: "com.aquila.studio.lemon-sampler".into(), ..h }, "its id is the one it has now");
+        assert_eq!(h2, Header { id: "com.aquila.studio.lemon-sampler".into(), ..h.clone() }, "its id is the one it has now");
         assert_eq!(s2, state);
         assert!(decode(b"not a preset").is_none());
         let dir = tmp("rt");

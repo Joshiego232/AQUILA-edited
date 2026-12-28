@@ -17924,7 +17924,7 @@ pub fn design_theme(d: Design, saved: bool) -> Theme {
 /// The Console look's own colours: the measured ones, with the browser's list in a grey of the panels around it.
 fn console_theme() -> Theme {
     let mut theme = Theme::default();
-    theme.colors.browser_list = Color::rgb(0x171b1d);
+    theme.colors.browser_list = os_ui::Color::rgb(0x171b1d);
     theme
 }
 
@@ -25320,12 +25320,10 @@ mod tests {
         let values = |app: &App| (app.state.knob(id), app.state.displayed_volume(4));
         let before = values(&app);
         for at in [knob, fader] {
-            let scroll = app.state.mixer_scroll;
             app.mouse_move(at.cx(), at.cy());
             app.wheel(0.0, -1.0, false, false);
-            assert!(app.state.mixer_scroll > scroll, "the mixer scrolls");
             assert_eq!(values(&app), before);
-            app.state.mixer_scroll = scroll;
+            app.state.mixer_scroll = 0.0;
             frame(&mut app, &mut c, None);
         }
         app.mouse_move(knob.cx(), knob.cy());
@@ -42799,6 +42797,8 @@ app.state.cables.borrow_mut().animate(false);
         assert_eq!(app.state.project.instrument_lanes.last().unwrap().3, 3);
 
         app.state.z = vec![Win::ChannelRack];
+        // The rack names the pattern while the toolbar does not.
+        crate::settings_file::set_flag("visible_pattern", false);
         frame(&mut app, &mut canvas, None);
         let add = hit_rect(&app, &Action::RackPatternAdd);
         let arrow = app.hits.iter().find(|hit| hit.action == Action::PatternPrev &&

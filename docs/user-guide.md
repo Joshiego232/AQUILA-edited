@@ -5752,6 +5752,12 @@ Keywords: visibility: live midi note glow (channel rack) reference controls opti
 To show or hide **Live MIDI note glow**, open **Settings > Visibility > Channel Rack > Live MIDI note glow**. The default visibility is **on**. This choice is saved per profile. Settings > General > Workspace > Workspace Visibility > Choose what to show opens the same controls.
 Turning on visibility exposes the control where that feature is supported; it does not enable a separate preference, load a plugin, or satisfy selection/input requirements. Return to the relevant editor or Settings page to use it. A toolbar layout or customized menu may also hide its entry; check View > Toolbars or Settings > Menus when applicable.
 
+### Visibility: Pitch controls (Channel Rack)
+Keywords: visibility: pitch controls (channel rack) reference controls options settings
+To show or hide **Pitch controls**, open **Settings > Visibility > Channel Rack > Pitch controls**. The default visibility is **off**. This choice is saved per profile. Settings > General > Workspace > Workspace Visibility > Choose what to show opens the same controls.
+Turning on visibility exposes the control where that feature is supported; it does not enable a separate preference, load a plugin, or satisfy selection/input requirements. Return to the relevant editor or Settings page to use it. A toolbar layout or customized menu may also hide its entry; check View > Toolbars or Settings > Menus when applicable.
+They are each channel's pitch knob, its **G** (follow the song's pitch) and the song's own pitch in the rack's title bar, in every look but Studio.
+
 ### Visibility: Loop mode button (Channel Rack)
 Keywords: visibility: loop mode button (channel rack) reference controls options settings
 To show or hide **Loop mode button**, open **Settings > Visibility > Channel Rack > Loop mode button**. The default visibility is **on**. This choice is saved per profile. Settings > General > Workspace > Workspace Visibility > Choose what to show opens the same controls.
