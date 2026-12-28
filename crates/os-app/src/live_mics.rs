@@ -1,5 +1,6 @@
 // Copyright (C) 2026 AQUILA contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
+// This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
 
 #[cfg(test)]
 mod tests {
@@ -81,7 +82,7 @@ mod tests {
     fn separate_inputs_write_four_independent_wavs() {
         let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
         let mut app = setup();
-        let dir = tempfile::tempdir_in(std::env::current_dir().unwrap().join("../../.prove")).unwrap();
+        let dir = tempfile::tempdir().unwrap();
         app.state.project.data_folder = Some(os_model::DataFolder {
             choice: os_model::DataFolder::SPECIFIED, folder: dir.path().to_string_lossy().into_owned(),
         });

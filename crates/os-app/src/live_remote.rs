@@ -1,4 +1,7 @@
+// Copyright (C) 2026 AQUILA contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
+// This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
+
 //! Live grants belong to one confirmed session and expire when leaving Live.
 use crate::{app::App, live::{self, LAct}, live_mics::MicAct, live_pads::PadAct};
 use os_remote::Command;

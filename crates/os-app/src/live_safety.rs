@@ -1,4 +1,7 @@
+// Copyright (C) 2026 AQUILA contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
+// This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
+
 //! Live playback engines share emergency switches, including across song changes.
 use os_engine::live_safety::Switch;
 use std::sync::{Arc, OnceLock};

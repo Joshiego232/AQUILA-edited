@@ -774,6 +774,46 @@ When you stop, **Listen** plays what you sang, **Again** throws the take away an
 
 Related: Practice a song with Split song | ML Denoise | Tune vocals in the Playlist
 
+### Recover what you just played with Memory
+Keywords: memory recover last take idea retrospective capture forgot to record midi audio buffer
+
+**Tools > Memory...** (Shift+R) keeps the last 15 to 300 seconds of your input and of what you play on MIDI, so an idea that you had before pressing Record is not lost. It is off until you switch it on, it stays in the computer's memory, and nothing is written to the disk until you take a piece of it.
+
+Choose the input and how long to keep, then switch it on. To get something back, open the panel, drag the handles around the part you want in the waveform or the notes, and press a recovery button: the audio becomes a clip and the notes a pattern in your song. One undo takes them out again.
+
+Related: Sing with Karaoke and Autotune | Control AQUILA from a phone with Remote
+
+### Control AQUILA from a phone with Remote
+Keywords: remote phone tablet web wifi qr code pairing booth singer transport lyrics
+
+**Tools > Remote...** lets a phone, a tablet or another computer on the same network start, stop and record, and show the words, for example in a vocal booth. It is off until you switch it on, and no port is open before that.
+
+Choose the network, switch Remote on and scan the QR code. Type the six-digit code and a name on the phone, then press **Confirm** in AQUILA: without that nobody gets in. Each code works once. Use it only on a network you trust: the connection is not encrypted. Switching Remote off ends every session.
+
+Related: Sing with Karaoke and Autotune | Prepare a song for distribution with Release
+
+### Prepare a song for distribution with Release
+Keywords: release distribution metadata cover artwork loudness streaming preview isrc package zip master
+
+**Tools > Release...** gets a finished song ready to be published: it measures loudness and peaks, lets you hear how a streaming service would turn it down, checks the cover, and keeps title, artist, codes and lyrics with the song. **Export package** writes a new folder, and a .zip if you like, with the audio you ticked, the cover, the words and a list of checksums. It never writes over an earlier package. Your distributor has the last word on what it accepts.
+
+Related: Sing with Karaoke and Autotune | Edit a vocal take with Vocal Studio
+
+### Edit a vocal take with Vocal Studio
+Keywords: vocal studio comp takes breath click repair auto gain sibilance harmony presets
+
+Select a vocal clip or a take lane and open **Tools > Vocal Studio...**. **Smart Comp** suggests the best phrase of each take, and you accept what you like. It also lowers breaths and sharp esses, evens out the level, repairs clicks and builds harmonies in the song's key. The recording itself is never changed: repairs and harmonies are new files, and every step can be undone.
+
+Related: Sing with Karaoke and Autotune | Play on a stage with Live
+
+### Play on a stage with Live
+Keywords: live stage performance setlist backing track pads emergency mute feedback microphones fullscreen
+
+**Tools > Live...** is a screen for the stage, with large buttons, a setlist, pads for backing tracks and sounds, the words, and the microphones' levels. **Mute microphones**, **Mute backing**, **Mute master** and **Restore** stay at the top and fade in a few milliseconds. **Save setlist** keeps a set under a name of its own. The feedback cuts help against a whistle and cannot promise that there is none.
+
+Try the whole set with your own microphones, interface and loudspeakers before a concert.
+
+Related: Sing with Karaoke and Autotune | Recover what you just played with Memory
 ### Separate stems from a clip
 Keywords: stem separation vocals drums bass other model download retry drum separation kick snare hi-hat toms ride crash
 Open a Playlist audio clip's menu and choose **Stem separation...**. **4 stems** separates vocals, drums, bass and instruments. **6 stems** also separates guitar and piano. Select the stems to keep. On first use, confirm the download of the model: 166 MB for 4 stems, 136 MB for 6. After that it works without an internet connection. Together the stems add up to the original clip. Your audio stays on the computer.

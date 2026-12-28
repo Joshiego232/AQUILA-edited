@@ -1,4 +1,7 @@
+// Copyright (C) 2026 AQUILA contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
+// This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
+
 //! Independent, predecoded stereo voices feeding mixer buses before insert effects.
 use std::sync::{
     Arc,

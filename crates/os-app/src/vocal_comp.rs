@@ -1,4 +1,7 @@
+// Copyright (C) 2026 AQUILA contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
+// This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
+
 //! Compare aligned take lanes at shared pauses. Only explicit choices edit the leader.
 use crate::{
     app::{State, App},
@@ -240,10 +243,8 @@ mod tests {
     use super::*;
     #[test]
     fn comp_picks_the_clean_phrase_with_fades_and_undo() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.prove")
-            .join(format!("comp-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let kept = tempfile::tempdir().unwrap();
+        let dir = kept.path().to_path_buf();
         let mut app = App::new(None);
         let s = &mut app.state;
         s.session.project = crate::locked::Locked::new(crate::app::default_project());

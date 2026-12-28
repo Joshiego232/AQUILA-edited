@@ -1,4 +1,7 @@
+// Copyright (C) 2026 AQUILA contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
+// This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
+
 //! Manual resonance cuts on an input insert. The EQ, label and bypass travel with the song.
 use crate::{app::{App, State}, mixer, plugin_picker::chains};
 

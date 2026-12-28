@@ -1,4 +1,7 @@
+// Copyright (C) 2026 AQUILA contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
+// This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
+
 use crate::{app::{App,State},playlist as pl,vocal_studio::VAct};
 use os_model::{Clip,ClipSource,ClipGainRegion};
 use std::path::Path;

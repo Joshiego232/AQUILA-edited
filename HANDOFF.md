@@ -1947,3 +1947,10 @@ pacchetto. Nel Mac non si può provare. L'uscita ha un file in più, `AQUILA-<ve
 **Aggiornamenti:** `github_update.rs` chiede `releases/latest` a GitHub, solo quando si preme Help > Check for updates o il pulsante Update; niente all'avvio, niente da solo, niente scaricato dal programma:
 apre nel browser il file giusto per il sistema (su Windows l'installer). Apre solo indirizzi di `github.com/ajdohaxhia/AQUILA/releases/`. Le due caselle degli aggiornamenti automatici, che non facevano niente,
 sono tolte. `github_answers` (`#[ignore]`) lo chiede davvero.
+
+## 68. L'espansione unita: Memory, Remote, Release, Vocal Studio, Live (ramo `unione/espansione`)
+
+Scritta da Freebuff, Codex e Antigravity su `feature/aquila-studio-expansion` (fino a `ac09ef10`), riletta parte per parte, unita il 28/12/2026 a `lavoro/30-1`. Pacchetti nuovi: `os-memory`, `os-remote`,
+`os-release`, `os-vocal`, `os-live`; nell'interfaccia `memory.rs`, `remote_web.rs`, `release.rs`, `vocal_*.rs`, `live*.rs`; menu Tools. Documenti: `docs/features/`, `docs/development/studio-expansion.md`.
+Regole che valgono: tutto spento finché non si accende (niente thread, rete o file), niente allocazioni o blocchi sul thread audio, mai sovrascrivere un file dell'utente, Remote chiuso senza conferma sul computer.
+Mai provati dal vivo: microfoni e palco veri, telefono via Wi-Fi, invio a un distributore.

@@ -1,5 +1,6 @@
 // Copyright (C) 2026 AQUILA contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
+// This file is part of Lemon Studio: https://github.com/ItsAlphaNeon/Lemon-Studio
 
 use crate::{app::{Action, State, Ui}, live::LAct, live_mics::{self, MicAct::*}, mixer};
 use os_ui::Rect;

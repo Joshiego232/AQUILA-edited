@@ -9,7 +9,12 @@
         "Karaoke gives your voice an output of its own: click the microphone, open Voice output and choose another device, or a pair of the same one such as 3 / 4. On a mixing desk the voice has one fader and the music another. If that device is pulled out, the voice goes with the music again.",
         "A send can be taken before the fader: right-click its knob in the Mixer and choose Pre-fader send. A singer keeps the same level in the headphones whatever you do with the mix. The knob turns orange; a track that is muted is silent there too.",
         "Windows has an installer: one file, no administrator needed, a Start menu entry and, if you like, a desktop icon. A newer one updates the AQUILA that is there, and it can be removed like any program; your songs and settings stay. The .zip is still there for those who want no installing.",
-        "Check for updates asks GitHub whether there is a newer AQUILA, tells you what is new and opens the download for your system. It asks only when you click it in the Help menu, never by itself."
+        "Check for updates asks GitHub whether there is a newer AQUILA, tells you what is new and opens the download for your system. It asks only when you click it in the Help menu, never by itself.",
+        "Memory gives back what you played before you pressed Record: the last minutes of your input and of your MIDI keyboard wait in the computer's memory. It is off until you switch it on, with Shift+R or in the Tools menu.",
+        "Remote lets a phone or a tablet on your network start, stop and record, and shows the words in the booth. It is off until you switch it on, and nobody gets in before you confirm them.",
+        "Release gets a finished song ready to be published: loudness, how a streaming service would play it, the cover, title, codes and lyrics, all in one new folder.",
+        "Vocal Studio finds the best phrases of your takes, tames breaths and sharp esses, repairs clicks and builds harmonies. Your recording is never changed.",
+        "Live is a screen for the stage: large buttons, a setlist, pads, the words, and mutes that act in milliseconds. Try it with your own microphones and loudspeakers before a concert."
       ]
     },
     {

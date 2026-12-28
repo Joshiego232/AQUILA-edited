@@ -874,6 +874,51 @@ Si vous avez les paroles, copiez-les, une ligne par phrase chantée, et choisiss
 
 Related: Practice a song with Split song | ML Denoise | Tune vocals in the Playlist
 
+### Récupérer ce que vous venez de jouer avec Memory
+<!-- article-id: Recover what you just played with Memory -->
+Keywords: memory recover last take idea retrospective capture forgot to record midi audio buffer
+
+**Tools > Memory...** (Maj+R) garde les 15 à 300 dernières secondes de votre entrée et de ce que vous jouez en MIDI : une idée venue avant d’appuyer sur Record n’est pas perdue. La fonction est arrêtée tant que vous ne l’activez pas, reste dans la mémoire de l’ordinateur et n’écrit rien sur le disque avant que vous n’en preniez un morceau.
+
+Choisissez l’entrée et la durée, puis activez-la. Pour récupérer un passage, ouvrez le panneau, placez les poignées autour de la partie voulue et appuyez sur un bouton de récupération : l’audio devient un clip et les notes un pattern. Une seule annulation les retire.
+
+Related: Sing with Karaoke and Autotune | Control AQUILA from a phone with Remote
+
+### Commander AQUILA depuis un téléphone avec Remote
+<!-- article-id: Control AQUILA from a phone with Remote -->
+Keywords: remote phone tablet web wifi qr code pairing booth singer transport lyrics
+
+**Tools > Remote...** permet à un téléphone, une tablette ou un autre ordinateur du même réseau de lancer, arrêter et enregistrer, et d’afficher les paroles, par exemple en cabine. La fonction est arrêtée tant que vous ne l’activez pas, et aucun port n’est ouvert avant.
+
+Choisissez le réseau, activez Remote et scannez le code QR. Saisissez le code à six chiffres et un nom sur le téléphone, puis appuyez sur **Confirm** dans AQUILA : sans cela personne n’entre. Chaque code sert une fois. Utilisez-la seulement sur un réseau de confiance : la connexion n’est pas chiffrée. Désactiver Remote ferme toutes les sessions.
+
+Related: Sing with Karaoke and Autotune | Prepare a song for distribution with Release
+
+### Préparer un titre pour la distribution avec Release
+<!-- article-id: Prepare a song for distribution with Release -->
+Keywords: release distribution metadata cover artwork loudness streaming preview isrc package zip master
+
+**Tools > Release...** prépare un titre fini pour la publication : mesure du volume et des crêtes, écoute de ce qu’en ferait un service de streaming, contrôle de la pochette, et titre, artiste, codes et paroles gardés avec le morceau. **Export package** écrit un nouveau dossier, et un .zip si vous le voulez, avec l’audio coché, la pochette, les paroles et une liste de sommes de contrôle. Il n’écrase jamais un paquet précédent. Votre distributeur a le dernier mot sur ce qu’il accepte.
+
+Related: Sing with Karaoke and Autotune | Edit a vocal take with Vocal Studio
+
+### Éditer une prise de voix avec Vocal Studio
+<!-- article-id: Edit a vocal take with Vocal Studio -->
+Keywords: vocal studio comp takes breath click repair auto gain sibilance harmony presets
+
+Sélectionnez un clip de voix ou une piste de prises et ouvrez **Tools > Vocal Studio...**. **Smart Comp** propose la meilleure phrase de chaque prise, et vous acceptez ce qui vous plaît. L’outil baisse aussi les respirations et les sifflantes, égalise le niveau, répare les clics et construit des harmonies dans la tonalité du morceau. L’enregistrement n’est jamais modifié : réparations et harmonies sont de nouveaux fichiers, et chaque étape s’annule.
+
+Related: Sing with Karaoke and Autotune | Play on a stage with Live
+
+### Jouer sur scène avec Live
+<!-- article-id: Play on a stage with Live -->
+Keywords: live stage performance setlist backing track pads emergency mute feedback microphones fullscreen
+
+**Tools > Live...** est un écran pour la scène, avec de grands boutons, une setlist, des pads pour les bandes et les sons, les paroles et les niveaux des micros. **Mute microphones**, **Mute backing**, **Mute master** et **Restore** restent en haut et agissent en quelques millisecondes. **Save setlist** garde chaque liste sous son propre nom. Les coupures anti-larsen aident contre un sifflement, sans pouvoir promettre qu’il n’y en aura pas.
+
+Essayez tout le set avec vos micros, votre interface et vos enceintes avant un concert.
+
+Related: Sing with Karaoke and Autotune | Recover what you just played with Memory
 ### Séparé provient d'un clip
 <!-- article-id: Separate stems from a clip -->
 Keywords: stem separation vocals drums bass other model download retry drum separation kick snare hi-hat toms ride crash

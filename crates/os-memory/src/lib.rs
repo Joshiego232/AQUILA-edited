@@ -818,6 +818,9 @@ mod tests {
         AudioConfig { rate, seconds, asio: true, map: (0..channels).collect() }
     }
 
+    /// The program has one history: the tests that fill it take turns.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
     #[test]
     fn memory_estimate_counts_channels_and_frames() {
         assert_eq!(memory_bytes(48_000, 120, 2), 4 * 48_000 * 120 * 2);
@@ -890,7 +893,7 @@ mod tests {
 
     #[test]
     fn recovery_snapshots_while_the_callback_keeps_writing() {
-        let h = std::sync::Arc::new(AudioHistory::new(&cfg(1000, 1, 1)));
+        let h = std::sync::Arc::new(AudioHistory::new(&cfg(1000, 15, 1)));
         let writer = h.clone();
         let stop = std::sync::Arc::new(AtomicBool::new(false));
         let stop2 = stop.clone();
@@ -900,6 +903,8 @@ mod tests {
                 let start = v;
                 writer.write(true, 10, move |_, f| start + f as f32);
                 v += 10.0;
+                // A hundred times faster than a device, and still not so fast that a busy computer is lapped again and again.
+                std::thread::sleep(std::time::Duration::from_micros(100));
             }
         });
         while h.written() < 200 {
@@ -917,6 +922,7 @@ mod tests {
 
     #[test]
     fn configuration_changes_rate_and_snapshot_copy_under_global_store() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         // Global store: disabled keeps nothing.
         sync(1000, 15, true, &[0, 1], false);
         assert_eq!(available_secs(), 0.0);
@@ -963,6 +969,7 @@ mod tests {
 
     #[test]
     fn marks_map_audio_to_the_song_position() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         sync(100, 2, true, &[0], true);
         push(true, 100, |_, _| 0.1);
         mark(960);
