@@ -374,23 +374,22 @@ impl FrameWindow {
         state.clip = Some((work, covers.to_vec()));
         drop(state);
         if fit {
-            let (x, y) = self.f.pos.get();
-            let (w, h) = {
-                let canvas = self.f.canvas.borrow();
-                (canvas.pixmap.width() as i32, canvas.pixmap.height() as i32)
-            };
-            let at = crate::win_clamp::inside_px([x, y, x + w, y + h], work);
-            if at != (x, y) {
-                self.f.pos.set(at);
-                let _ = self.f.conn.c.configure_window(self.f.win, &ConfigureWindowAux::new().x(at.0).y(at.1));
-                let _ = self.f.conn.c.flush();
-                expose();
-            }
+            self.f.dock_at(crate::win_clamp::inside_px(self.f.docked_rect(), work));
         }
         if changed {
             self.f.refit();
         }
+        // The workspace may have shrunk, or the window reopened where it was out of reach.
+        self.f.dock_at(self.f.kept(self.f.pos.get()));
         self.f.apply_clip();
+    }
+
+    /// VIEW > Into workspace: a docked window partly outside the workspace moves fully back in, keeping its size.
+    pub fn move_into_workspace(&self) {
+        let work = self.f.state.borrow().clip.as_ref().map(|c| c.0);
+        if let Some(work) = work.filter(|_| !self.detached()) {
+            self.f.dock_at(crate::win_clamp::inside_px(self.f.docked_rect(), work));
+        }
     }
 
     /// The native frame window (an X11 window id).
@@ -734,12 +733,32 @@ impl Frame {
             let _ = c.flush();
             return;
         }
-        let at = from_root(&self.conn, self.conn.owner.get(), at);
+        self.dock_at(from_root(&self.conn, self.conn.owner.get(), at));
+    }
+
+    /// Moves a docked frame's top-left to `at` in the main window (physical px), clipped again for the place.
+    fn dock_at(&self, at: (i32, i32)) {
+        if at == self.pos.get() {
+            return;
+        }
         self.pos.set(at);
-        let _ = c.configure_window(self.win, &ConfigureWindowAux::new().x(at.0).y(at.1));
+        let _ = self.conn.c.configure_window(self.win, &ConfigureWindowAux::new().x(at.0).y(at.1));
         self.apply_clip();
-        let _ = c.flush();
+        let _ = self.conn.c.flush();
         expose();
+    }
+
+    /// A docked frame's place in the main window: [left, top, right, bottom] (physical px).
+    fn docked_rect(&self) -> [i32; 4] {
+        let (x, y) = self.pos.get();
+        let canvas = self.canvas.borrow();
+        [x, y, x + canvas.pixmap.width() as i32, y + canvas.pixmap.height() as i32]
+    }
+
+    /// Where the frame may stand when it is wanted at `at` (`State::kept`).
+    fn kept(&self, at: (i32, i32)) -> (i32, i32) {
+        let width = self.canvas.borrow().pixmap.width() as i32;
+        self.state.borrow().kept(at, width, self.scale)
     }
 
     /// Maximizes the frame to its workspace, or restores it.
@@ -902,14 +921,13 @@ impl Frame {
                     if let Some(d) = self.hypr_drag.borrow_mut().as_mut() {
                         d.follow(false);
                     }
-                } else if at != self.pos.get() {
-                    self.pos.set(at);
-                    let _ = self.conn.c.configure_window(self.win, &ConfigureWindowAux::new().x(at.0).y(at.1));
-                    // Re-clip at once for the new place; what the move uncovered is shown by the next present.
-                    self.apply_clip();
-                    let _ = self.conn.c.flush();
-                    expose();
-                    os_clap::wake();
+                } else {
+                    let at = self.kept(at);
+                    if at != self.pos.get() {
+                        // Re-clipped at once for the new place; what the move uncovered is shown by the next present.
+                        self.dock_at(at);
+                        os_clap::wake();
+                    }
                 }
             }
             Event::MotionNotify(e) => {

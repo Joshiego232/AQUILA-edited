@@ -394,7 +394,6 @@ impl Frame for NativeFrame {
     fn set_scale(&self, scale: f32) {
         NativeFrame::set_scale(self, scale)
     }
-    #[cfg(windows)]
     fn move_into_workspace(&self) {
         NativeFrame::move_into_workspace(self)
     }
@@ -1125,6 +1124,16 @@ impl State {
     fn resizable(&self) -> bool {
         self.resize_min.is_some() && !self.misc
     }
+    /// Where a docked frame `width` px wide stands when it is wanted at `at`, both in the main window (physical px): its title bar
+    /// stays in the workspace, below the toolbar, where it can be taken (`win_clamp::keep_plugin_px`). A detached one goes anywhere.
+    #[cfg_attr(windows, allow(dead_code))]
+    fn kept(&self, at: (i32, i32), width: i32, scale: f32) -> (i32, i32) {
+        match self.clip.as_ref().map(|c| c.0) {
+            Some(work) if !self.detached && work[2] > work[0] && work[3] > work[1] => crate::win_clamp::keep_plugin_px(at, width, work, scale),
+            _ => at,
+        }
+    }
+
     /// Top of the editor (below the strip, or the title bar, and the editor's 1 px outline).
     fn area_y(&self) -> f32 {
         self.base_area_y() + self.modulation.as_ref().filter(|view| view.data.dock == os_model::modulation::Dock::Top)
@@ -3218,6 +3227,29 @@ mod tests {
         st.motion(w-1.-editor.0/4.,h-1.-editor.1/4.,false);
         st.left_up(w-1.-editor.0/4.,h-1.-editor.1/4.);
         assert!(matches!(st.events.last(),Some(FrameEvent::ResizeFinished(v)) if (*v-0.75).abs()<0.01));
+    }
+
+    /// Issue ajdohaxhia/AQUILA#2: a docked frame pulled up went under the toolbar, title bar and all, and could not be taken again.
+    #[test]
+    fn a_docked_frame_keeps_its_title_bar_in_the_workspace() {
+        let mut st = state(false, "");
+        let (work, width) = ([220, 96, 1280, 700], 866);
+        assert_eq!(st.kept((300, -400), width, 1.), (300, -400), "not placed in a workspace yet");
+        st.clip = Some((work, Vec::new()));
+        assert_eq!(st.kept((300, 200), width, 1.), (300, 200), "inside it moves freely");
+        assert_eq!(st.kept((300, -400), width, 1.), (300, work[1]), "its top stops below the toolbar");
+        for scale in [1., 1.5, 2.] {
+            for at in [(-5000, -5000), (5000, 5000), (-5000, 5000), (5000, -5000)] {
+                let (x, y) = st.kept(at, width, scale);
+                assert!(y >= work[1] && y + TITLE_H as i32 <= work[3], "{at:?} at {scale}: {y}");
+                assert!(x < work[2] - 200 && x + width > work[0] + 200, "{at:?} at {scale}: {x}");
+            }
+        }
+        st.clip = Some(([0; 4], Vec::new()));
+        assert_eq!(st.kept((300, -400), width, 1.), (300, -400), "no workspace, as while the main window is minimized");
+        st.clip = Some((work, Vec::new()));
+        st.detached = true;
+        assert_eq!(st.kept((300, -400), width, 1.), (300, -400), "a window of its own goes anywhere");
     }
 
     #[test]

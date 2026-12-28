@@ -5,7 +5,7 @@
 //! Where windows may go.
 //!
 //! Windows inside the main window (Playlist, Mixer, Piano roll, Channel rack, the channel settings window, the
-//! Plugin performance monitor, the Tempo tapper and, on Windows, docked plugin windows), whatever General ▸ Advanced
+//! Plugin performance monitor, the Tempo tapper and docked plugin windows), whatever General ▸ Advanced
 //! "Don't limit windows to screen" says:
 //! - one dragged by its title bar keeps at least `KEEP_W` px of its width inside the workspace (right of the browser,
 //!   below the toolbar) at the left and at the right, and its top at least `KEEP_TOP` px above the workspace's bottom;
@@ -17,8 +17,8 @@
 //!   (`App::move_into_workspace`).
 //!
 //! The check is about detached plugin windows (top-level windows of their own): off, a detached window's title bar
-//! stays on the screens (`bar_on_screens`); on, they go anywhere. Windows only: on Linux and macOS plugin windows,
-//! docked or detached, are not limited yet.
+//! stays on the screens (`bar_on_screens`); on, they go anywhere. Windows only: on Linux and macOS detached ones are not
+//! limited yet.
 // spec: ui/settings-choices.md "Advanced: Don't limit windows to screen (2026-10-16)"
 
 use os_ui::Rect;
@@ -420,7 +420,7 @@ impl App {
                 set_pos(s, w, (to.x, to.y));
             }
         }
-        #[cfg(all(plugin_windows, windows))]
+        #[cfg(plugin_windows)]
         self.editors.move_into_workspace();
         self.invalidate();
     }

@@ -3,6 +3,14 @@
   "intro": "What changed in AQUILA, and the recorded history of the Michael Lane edition it builds on, from 28 October 2026. Related iterations are grouped into user-facing changes. Dates describe development; public build numbers identify published milestones. Upstream development predates this edition.",
   "sections": [
     {
+      "date": "2026-12-29",
+      "title": "AQUILA · plug-in windows stay in reach",
+      "changes": [
+        "A plug-in's window no longer slides under the bar at the top on Linux and on a Mac. Its title bar stops below it, where you can take it again, as it already did on Windows; one that was lost there comes back when its song opens. Detached, a window still goes anywhere on the screen.",
+        "View > Into workspace brings plug-in windows back too on Linux and on a Mac. It moved only AQUILA's own windows there."
+      ]
+    },
+    {
       "date": "2026-12-28",
       "title": "AQUILA · karaoke that writes its own words",
       "changes": [

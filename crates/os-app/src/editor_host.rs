@@ -894,7 +894,7 @@ impl EditorHost {
 
     /// VIEW > Into workspace for the docked windows: one partly outside the workspace moves fully back in
     /// (`FrameWindow::move_into_workspace`).
-    #[cfg(all(plugin_windows, windows))]
+    #[cfg(plugin_windows)]
     pub fn move_into_workspace(&self) {
         for w in self.editors.values().filter_map(|e| e.window.as_ref()) {
             w.move_into_workspace();

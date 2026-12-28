@@ -520,19 +520,23 @@ impl FrameWindow {
         state.clip = Some((work, covers.to_vec()));
         drop(state);
         if fit {
-            let scale = self.f.main_scale();
-            let fr = self.f.view.frame();
-            let frame = [fr.origin.x, fr.origin.y, fr.origin.x + fr.size.width, fr.origin.y + fr.size.height]
-                .map(|point| (point * scale).round() as i32);
-            let (x, y) = crate::win_clamp::inside_px(frame, work);
-            if (x, y) != (frame[0], frame[1]) {
-                self.f.view.setFrameOrigin(NSPoint::new(f64::from(x) / scale, f64::from(y) / scale));
-            }
+            self.f.dock_at(crate::win_clamp::inside_px(self.f.docked_rect(), work));
         }
         if changed {
             self.f.refit();
         }
+        // The workspace may have shrunk, or the window reopened where it was out of reach.
+        self.f.keep();
         self.f.apply_clip();
+    }
+
+    /// VIEW > Into workspace: a docked window partly outside the workspace moves fully back in, keeping its size.
+    pub fn move_into_workspace(&self) {
+        let work = self.f.state.borrow().clip.as_ref().map(|c| c.0);
+        if let Some(work) = work.filter(|_| !self.detached()) {
+            self.f.dock_at(crate::win_clamp::inside_px(self.f.docked_rect(), work));
+            self.f.apply_clip();
+        }
     }
 
     /// The frame's view (the same docked and detached; drops find their plugin by it).
@@ -829,6 +833,31 @@ impl Frame {
         }
     }
 
+    /// A docked frame's place in the main window's view: [left, top, right, bottom] (physical px).
+    fn docked_rect(&self) -> [i32; 4] {
+        let k = self.main_scale();
+        let fr = self.view.frame();
+        [fr.origin.x, fr.origin.y, fr.origin.x + fr.size.width, fr.origin.y + fr.size.height].map(|point| (point * k).round() as i32)
+    }
+
+    /// Moves a docked frame's top-left to `at` in the main window's view (physical px).
+    fn dock_at(&self, at: (i32, i32)) {
+        let me = self.docked_rect();
+        if at != (me[0], me[1]) {
+            let k = self.main_scale();
+            self.view.setFrameOrigin(NSPoint::new(f64::from(at.0) / k, f64::from(at.1) / k));
+        }
+    }
+
+    /// Brings a docked frame back to where its title bar can be taken (`State::kept`).
+    fn keep(&self) {
+        if self.panel.borrow().is_none() && self.owner.is_some() {
+            let me = self.docked_rect();
+            let at = self.state.borrow().kept((me[0], me[1]), me[2] - me[0], self.main_scale() as f32);
+            self.dock_at(at);
+        }
+    }
+
     /// Resizes the frame to its state (strip shown or not, editor size) and moves the editor area.
     fn layout(&self) {
         let st = self.state.borrow();
@@ -1032,6 +1061,7 @@ impl Frame {
         if let Some((cx, cy, wx, wy)) = moving {
             let (x, y) = to_px(self.mtm, NSEvent::mouseLocation(), self.main_scale());
             self.place((wx + x - cx, wy + y - cy));
+            self.keep();
             // Re-clip at once for the new place.
             self.apply_clip();
             return;

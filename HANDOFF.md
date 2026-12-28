@@ -1918,3 +1918,9 @@ si apre con i valori di fabbrica ("identity unverified; default preset"). Vale p
 - **`LEMON_RELEASE=1`** nei pacchetti: se manca un motore la costruzione si ferma.
 - `VST3_AUTO_MANIFEST FALSE`: il manifesto si fa avviando il plug-in, e la macchina Intel di GitHub non può avviare quello per Apple silicon.
 - **Licenze:** JUCE 8 è AGPL-3.0. Sta nel motore di Master Assistant, un plug-in a parte; avviso e collegamento ai sorgenti sono in `THIRD-PARTY-NOTICES.txt` e `CREDITS.md`, che vanno in ogni pacchetto.
+
+## 64. Per la 29.1: le finestre dei plug-in restano raggiungibili (ramo `lavoro/29-1`)
+
+Segnalazione ajdohaxhia/AQUILA#2 (Linux, 27.1): trascinata in alto, la finestra di un plug-in agganciata all'area di lavoro finiva sotto la barra, titolo compreso, e non si
+poteva più prendere. Il limite c'era solo su Windows (`win_clamp::keep_plugin_px`). Ora vale anche su Linux e Mac: `State::kept` in `plugin_window/mod.rs`, usato nel trascinamento
+e in `clip_to`, che riporta dentro anche una finestra riaperta fuori. View > Into workspace muove le finestre dei plug-in sui tre sistemi. Quelle staccate vanno dove si vuole.
