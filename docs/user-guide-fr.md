@@ -862,6 +862,8 @@ Appuyez sur **Espace** pour commencer et pour arrêter. Votre voix va directemen
 
 Votre voix peut avoir sa propre sortie, pour une table de mixage avec un fader pour la voix et un pour la musique. Cliquez sur le microphone et ouvrez **Voice output** : choisissez un autre appareil, ou une paire du même, par exemple **3 / 4**. La musique garde la sortie de Settings > Audio. **With the song** les réunit. Sur sa propre sortie, votre voix part toujours au même niveau, et c’est la table qui décide de son volume ; gardez le microphone derrière les enceintes.
 
+Dans ce même menu du microphone, **Super low latency** demande des tampons de 32 échantillons quand l’appareil les accepte, puis monte automatiquement à 64 et à 128 si des craquements apparaissent ; l’écran reste allumé tant que Karaoke ou Live est ouvert. **Measure the delay** envoie trois balayages discrets à l’arrêt pour mesurer le délai réel (enceinte comprise) et remplace l’estimation tant que l’appareil, la sortie ou le tampon ne changent pas.
+
 En bas, **Autotune** attire votre voix vers les notes du morceau : **Natural** aide, **Hard** est l’effet. **Key** déplace la chanson là où vous chantez le mieux. **Echo** ajoute une pièce ou une salle. **Original singer** ramène un peu de la voix d’origine. **Hear yourself** dit où vous écoutez : avec **Speakers**, le micro entend aussi les enceintes ; AQUILA mesure combien et garde votre voix sous le point où elle sifflerait. **Off** ne renvoie rien.
 
 Les barres claires sont les notes du chanteur d’origine. La ligne est votre voix ; une barre se remplit là où vous la touchez, dans l’octave qui vous convient. À la fin, vous avez des points sur cent.

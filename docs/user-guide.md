@@ -762,6 +762,8 @@ Press **Space** to start and to stop. Your voice goes straight from the micropho
 
 Your voice can have an output of its own, for a mixing desk with a fader for the voice and one for the music. Click the microphone and open **Voice output**: choose another device, or a pair of the same one such as **3 / 4**. The music keeps the output in Settings > Audio. **With the song** puts the two together again. On an output of its own your voice always leaves at the same level, and the desk decides how loud it is; keep the microphone behind the loudspeakers.
 
+In the same microphone menu, **Super low latency** asks your audio device for 32-frame buffers when supported, and steps up to 64 and then 128 automatically if crackles appear; the screen stays awake while Karaoke or Live is open. **Measure the delay** plays three quiet sweeps at stopped playback to measure the real round-trip delay (loudspeaker included) and replaces the estimate until the device, output or buffer changes.
+
 At the bottom, **Autotune** draws your voice to the song's notes: **Natural** helps, **Hard** is the effect. **Key** moves the song up or down to where you sing best. **Echo** adds a room or a hall. **Original singer** brings back a little of the voice that was there. **Hear yourself** says where you listen: with **Speakers** the microphone hears them too, so AQUILA measures how much and keeps your voice below the point where it would whistle; **Off** sends nothing back.
 
 The light bars are the notes of the original singer. The line is your voice; a bar fills where you meet it, in whatever octave suits you. At the end you get points out of a hundred.

@@ -3,6 +3,16 @@
   "intro": "What changed in AQUILA, and the recorded history of the Michael Lane edition it builds on, from 28 October 2026. Related iterations are grouped into user-facing changes. Dates describe development; public build numbers identify published milestones. Upstream development predates this edition.",
   "sections": [
     {
+      "date": "2026-12-28",
+      "title": "AQUILA · tighter karaoke latency and real delay check",
+      "changes": [
+        "Settings > Audio offers 16 and 32 frame buffers when your audio device accepts them, and asking below a device's minimum uses that minimum instead of jumping back to its default. Low latency stays at 128.",
+        "Karaoke's microphone menu adds Super low latency: it asks for 32-frame buffers and moves up to 64 and then 128 on its own if crackles appear during the session.",
+        "Measure the delay sends three quiet test sweeps while playback is stopped to measure the real round-trip delay including the loudspeaker, and replaces the estimate until your device, output or buffer changes.",
+        "The screen and computer stay awake automatically while Karaoke or Live is open, and return to normal sleep as soon as both close."
+      ]
+    },
+    {
       "date": "2026-12-30",
       "title": "AQUILA · a stage of your own",
       "changes": [

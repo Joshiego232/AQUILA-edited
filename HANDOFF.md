@@ -1955,3 +1955,14 @@ Scritta da Freebuff, Codex e Antigravity su `feature/aquila-studio-expansion` (f
 `os-release`, `os-vocal`, `os-live`; nell'interfaccia `memory.rs`, `remote_web.rs`, `release.rs`, `vocal_*.rs`, `live*.rs`; menu Tools. Documenti: `docs/features/`, `docs/development/studio-expansion.md`.
 Regole che valgono: tutto spento finché non si accende (niente thread, rete o file), niente allocazioni o blocchi sul thread audio, mai sovrascrivere un file dell'utente, Remote chiuso senza conferma sul computer.
 Mai provati dal vivo: microfoni e palco veri, telefono via Wi-Fi, invio a un distributore.
+
+## 69. Karaoke a bassissima latenza, misura del ritardo e schermo sveglio (ramo `lavoro/bassa-latenza`)
+
+Nato da `1fbef485` (30.1). Ordine eseguito: 1, 4, 2, 3, 7, 6 (il passo 5 resta in sospeso finché non si misura con la Volt 476 vera se c'è almeno 1 ms da guadagnare).
+
+- **Buffer 16 e 32 (`af531aec`):** `BUFFERS` in `os-app/src/audio_cfg.rs` e `os-session/src/audio_cfg.rs` parte da 16; `buffer_choices(Output::buffers)` mostra 16 e 32 solo quando il dispositivo li accetta (`SettingsUi::buffers`). `"Low latency"` resta 128. `fit_buffer` e `capture::input_block` salgono al minimo del dispositivo invece di cadere sul default (spesso 512).
+- **Misura del ritardo (`f9c9a119`):** `os-session/src/delay_probe.rs` (riutilizzabile da Live), sweep logaritmico di 50 ms da -30 dBFS fino a -12 dBFS, controllo rumore ambiente prima di suonare, correlazione FFT con gestione polarità invertita ed echi tardivi, mediana di tre letture concordi entro 1 ms. `LiveVoice` zittisce il ritorno della voce mentre misura. Voce **Measure the delay** nel menu del microfono; la misura sostituisce la stima finché non cambiano scheda, uscita, microfono o buffer.
+- **Interruttore (`1126f204`):** voce con spunta **Super low latency** nel menu del microfono (chiave `karaoke_low_latency`). Porta il target da 128 a 32 campioni. Prova `delay_at_32_frames_with_autotune_is_under_4_8_ms` verde.
+- **Salita automatica (`879e5312`):** `LiveVoice` conta i buchi di `Reader::take` e gli `Xrun` di `capture.rs`, `voice_out.rs` e `device.rs`; `stage::Stage::watch_holes` coglie anche una crescita silenziosa di `Reader::margin`. Con tre buchi in 10 s sale da 32 a 64 e poi a 128 con un messaggio di una riga, senza tornare giù nella serata.
+- **Schermo sveglio (`44a85b57`):** `crates/os-app/src/keep_awake.rs` tiene svegli schermo e computer mentre Karaoke o Live sono aperti e rilascia appena si chiudono (`NSProcessInfo` su Mac con verifica `pmset -g assertions`, `SetThreadExecutionState` su Windows, portale `Inhibit` di `ashpd` su Linux).
+- **Resta da provare con hardware reale (col sì dell'owner):** misura con la Volt 476 a 64 e 32 campioni (cavo e Soundcore), canzone intera a 32 senza gracchiare, decisione sul passo 5.
