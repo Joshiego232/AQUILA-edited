@@ -325,6 +325,7 @@ mod vintage_skin;
 mod menu_layout;
 mod input_bindings;
 mod update;
+mod github_update;
 mod version;
 mod shortcuts;
 mod warp;

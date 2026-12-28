@@ -1937,3 +1937,13 @@ frequenza di quella. Se il dispositivo sparisce (`Playing::failed`) la voce torn
 `MixerTrack::pre_sends`: le destinazioni che ricevono la traccia prima di volume e pan (dopo effetti ed EQ). Una traccia spenta tace anche lì. Motore: `finish_mix_audio` mette da parte il suono prima
 del fader (`MixTrack::before`) solo se serve, `send_mix_audio` passa dall'uno all'altro sfumando (`Route::tap`), quindi si può cambiare mentre suona. Nel file: blocco `LMPF`, che le versioni di prima ignorano.
 Dove si spostano o si tolgono le `routes` vanno trattate anche le `pre_sends`. Scelta: tasto destro sulla manopola della mandata; arancione = pre.
+
+## 67. Installer per Windows e aggiornamenti a richiesta (ramo `lavoro/30-1`)
+
+**Installer:** `packaging/windows/aquila.iss` (Inno Setup 6) mette la stessa cartella dello .zip in `%LOCALAPPDATA%\Programs\AQUILA`, senza amministratore; `AppId` non va mai cambiato, è così che la versione
+nuova trova la vecchia. `packaging/windows/installer.sh` lo costruisce e lo prova sul computer di GitHub (installa, aggiorna, toglie) nel passo Package di `aquila-release.yml`: se la prova cade, cade il
+pacchetto. Nel Mac non si può provare. L'uscita ha un file in più, `AQUILA-<versione>-windows-x86_64-setup.exe`. L'installer di Lemon Studio (`tools/package/windows`, WiX) non è usato.
+
+**Aggiornamenti:** `github_update.rs` chiede `releases/latest` a GitHub, solo quando si preme Help > Check for updates o il pulsante Update; niente all'avvio, niente da solo, niente scaricato dal programma:
+apre nel browser il file giusto per il sistema (su Windows l'installer). Apre solo indirizzi di `github.com/ajdohaxhia/AQUILA/releases/`. Le due caselle degli aggiornamenti automatici, che non facevano niente,
+sono tolte. `github_answers` (`#[ignore]`) lo chiede davvero.

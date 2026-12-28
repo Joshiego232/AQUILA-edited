@@ -188,6 +188,8 @@ pub struct Updates {
     pub offer: Option<Found>,
     pub offer_due: bool,
     pub install: Option<Install>,
+    /// GitHub's answer, once somebody asked for it (`github_update`).
+    github: Option<mpsc::Receiver<Result<crate::github_update::Release, String>>>,
 }
 
 impl Updates {
@@ -394,6 +396,11 @@ impl crate::app::App {
             app.show_msg(Msg::new(Kind::Info, "Check for updates", spans(&[text]), &[Answer::Ok], Then::Nothing));
         };
         if !enabled() {
+            if self.updates.github.is_none() { self.updates.github = Some(crate::github_update::ask()); }
+            self.state.message = Some("Checking for updates".into());
+            return;
+        }
+        if CHANNEL.is_none() {
             return info(
                 self,
                 "This copy of AQUILA was built from its source code, so it doesn't update itself: update it with git pull, then cargo run -p os-app --release (see the README).",
@@ -416,9 +423,32 @@ impl crate::app::App {
         }
     }
 
+    /// Says what GitHub answered to whoever has `now`.
+    fn github_told(&mut self, told: Result<crate::github_update::Release, String>, now: &str) {
+        use crate::dialog::{Answer, Kind, Msg, Then};
+        let msg = match told {
+            Ok(release) if crate::github_update::newer(&release.version, now) => {
+                let found = Found { version: release.version, notes: release.notes, page: String::new(), staged: None };
+                let mut text = offer_text(&found);
+                text.pop();
+                text.push(("\n\nYour songs and settings stay as they are.".into(), false));
+                Msg { labels: vec!["Download", "Later"], ..Msg::new(Kind::Question, "Check for updates", text, &[Answer::Yes, Answer::No], Then::OpenUpdate(release.file)) }
+            }
+            Ok(_) => Msg::new(Kind::Info, "Check for updates", vec![(format!("You have the newest version of AQUILA, {now}."), false)], &[Answer::Ok], Then::Nothing),
+            Err(why) => Msg::new(Kind::Info, "Check for updates", vec![(format!("AQUILA could not check for updates: {why}"), false)], &[Answer::Ok], Then::Nothing),
+        };
+        self.show_msg(msg);
+    }
+
     /// The updater's answers, and the update offered once no dialog is in the way (and nothing is being recorded).
     pub(crate) fn update_tick(&mut self) {
         use crate::dialog::{spans, Answer, Kind, Msg, Then};
+        let told = self.updates.github.as_ref().map(|answer| answer.try_recv());
+        if let Some(told) = told.filter(|told| *told != Err(mpsc::TryRecvError::Empty)) {
+            self.updates.github = None;
+            self.state.message = None;
+            self.github_told(told.unwrap_or_else(|_| Err("GitHub's answer could not be read.".into())), VERSION);
+        }
         for e in self.updates.poll() {
             let asked = self.updates.asked || self.updates.install_when_staged;
             match e {
@@ -548,6 +578,29 @@ mod tests {
         let text: String = offer_text(&f).into_iter().map(|(s, _)| s).collect();
         assert!(text.contains("\u{2022} Change 8") && !text.contains("Change 9"), "{text}");
         assert!(text.contains("and 4 more"), "{text}");
+    }
+
+    /// Nobody is asked until somebody clicks, and then what GitHub says is told: a newer version with its file, else nothing to do.
+    #[test]
+    fn updates_are_looked_for_only_on_a_click() {
+        use crate::dialog::{Answer, Then};
+        let mut app = crate::app::App::new(None);
+        app.update_startup();
+        app.update_tick();
+        assert!(app.updates.github.is_none(), "not by itself");
+        app.act(crate::app::Action::Updates);
+        assert!(app.updates.github.is_some());
+        while app.updates.github.is_some() { app.update_tick(); std::thread::sleep(std::time::Duration::from_millis(2)); }
+        assert!(app.modal_open(), "in a test there is no network, and that is said");
+        let release = |version: &str| Ok(crate::github_update::Release { version: version.into(), notes: vec!["A thing".into()], file: "https://github.com/ajdohaxhia/AQUILA/releases/x".into() });
+        let mut asked = |version: &str| {
+            app.state.dialogs.clear();
+            app.github_told(release(version), "2026.12.29.1");
+            let Some(crate::dialog::Body::Msg(msg)) = app.state.dialogs.last().map(|modal| &modal.body) else { panic!("nothing said") };
+            (msg.then.clone(), msg.buttons.clone())
+        };
+        assert_eq!(asked("2026.12.30.1"), (Then::OpenUpdate("https://github.com/ajdohaxhia/AQUILA/releases/x".into()), vec![Answer::Yes, Answer::No]));
+        assert_eq!(asked("2026.12.29.1").0, Then::Nothing);
     }
 
     #[test]

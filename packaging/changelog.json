@@ -7,7 +7,9 @@
       "title": "AQUILA · a stage of your own",
       "changes": [
         "Karaoke gives your voice an output of its own: click the microphone, open Voice output and choose another device, or a pair of the same one such as 3 / 4. On a mixing desk the voice has one fader and the music another. If that device is pulled out, the voice goes with the music again.",
-        "A send can be taken before the fader: right-click its knob in the Mixer and choose Pre-fader send. A singer keeps the same level in the headphones whatever you do with the mix. The knob turns orange; a track that is muted is silent there too."
+        "A send can be taken before the fader: right-click its knob in the Mixer and choose Pre-fader send. A singer keeps the same level in the headphones whatever you do with the mix. The knob turns orange; a track that is muted is silent there too.",
+        "Windows has an installer: one file, no administrator needed, a Start menu entry and, if you like, a desktop icon. A newer one updates the AQUILA that is there, and it can be removed like any program; your songs and settings stay. The .zip is still there for those who want no installing.",
+        "Check for updates asks GitHub whether there is a newer AQUILA, tells you what is new and opens the download for your system. It asks only when you click it in the Help menu, never by itself."
       ]
     },
     {

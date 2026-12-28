@@ -1213,12 +1213,7 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
                     choices.iter().map(|pref| Check(pref.label, pref.default)).collect()));
             }
             if crate::workspace_visibility::shown(crate::updates::SETTINGS_VISIBILITY) {
-                use crate::prefs::{AUTO_CHECK_UPDATES, AUTO_DOWNLOAD_UPDATES};
-                groups.insert(1, gf("Updates", true, vec![
-                    Row::ProgramUpdate,
-                    Check(AUTO_CHECK_UPDATES.label, AUTO_CHECK_UPDATES.default),
-                    Check(AUTO_DOWNLOAD_UPDATES.label, AUTO_DOWNLOAD_UPDATES.default),
-                ]));
+                groups.insert(1, gf("Updates", true, vec![Row::ProgramUpdate]));
             }
             groups
         }

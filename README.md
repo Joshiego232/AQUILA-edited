@@ -37,7 +37,7 @@ Ready-made builds for every platform are on the [releases page](https://github.c
 
 | Platform | File |
 | --- | --- |
-| Windows 10/11, x86-64 | `AQUILA-<version>-windows-x86_64.zip` |
+| Windows 10/11, x86-64 | `AQUILA-<version>-windows-x86_64-setup.exe` to install, or the `.zip` without installing |
 | macOS, Apple silicon | `AQUILA-<version>-macos-arm64.zip` |
 | macOS, Intel | `AQUILA-<version>-macos-x86_64.zip` |
 | Linux, x86-64 | `AQUILA-<version>-linux-x86_64.tar.gz` |

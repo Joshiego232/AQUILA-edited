@@ -78,6 +78,8 @@ fn a_singer_is_heard_note_by_note_and_breath_by_breath() {
 
 #[test]
 fn an_empty_song_asks_for_one_and_escape_leaves() {
+    // The stage takes and gives back the one microphone that other tests listen to.
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, mut canvas) = studio();
     app.act(Action::Stage(Act::Open));
     app.paint(&mut canvas, None);
@@ -94,6 +96,8 @@ fn an_empty_song_asks_for_one_and_escape_leaves() {
 /// is there to choose is about the voice. A take is as long as its singer wants.
 #[test]
 fn somebody_sings_without_a_song() {
+    // The stage takes and gives back the one microphone that other tests listen to.
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
     let (mut app, mut canvas) = studio();
     app.act(Action::Stage(Act::Open));
     app.paint(&mut canvas, None);
@@ -146,6 +150,8 @@ fn somebody_sings_without_a_song() {
 /// With no song to hear, a loudspeaker plays the voice, with care; over the air it would come too late.
 #[test]
 fn alone_one_hears_oneself() {
+    // The stage takes and gives back the one microphone that other tests listen to.
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
     let ears_on = |output: &str, before: u8| {
         let (mut app, _) = studio();
         app.act(Action::Stage(Act::Open));
@@ -161,6 +167,8 @@ fn alone_one_hears_oneself() {
 /// unseen: an empty screen for as long as the singer was being taken out.
 #[test]
 fn what_the_program_asks_is_seen_on_the_stage() {
+    // The stage takes and gives back the one microphone that other tests listen to.
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
     use crate::dialog::{Answer, DHit, Kind, Msg, Then, spans};
     let (mut app, mut canvas) = studio();
     app.act(Action::Stage(Act::Open));

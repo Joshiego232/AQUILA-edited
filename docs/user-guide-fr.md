@@ -183,7 +183,7 @@ Related: Find the next troubleshooting check | Keyboard and mouse shortcuts
 ### Install and open AQUILA
 <!-- article-id: Install and open AQUILA -->
 Keywords: download install Windows macOS Apple silicon Intel Linux update .lmn .mls first launch zip SmartScreen Open Anyway checksum
-Get the archive for your operating system and processor from the AQUILA releases page, https://github.com/ajdohaxhia/AQUILA/releases, and extract all of it before you open the app. On Windows, open **AQUILA.exe** in the extracted folder. On macOS, choose Apple silicon or Intel, then move AQUILA to a writable Applications folder. On Linux x86-64, see **Install AQUILA on a Linux desktop**.
+Get the archive for your operating system and processor from the AQUILA releases page, https://github.com/ajdohaxhia/AQUILA/releases, and extract all of it before you open the app. On Windows, the easy way is the installer, **AQUILA-<version>-windows-x86_64-setup.exe**: it needs no administrator and puts AQUILA in the Start menu. Without installing, open **AQUILA.exe** in the extracted folder. On macOS, choose Apple silicon or Intel, then move AQUILA to a writable Applications folder. On Linux x86-64, see **Install AQUILA on a Linux desktop**.
 The builds are not code-signed. If Windows SmartScreen warns, choose **More info > Run anyway**. On macOS, open AQUILA once, then choose **Open Anyway** in System Settings > Privacy & Security. Compare the download with **SHA256SUMS.txt** on the releases page if you want to check it.
 1. Start AQUILA and open Options > Audio settings. Pick your interface or built-in output.
 2. Un nouveau morceau est vide et demande comment vous voulez commencer. Choisissez une des cartes, déposez-y une boucle, ou choisissez **None of these** pour la Playlist vide. File > New from template propose des espaces prêts ; **Lemon Starter** est celui fourni.
@@ -3424,9 +3424,9 @@ Sous **Conseils et avertissements**, utilisation **Manage messages** pour ramene
 ### Get a newer version of AQUILA
 <!-- article-id: Get a newer version of AQUILA -->
 Keywords: check download updates automatic update new version releases manual latest replace upgrade
-AQUILA does not check for, download or install new versions by itself, and it contacts no update server. Click **Update** in the toolbar to open the releases page in your browser, then compare the newest version with your own under **Help > About**.
+AQUILA never looks for new versions by itself. Choose **Help > Check for updates**, or click **Update** in the toolbar: it asks GitHub for the newest version and tells you what is new. **Download** opens the file for your system in your browser; AQUILA itself downloads and installs nothing.
 
-To move to a newer version, save your work and close AQUILA. Extract the new archive and replace the old application with it. Projects, settings, presets and sound libraries are in other folders and stay in place. Keep the old application until your projects open in the new one. Hide the button under **Settings > Visibility > Toolbar extras > Update button**.
+On Windows, close AQUILA and run the new installer: it replaces the version that is there. With an archive, save your work, close AQUILA, extract the new archive and replace the old application with it. Projects, settings, presets and sound libraries are in other folders and stay in place. Keep the old application until your projects open in the new one. Hide the button under **Settings > Visibility > Toolbar extras > Update button**.
 Related: Install and open AQUILA | Report a problem and check for updates
 
 ### Démarrage général et par défaut de l'éditeur
@@ -3938,7 +3938,7 @@ Les éditeurs de hauteur et de timing de la Playlist offrent des contrôles Undo
 <!-- article-id: Report a problem and check for updates -->
 Keywords: report bug build update troubleshooting support GitHub issue diagnostics
 Click **Report a bug** in the toolbar. It opens a new issue on AQUILA's GitHub page in your browser, with your build, operating system and audio settings filled in. Add the exact steps, the expected result and the actual result, and review the text: nothing is sent until you submit the issue. A small project or screenshot helps when it can be shared safely. **Help > About > Copy build and system details** copies the same facts for a message elsewhere.
-**Help > About** shows the installed build. AQUILA does not look for updates by itself. Click **Update** in the toolbar to open the releases page.
+**Help > About** shows the installed build. AQUILA does not look for updates by itself: choose **Help > Check for updates** when you want to know.
 
 For a crash or an audio dropout, choose **Help > Diagnostics** to save a report with your build, setup and recent messages. It opens so that you can read it before you attach it.
 Related: Get a newer version of AQUILA | Diagnose missing sound, files and plugins

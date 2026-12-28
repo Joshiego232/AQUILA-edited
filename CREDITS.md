@@ -179,4 +179,6 @@ AQUILA's six synthesized instruments follow published work too, and hold no code
 
 Every library compiled into AQUILA is in the [third-party notices](THIRD-PARTY-NOTICES.txt) with its license.
 
+The Windows installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php) by Jordan Russell and Martijn Laan.
+
 The vocal chains are AQUILA's own settings for a style, levelled by measurement. The singers' names only help the search: no artist has approved them or taken part.
