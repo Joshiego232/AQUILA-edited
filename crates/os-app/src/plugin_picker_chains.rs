@@ -399,6 +399,13 @@ pub(crate) fn place_effect(app: &mut App, track: u16, effect: &str, label: &str,
     insert_many(app, &[Chain { name: label.into(), group: 0, stages: vec![stage], favorite: false, words: "" }], &[(track, None)], false)
 }
 
+/// Use the same slot checks and single undo step as choosing a factory chain.
+pub(crate) fn append_sets(app: &mut App, track: u16, name: &str, sets: Vec<vocals::Set>) -> Result<(), String> {
+    let stages = sets.into_iter().map(Stage::from).collect();
+    let chain = Chain { name: name.into(), group: 1, stages, favorite: false, words: "" };
+    insert(app, &[chain], track, None)
+}
+
 /// Dresses an insert anew: what it has goes, and these steps come in its place, the tuner with `key` for its knobs.
 pub(crate) fn wear(app: &mut App, insert: u16, name: &str, steps: &[vocals::Step], key: &[(&str, f64)]) -> Result<(), String> {
     let stages = steps.iter().map(|step| {

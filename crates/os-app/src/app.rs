@@ -2147,6 +2147,7 @@ pub struct App {
     pub(crate) after_take: Option<(String, crate::dialog::Next)>,
     pub(crate) input_monitor: crate::input_monitor::Runtime,
     /// AQUILA Memory's open microphone stream while it is on (`crate::memory`).
+    pub(crate) vocal_render_job: Option<crate::vocal_render::Job>,
     pub(crate) memory_mic: crate::memory::MemoryMic,
     /// The microphone goes straight to the output (`crate::stage`).
     pub(crate) on_stage: bool,
@@ -2610,6 +2611,7 @@ impl App {
             audio_rec: None,
             after_take: None,
             input_monitor: crate::input_monitor::Runtime::default(),
+            vocal_render_job: None,
             memory_mic: crate::memory::MemoryMic::default(),
             on_stage: false,
             track_rec: None,
@@ -4089,7 +4091,7 @@ impl App {
         self.state.sample_drop.clear();self.state.playlist_motion.borrow_mut().clear();
         self.import_report=Default::default();
         crate::vocal::audition::stop(self);self.vocal_audition=Default::default();self.vocal_audio=None;
-        self.vocal_job=None;self.state.playlist.vocal=Default::default();
+        self.vocal_render_job=None;self.state.vocal_studio=Default::default();self.vocal_job=None;self.state.playlist.vocal=Default::default();
         self.state.playlist.warp=None;self.state.playlist.warp_loading=None;
         self.midi_release_all();
         self.state.midi_activity = Default::default();
@@ -6480,6 +6482,8 @@ impl App {
         crate::tips::tick(self);
         crate::collaboration::tick(self);
         crate::release::tick(self);
+        crate::vocal_comp::tick(self);
+        crate::vocal_studio::tick(self);
         // Note properties close when the piano roll shows another pattern (spec: ui/piano-note-properties.md §1).
         if crate::note_props::follow(&mut self.state) {
             self.invalidate();

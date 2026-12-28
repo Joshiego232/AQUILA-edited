@@ -4133,7 +4133,7 @@ fn snapshot_unique(s: &mut State) {
 }
 
 /// One undo step named `name` for an edit that changes the playlist and adds a channel at the end of the rack.
-fn snapshot_new_channel(s: &mut State, name: &'static str) {
+pub(crate) fn snapshot_new_channel(s: &mut State, name: &'static str) {
     arr_mut(s);
     let rack = crate::history::Snap::Rack(Box::new(crate::history::RackSide::now(s, s.project.channels.len())));
     let owners = crate::history::Snap::ClipFxOwners(s.project.clip_fx_channels.clone());
@@ -4141,7 +4141,7 @@ fn snapshot_new_channel(s: &mut State, name: &'static str) {
 }
 
 /// A new channel at the end of the rack: `ch` under the next free index. Returns its index.
-fn push_channel(s: &mut State, mut ch: Channel) -> u16 {
+pub(crate) fn push_channel(s: &mut State, mut ch: Channel) -> u16 {
     let index = s.project.channels.iter().map(|c| c.index + 1).max().unwrap_or(0);
     ch.id = os_model::Id::NONE;
     ch.index = index;
