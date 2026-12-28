@@ -1288,7 +1288,8 @@ main_gui_scaling = 200%
             // Legacy profiles retain the brightness fallback and the retired tick-alignment flag.
             // The ASIO callback check shows with an ASIO driver chosen (`views::settings` tests it).
             // Synthwave shows with the 3036 theme only.
-            if ![BRIGHT_PLAYLIST_CLIPS.key, ALIGN_TICK_LENGTHS.key].contains(&c.key)
+            // The updater of Lemon Studio's builds, which AQUILA is not, has two of its own.
+            if ![BRIGHT_PLAYLIST_CLIPS.key, ALIGN_TICK_LENGTHS.key, AUTO_CHECK_UPDATES.key, AUTO_DOWNLOAD_UPDATES.key].contains(&c.key)
                 && c.key != ASIO_CALLBACK_MIX.key
                 && c.key != SYNTHWAVE.key
             {
@@ -1447,12 +1448,11 @@ main_gui_scaling = 200%
         let r = hit_rect(&app, &key);
         click(&mut app, &mut c, r);
         assert!(check(&TEST_CHECK));
-        // The update checks above it are real settings (`crate::update`), not greyed out.
+        // Nothing looks for updates by itself, so there is nothing to switch: only the button (`crate::github_update`).
         app.state.settings.folded.insert("Updates");
         app.paint(&mut c, None);
-        let download = AUTO_DOWNLOAD_UPDATES.label;
-        assert!(app.hits.iter().any(|h| h.action == Action::Settings(SAct::Check(download))));
-        assert!(!app.hits.iter().any(|h| h.action == Action::Placeholder(download)));
+        assert!(app.hits.iter().any(|h| h.action == Action::Updates));
+        assert!(![AUTO_CHECK_UPDATES.label, AUTO_DOWNLOAD_UPDATES.label].iter().any(|l| app.hits.iter().any(|h| h.action == Action::Settings(SAct::Check(l)))));
         // Nothing about usage data.
         assert!(!app.hits.iter().any(|h| matches!(h.action, Action::Placeholder(l) if l.contains("usage"))));
     }

@@ -59,8 +59,12 @@ pub struct Monitor {
     baseline: AtomicU64,
     pub ring: Ring,
     read: Mutex<Read>,
+    /// How often it was started, stopped or taken over by another engine: there is one for the whole program, and who listens can
+    /// tell that another had it.
+    turns: AtomicU64,
 }
 impl Monitor {
+    pub fn turns(&self) -> u64 { self.turns.load(Ordering::Acquire) }
     pub fn new() -> Self {
         Self {
             audible:AtomicBool::new(true),
@@ -75,6 +79,7 @@ impl Monitor {
             baseline: AtomicU64::new(0),
             ring: Ring::new(1 << 16),
             read: Mutex::new(Read::default()),
+            turns: AtomicU64::new(0),
         }
     }
     pub fn on(&self) -> bool {
@@ -86,6 +91,7 @@ impl Monitor {
     }
 
     pub fn start(&self, track: u16, input: &Input) {
+        self.turns.fetch_add(1, Ordering::AcqRel);
         self.on.store(false, Ordering::Release);
         // The UI can wait; neither audio callback nor engine waits for this lock.
         let mut read = self.read.lock().unwrap_or_else(|e| e.into_inner());
@@ -99,6 +105,7 @@ impl Monitor {
         self.on.store(true, Ordering::Release);
     }
     pub fn stop(&self) {
+        self.turns.fetch_add(1, Ordering::AcqRel);
         self.on.store(false, Ordering::Release);
     }
     pub fn push(&self, asio: bool, rate: u32, frames: usize, at: impl Fn(usize, usize) -> f32) {
@@ -144,7 +151,7 @@ impl Monitor {
                 ..Read::default()
             };
         }
-        if handover {r.soften(output_rate);}
+        if handover {self.turns.fetch_add(1, Ordering::AcqRel);r.soften(output_rate);}
         r.owner=Some(owner);
         // A new playback session takes monitoring from the idle/live engine. Discard
         // input accumulated during session construction once, rather than carrying

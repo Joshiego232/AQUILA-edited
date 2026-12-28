@@ -3464,6 +3464,9 @@ impl App {
             Then::ExtractMidiDownload(i) => { if reply == Reply::Button(Answer::Yes) { crate::midi_extraction::start(self, i, true); } }
             Then::ExtractMidiCancel => crate::midi_extraction::cancel(self),
             Then::RecoverProject(path, revision) => self.recover_project(path, revision, reply == Reply::Button(Answer::Yes)),
+            Then::OpenUpdate(address) => {
+                if reply == Reply::Button(Answer::Yes) && let Err(error) = crate::links::open_url(&address) { self.state.message = Some(error); }
+            }
             Then::UpdateConnectionHelp => match reply {
                 Reply::Button(Answer::Yes) => {
                     self.request_program_update();
@@ -15549,9 +15552,7 @@ impl App {
             } else if let Some(help) = crate::updates::connection_help() {
                 self.show_msg(help);
             } else {
-                crate::updates::request();
-                let message = match crate::links::open_url(crate::updates::RELEASES) { Ok(()) => crate::updates::display().1, Err(error) => error };
-                self.state.message = Some(message); self.invalidate();
+                self.check_updates_now(); self.invalidate();
             }
             return;
         }

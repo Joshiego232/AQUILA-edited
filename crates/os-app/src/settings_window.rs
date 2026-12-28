@@ -216,12 +216,11 @@ mod tests {
         let r = hit_rect(&app, &key);
         click(&mut app, &mut c, r);
         assert!(check(&TEST_CHECK));
-        // The update checks above it are real settings (`crate::update`), not greyed out.
+        // Nothing looks for updates by itself, so there is nothing to switch: only the button (`crate::github_update`).
         app.state.settings.folded.retain(|g| *g != "Updates");
         app.paint(&mut c, None);
-        let download = AUTO_DOWNLOAD_UPDATES.label;
-        assert!(app.hits.iter().any(|h| h.action == Action::Settings(SAct::Check(download))));
-        assert!(!app.hits.iter().any(|h| h.action == Action::Placeholder(download)));
+        assert!(app.hits.iter().any(|h| h.action == Action::Updates));
+        assert!(![AUTO_CHECK_UPDATES.label, AUTO_DOWNLOAD_UPDATES.label].iter().any(|l| app.hits.iter().any(|h| h.action == Action::Settings(SAct::Check(l)))));
         // Nothing about usage data.
         assert!(!app.hits.iter().any(|h| matches!(h.action, Action::Placeholder(l) if l.contains("usage"))));
     }

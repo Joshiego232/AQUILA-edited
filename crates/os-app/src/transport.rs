@@ -6378,7 +6378,10 @@ pub(crate) mod tests {
         for rate in [44100, 48000, 96000] {
             for (ppq, tempo) in [(96, 140.), (24, 90.)] {
                 for block in [64, 128, 192, 256, 384, 512, 1024, 2048] {
+                    // Some other test may take the one monitor away: then nothing was measured, and it is done again.
+                    let error = (0..200).find_map(|_| {
                     m.start(1, &crate::capture::Input { device: "Synthetic".into(), asio: true, first: 0, stereo: true });
+                    let turn = m.turns();
                     let mut p = Project::default();
                     p.ppq = ppq; p.tempo = Some(tempo);
                     p.mixer = (0..2).map(os_model::MixerTrack::new).collect();
@@ -6406,7 +6409,10 @@ pub(crate) mod tests {
                             }
                         }
                     }
+                    let left_alone = m.turns() == turn;
                     m.stop();
+                    left_alone.then_some(error)
+                    }).expect("the monitor was never left alone");
                     assert!(error < 0.00000003, "{rate} Hz, {ppq} PPQ, {block} frames: continuity error {error}");
                 }
             }

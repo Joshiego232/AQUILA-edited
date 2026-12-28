@@ -219,6 +219,7 @@ jobs:
               cp target/i686-pc-windows-msvc/release/lemonstudio-bridge32.exe "stage/$name/"
               if [ -d packs ]; then cp -R packs "stage/$name/Plugins"; fi
               (cd stage && 7z a -tzip -r "../dist/$name.zip" "$name" >/dev/null)
+              bash packaging/windows/installer.sh "$VERSION" "stage/$name" dist
               ;;
             Linux)
               cp target/release/lemonstudio "stage/$name/aquila"
@@ -326,12 +327,14 @@ jobs:
             cat new.md
             echo "| Platform | File |"
             echo "|---|---|"
+            setup=$(cd dist && ls | grep -- "-setup\.exe$" || true)
+            [[ -z "$setup" ]] || echo "| windows-x86_64, installer | $setup |"
             for p in windows-x86_64 linux-x86_64 macos-arm64 macos-x86_64; do
               f=$(cd dist && ls | grep -- "-$p\." || true)
               echo "| $p | ${f:-not in the release} |"
             done
             echo
-            echo "The files are not signed. On macOS, open AQUILA once, then choose Open Anyway in System Settings > Privacy & Security. On Windows, choose More info > Run anyway."
+            echo "The files are not signed. On macOS, open AQUILA once, then choose Open Anyway in System Settings > Privacy & Security. On Windows, the -setup.exe installs AQUILA and the .zip needs no installing; if Windows warns, choose More info > Run anyway."
           } >notes.md
           cat notes.md
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then

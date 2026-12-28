@@ -60,6 +60,8 @@ pub enum Then {
     LoopStarterPersonalFolder,
     RecoverProject(PathBuf, String),
     UpdateConnectionHelp,
+    /// Opens this address: the file of a newer AQUILA.
+    OpenUpdate(String),
     InputBindings(bool),
     SplitPattern(u16),
     MidiControllerPreset(String, bool),
