@@ -987,6 +987,7 @@ impl Plugins {
             }
         }
         drop(p);
+        warm_up(&made.plugin, &a.desc, self.rate, false);
         Ok((made, a.desc.name))
     }
 
@@ -1102,6 +1103,7 @@ impl Plugins {
         let mut p = made.plugin.lock().map_err(|_| "plugin busy")?;
         self.start(&mut *p, &a.desc.name, state)?;
         drop(p);
+        warm_up(&made.plugin, &a.desc, self.rate, true);
         Ok((made, a.desc.name))
     }
 
@@ -1649,6 +1651,42 @@ impl Drop for Hosted {
     fn drop(&mut self) {
         let plugin = self.plugin.clone();
         let _ = RETIRED.try_with(|r| r.borrow_mut().0.push((plugin, self.made)));
+    }
+}
+
+/// How long the program waits for a plugin's first blocks; one that takes longer goes on with them by itself, and the
+/// engine finds it busy.
+const WARMS_UP: Duration = Duration::from_secs(2);
+
+/// Has a new instance out of a file process a few silent blocks before an engine plays it. Some fill their tables, start
+/// their threads or read their sounds when they are first processed (Six Sines: 0.3 to 0.9 s): in the engine every
+/// channel would be silent for as long. The program's own are quick, and start as they always did.
+fn warm_up(plugin: &SharedPlugin, desc: &Descriptor, rate: u32, effect: bool) {
+    const FRAMES: usize = 256;
+    if crate::project_plugins::is_builtin(desc) {
+        return;
+    }
+    let (plugin, (done, warm)) = (plugin.clone(), std::sync::mpsc::channel());
+    let run = move || {
+        let _audio = os_engine::parallel::AudioScope::enter();
+        if let Ok(mut p) = plugin.lock() {
+            for block in 0..4u32 {
+                let (mut l, mut r) = ([0f32; FRAMES], [0f32; FRAMES]);
+                if effect {
+                    p.process_fx(rate, &mut l, &mut r);
+                } else {
+                    let frame = u64::from(block) * FRAMES as u64;
+                    os_engine::Instrument::transport(&mut *p, &os_engine::TransportInfo {
+                        playing: false, tempo: 120.0, frame, beats: 0.0, bar_start: 0.0, bar: 0, numerator: 4, denominator: 4, looping: None,
+                    });
+                    os_engine::Instrument::process(&mut *p, rate, &mut l, &mut r);
+                }
+            }
+        }
+        let _ = done.send(());
+    };
+    if std::thread::Builder::new().name("plugin warm-up".into()).spawn(run).is_ok() {
+        let _ = warm.recv_timeout(WARMS_UP);
     }
 }
 

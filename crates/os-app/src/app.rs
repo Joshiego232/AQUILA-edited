@@ -4367,6 +4367,10 @@ impl App {
                 self.state.message = Some(msg);
                 self.invalidate();
             }
+        } else if let Some(text) = pending.and_then(|(_, index)| self.slow_to_load(index)).filter(|t| self.state.message.as_deref() != Some(t.as_str())) {
+            // The window stands still while a plugin out of a file is made: it says so first, and makes it on the next tick.
+            self.state.message = Some(text);
+            self.invalidate();
         } else if let Some((row, index)) = pending {
             self.state.session.pending_plugin = None;
             match self.state.session.plugins.create(row, index) {
@@ -6312,6 +6316,12 @@ impl App {
         return crate::plugin_window::busy();
         #[cfg(not(target_os = "linux"))]
         false
+    }
+
+    /// What the hint bar says while generator `index` loads, if it comes out of a file: that takes up to seconds.
+    fn slow_to_load(&self, index: usize) -> Option<String> {
+        let desc = &self.state.session.plugins.available.get(index)?.desc;
+        (!crate::project_plugins::is_builtin(desc)).then(|| format!("Loading {}...", desc.name))
     }
 
     /// General ▸ Miscellaneous checks that follow a change, on every tick and before a frame: "Select first channel with

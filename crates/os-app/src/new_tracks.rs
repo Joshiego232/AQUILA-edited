@@ -395,6 +395,55 @@ mod tests {
     use super::*;
     use os_ui::Canvas;
 
+    /// A song that was just made sounds as soon as it has an instrument, whichever way that came in. While its window is
+    /// open every turn of the program asks whether the engine has the song: it is built once, not on every turn.
+    #[test]
+    fn a_new_song_sounds_as_soon_as_it_has_an_instrument() {
+        use std::time::{Duration, Instant};
+        type Way = fn(&mut App, usize);
+        let card: Way = |a, i| drop(crate::playlist_tracks::insert_with_pattern(a, i, 0));
+        let menu: Way = |a, i| drop(crate::plugin_menu::add_generator(a, i, None));
+        let attached: Way = |a, i| drop(crate::attached_mixer::add_instrument(a, i));
+        let bare = || {
+            let (mut app, _) = studio();
+            app.act(Action::NewTrackNone);
+            app
+        };
+        let classic = || {
+            let mut app = App::new(None);
+            app.plugins = crate::plugins::Plugins::builtins();
+            app.empty_project();
+            app
+        };
+        // One program after another: each is large.
+        for (at, way) in [card, menu, attached, menu].into_iter().enumerate() {
+            let mut app = if at < 3 { bare() } else { classic() };
+            let index = app.plugins.available.iter().position(|p| p.desc.name == "ML Analog").unwrap();
+            way(&mut app, index);
+            app.tick();
+            let row = app.state.selected_channel;
+            app.sync_live();
+            app.transport.note_on(row, 60, 100);
+            let (start, mut peak) = (Instant::now(), 0f32);
+            while peak < 0.01 && start.elapsed() < Duration::from_secs(10) {
+                app.sync_live();
+                app.tick();
+                std::thread::sleep(Duration::from_millis(4));
+                peak = app.transport.peaks().0;
+            }
+            assert!(peak >= 0.01, "way {at}: silent");
+            let built = app.transport.engines_rebuilt();
+            for _ in 0..50 {
+                app.sync_live();
+                app.tick();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let more = app.transport.engines_rebuilt() - built;
+            assert!(more <= 2, "way {at}: {more} engines in 50 turns");
+            app.transport.note_off(row, 60);
+        }
+    }
+
     fn studio() -> (App, Canvas) {
         let mut app = App::new(None);
         crate::prefs::set_check(&crate::dock::ONE_WINDOW, true);

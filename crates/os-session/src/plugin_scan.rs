@@ -22,12 +22,28 @@ pub const ARG: &str = "--scan-plugin";
 const TAG: &str = "OSSCAN ";
 /// A scanner still running after this is ended (status `timed out`).
 const TIMEOUT: Duration = Duration::from_secs(60);
-/// Scanners running at the same time.
-pub const WORKERS: usize = 4;
+/// Scanners running at the same time: on half of the processor's cores, so that a scan leaves room to play.
+fn workers(cores: usize) -> usize {
+    (cores / 2).clamp(1, 4)
+}
+
+/// The scanner gives way to the program: loading a folder of plugins is work for minutes, while somebody plays.
+fn give_way() {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS};
+        SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+    }
+    #[cfg(unix)]
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+    }
+}
 
 /// The scanner process: loads one plugin file, prints its plugin list as one `OSSCAN <json>` line and ends at once,
 /// without unloading the plugin (its clean-up code never runs).
 pub fn child_main(args: &[String]) -> ! {
+    give_way();
     #[cfg(windows)]
     unsafe {
         use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
@@ -234,6 +250,7 @@ pub fn start(prefs: &db::Prefs, old: Cache, mode: Mode) -> Sweep {
     let mut dirs = db::search_dirs(prefs);
     let rescan_errors = prefs.rescan_errors;
     let mut native = crate::plugins::native_files();
+    let scanners = workers(std::thread::available_parallelism().map_or(1, usize::from));
     // Tests never search the machine's own plugin folders, only the folders a test added.
     if cfg!(any(test, feature = "test-util")) {
         dirs.retain(|d| d.kind == db::DirKind::Added);
@@ -250,7 +267,7 @@ pub fn start(prefs: &db::Prefs, old: Cache, mode: Mode) -> Sweep {
                 os_host::wake();
             };
             let old = forget_now_loadable(old);
-            let cache = db::sweep(&found, &old, mode, rescan_errors, WORKERS, &scan_file, &progress);
+            let cache = db::sweep(&found, &old, mode, rescan_errors, scanners, &scan_file, &progress);
             let _ = tx.send(Msg::Done(cache));
             os_host::wake();
         })
@@ -261,6 +278,12 @@ pub fn start(prefs: &db::Prefs, old: Cache, mode: Mode) -> Sweep {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A scan leaves at least half of the processor to who is playing.
+    #[test]
+    fn a_scan_leaves_room_to_play() {
+        assert_eq!([1, 2, 4, 6, 8, 32].map(workers), [1, 1, 2, 3, 4, 4]);
+    }
 
     #[test]
     fn scanner_ignores_long_unterminated_log_lines_and_bounds_its_reply() {
@@ -295,7 +318,7 @@ mod tests {
         for _ in 0..2 {
             let found = db::discover(&dirs, Vec::new());
             let scan = |path: &Path, format| scan_with_program(&exe, path, format);
-            list.cache = db::sweep(&found, &list.cache, Mode::All, false, WORKERS, &scan, &|_, _, _| {});
+            list.cache = db::sweep(&found, &list.cache, Mode::All, false, 4, &scan, &|_, _, _| {});
             assert_eq!(list.cache.files.len(), found.len());
             assert!(list.cache.files.iter().any(|f| f.status == Status::Ok && f.format == "vst3"));
             eprintln!("Full scan: {} entries, {} errors", list.cache.files.len(), list.cache.files.iter().filter(|f| f.status.failed()).count());

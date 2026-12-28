@@ -85,6 +85,9 @@ fn preview_output_gain(project:&Project)->f32 {
 /// State the UI reads every frame.
 #[derive(Default)]
 pub struct Shared {
+    /// Engines built in place of a running one.
+    #[cfg(test)]
+    rebuilt: AtomicU64,
     automation_writing: Mutex<Vec<(os_model::target::Target,f64)>>,
     preview_active: AtomicBool,
     preview_level: PreviewLevel,
@@ -1313,6 +1316,12 @@ impl Transport {
         })
     }
 
+    /// How often a running engine was replaced: a song that nobody changes keeps the one it has.
+    #[cfg(test)]
+    pub(crate) fn engines_rebuilt(&self) -> u64 {
+        self.shared.rebuilt.load(Ordering::Relaxed)
+    }
+
     /// Peaks of the last playback block (L, R).
     pub fn peaks(&self) -> (f32, f32) {
         (
@@ -1834,6 +1843,7 @@ impl Feeder {
             return;
         }
         let t0 = Instant::now();
+        let _ = Engine::take_waited();
         // Fix this pass's work before rendering. A slow plugin must not keep the
         // engine locked forever while the callback consumes the queue behind us.
         let frame_limit = want.saturating_sub(self.queue.queued()) / 2;
@@ -1914,7 +1924,8 @@ impl Feeder {
             if !self.live && !in_callback {
                 self.render_reserve.observe(self.rate, frames, elapsed, limit);
             }
-            self.busy += elapsed;
+            // The load is the processor's work: a plugin that its own window keeps busy is waited for, not worked on.
+            self.busy += elapsed.saturating_sub(Engine::take_waited());
             self.rendered += frames;
             if self.rendered >= u64::from(self.rate / 4) {
                 let load = self.busy.as_secs_f64() * f64::from(self.rate) / self.rendered as f64;
@@ -2552,6 +2563,8 @@ fn audio_thread(rx: Receiver<Cmd>, shared: Arc<Shared>, latest: Arc<Mutex<Pendin
     let debug = std::env::var_os("OS_DEBUG").is_some();
     let mut logged = Instant::now();
     let swap = |s: &mut Session, library: &mut SampleLibrary, from: Option<u16>| {
+        #[cfg(test)]
+        shared.rebuilt.fetch_add(1, Ordering::Relaxed);
         // Build outside the lock, then swap at the playing position.
         let mut e = engine(&s.project, library, s.rate, s.mode, &inst, true);
         if matches!(s.feed, SessionFeed::Callback(_)) {
@@ -5033,6 +5046,36 @@ pub(crate) mod tests {
         let written = feeder.queue.written.load(Ordering::Relaxed);
         feeder.fill(128);
         assert!(feeder.queue.written.load(Ordering::Relaxed) > written, "next pass resumes processing");
+    }
+
+    /// A plugin that is busy with its own window is waited for as long as the queue allows. That is no load: the meter
+    /// went past 100 % while the processor had nothing to do.
+    #[test]
+    fn waiting_for_a_busy_plugin_is_no_load() {
+        struct Quiet;
+        impl os_engine::Instrument for Quiet {
+            fn note_on(&mut self, _: u32, _: u8, _: f32) {}
+            fn note_off(&mut self, _: u32, _: u8) {}
+            fn process(&mut self, _: u32, _: &mut [f32], _: &mut [f32]) {}
+        }
+        let (mut e, _) = looping_engine();
+        let quiet: SharedInstrument = Arc::new(Mutex::new(Quiet));
+        e.set_instrument(0, quiet.clone());
+        let (mut r, _, shared) = renderer(e);
+        let mut feeder = r.inline.take().unwrap();
+        feeder.meters = true;
+        let _held = quiet.lock().unwrap();
+        let (started, mut waited) = (Instant::now(), Duration::ZERO);
+        let mut out = vec![0f32; 2 * 512];
+        while shared.load.load(Ordering::Relaxed) == 0 && started.elapsed() < Duration::from_secs(20) {
+            let t = Instant::now();
+            feeder.fill(512);
+            waited += t.elapsed();
+            while feeder.queue.pop(&mut out, &mut []) > 0 {}
+        }
+        let load = f32::from_bits(shared.load.load(Ordering::Relaxed));
+        assert!(waited > Duration::from_millis(50), "it was waited for: {waited:?}");
+        assert!(load > 0.0 && load < 0.5, "{load}");
     }
 
     #[test]

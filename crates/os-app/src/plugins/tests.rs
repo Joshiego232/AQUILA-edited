@@ -1445,6 +1445,60 @@ fn vst3_plugins_save_and_reopen() {
     assert_eq!(crate::edit::mixer::slot_name(&b.state.session, 3, 2).as_deref(), Some("Lemon Parametric EQ"));
 }
 
+/// A plugin out of a file does what it puts off to its first block before an engine plays it, on a thread named an audio
+/// thread; one of the program's own starts as it always did.
+#[test]
+fn a_plugin_out_of_a_file_processes_before_it_is_played() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    struct Counts(os_host::Descriptor, Arc<AtomicU32>);
+    impl os_engine::Instrument for Counts {
+        fn note_on(&mut self, _: u32, _: u8, _: f32) {}
+        fn note_off(&mut self, _: u32, _: u8) {}
+        fn process(&mut self, _: u32, l: &mut [f32], _: &mut [f32]) {
+            assert!(l.iter().all(|v| *v == 0.0));
+            self.1.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    impl os_engine::HostedEffect for Counts {
+        fn process_fx(&mut self, _: u32, l: &mut [f32], _: &mut [f32]) {
+            assert!(l.iter().all(|v| *v == 0.0));
+            self.1.fetch_add(100, Ordering::Relaxed);
+        }
+    }
+    impl os_host::Plugin for Counts {
+        fn desc(&self) -> &os_host::Descriptor { &self.0 }
+        fn activate(&mut self, _: u32) -> bool { true }
+        fn idle(&mut self) {}
+        fn has_editor(&self) -> bool { false }
+        fn editor_open(&self) -> bool { false }
+        fn open_editor(&mut self, _: *mut c_void, _: f32) -> Result<(u32, u32), String> { Err(String::new()) }
+        fn editor_size(&self) -> Option<(u32, u32)> { None }
+        fn close_editor(&mut self) {}
+        fn save_state(&self) -> Option<Vec<u8>> { None }
+        fn load_state(&mut self, _: &[u8]) -> bool { false }
+    }
+    struct Shelf(Vec<os_host::Descriptor>, Arc<AtomicU32>);
+    impl Library for Shelf {
+        fn path(&self) -> &std::path::Path { std::path::Path::new("Counts.clap") }
+        fn plugins(&self) -> &[os_host::Descriptor] { &self.0 }
+        fn create(self: Arc<Self>, _: &str) -> Result<SharedPlugin, String> {
+            Ok(Arc::new(Mutex::new(Counts(self.0[0].clone(), self.1.clone()))))
+        }
+    }
+    let blocks = Arc::new(AtomicU32::new(0));
+    let mut desc = builtin_effects()[0].desc.clone();
+    (desc.id, desc.name, desc.path) = ("org.example.counts".into(), "Counts".into(), "/elsewhere/Counts.clap".into());
+    assert!(!crate::project_plugins::is_builtin(&desc));
+    let shelf: Arc<dyn Library> = Arc::new(Shelf(vec![desc.clone()], blocks.clone()));
+    let mut plugins = Plugins::default();
+    plugins.available.push(Available { lib: shelf.clone(), desc: desc.clone() });
+    plugins.effects.push(Available { lib: shelf, desc });
+    plugins.instantiate(plugins.available.len() - 1, None).unwrap();
+    assert_eq!(blocks.swap(0, Ordering::Relaxed), 4);
+    plugins.instantiate_effect(plugins.effects.len() - 1, None).unwrap();
+    assert_eq!(blocks.load(Ordering::Relaxed), 400);
+}
+
 /// An instance that records the thread it is destroyed on.
 struct Tracked(os_host::Descriptor, Arc<Mutex<Option<std::thread::ThreadId>>>);
 impl Drop for Tracked {

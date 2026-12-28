@@ -1908,6 +1908,8 @@ pub struct Engine {
     /// notes it missed (channel, note); both are made up when it is reached again, so it stays in time with the song.
     inst_owed: Vec<usize>,
     inst_missed: Vec<(usize, notes::Note)>,
+    /// Per instrument channel: the ticks it has been making up what it owes, a part on each (`OWED_TICKS`).
+    inst_paying: Vec<u32>,
     /// When this tick stops waiting for hosted plugins busy elsewhere (set at its first wait, `busy_wait` from then).
     busy_until: Option<Instant>,
     busy_wait: Duration,
@@ -2775,6 +2777,7 @@ impl Engine {
             note_voices: vec![notes::Voices::default(); project.channels.len()],
             inst_owed: Vec::new(),
             inst_missed: Vec::new(),
+            inst_paying: Vec::new(),
             busy_until: None,
             busy_wait: BUSY_WAIT,
             live_busy_until: None,
@@ -2963,6 +2966,12 @@ impl Engine {
 
     pub fn take_missed(&mut self) -> u64 {
         std::mem::take(&mut self.missed)
+    }
+
+    /// How long this thread has waited for hosted plugins busy elsewhere since the last call: time that passed while it
+    /// rendered, and no work of the processor's.
+    pub fn take_waited() -> Duration {
+        WAITED.take()
     }
 
     /// Peak level per mixer track (L, R) since the last call, after each track's fader; resets them. `out` keeps the
@@ -5812,15 +5821,41 @@ impl Engine {
                         i += 1;
                     }
                 }
-                let mut left = owed.min(self.rate as usize);
+                // Every other channel waits for this one meanwhile: played live, it takes no more than half of the tick's
+                // own time. What is left then is made up on the next ticks when that is soon done; else the instrument
+                // goes on from here, its place lost, as one held for longer than a second does.
+                let share = Duration::from_secs_f64(0.5 * n as f64 / f64::from(self.rate.max(1)));
+                if self.inst_paying.len() <= c {
+                    self.inst_paying.resize(c + 1, 0);
+                }
+                let (owed, started) = (owed.min(self.rate as usize), Instant::now());
+                let mut left = owed;
                 while left > 0 {
                     let k = left.min(self.scratch.0.len());
                     if k == 0 {
+                        left = 0;
                         break;
                     }
                     inst.process(self.rate, &mut self.scratch.0[..k], &mut self.scratch.1[..k]);
                     left -= k;
+                    let spent = started.elapsed();
+                    if left > 0 && !self.exporting && spent >= share {
+                        let rest = spent.mul_f64(left as f64 / (owed - left) as f64);
+                        if rest > share * OWED_TICKS || self.inst_paying[c] >= OWED_TICKS {
+                            left = 0;
+                        }
+                        break;
+                    }
                 }
+                if left > 0 {
+                    self.inst_paying[c] += 1;
+                    self.params.resend_channel(c);
+                    self.inst_missed.extend(notes.map(|&(c, _, note)| (c, note)));
+                    self.inst_owed[c] = left + n;
+                    self.missed += 1;
+                    continue;
+                }
+                self.inst_paying[c] = 0;
             }
             inst.transport(song);
             // Controller messages before this tick's notes.
@@ -7206,6 +7241,13 @@ fn send_note(inst: &mut dyn Instrument, off: u32, note: notes::Note, fines: &mut
 /// the wait ran out, and the plugin missed the tick.
 const BUSY_RETRY: Duration = Duration::from_micros(50);
 
+/// The most ticks an instrument that was busy makes up what it owes on, a part on each.
+const OWED_TICKS: u32 = 8;
+
+thread_local! {
+    static WAITED: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+}
+
 /// Locks a hosted plugin the UI thread also uses. While it is busy there the tick waits, until `until` (set at the
 /// tick's first wait, `wait` from then); `None` once that has passed. An export waits as long as it takes.
 fn lock_busy<'a, T: ?Sized>(m: &'a Mutex<T>, until: &mut Option<Instant>, wait: Duration, export: bool) -> Option<MutexGuard<'a, T>> {
@@ -7226,6 +7268,7 @@ fn lock_busy<'a, T: ?Sized>(m: &'a Mutex<T>, until: &mut Option<Instant>, wait: 
         // the lower-priority editor that owns this lock. Actually suspend the
         // worker for a short bounded interval while keeping the existing deadline.
         std::thread::sleep((*until.as_ref().unwrap() - now).min(BUSY_RETRY));
+        WAITED.set(WAITED.get() + now.elapsed());
     }
 }
 
@@ -8777,6 +8820,79 @@ mod tests {
         assert_eq!(p.at, e.frame, "every rendered frame was processed");
         assert_eq!(p.log.iter().map(|l| (l.0, l.1)).collect::<Vec<_>>(), vec![(0, true)]);
         assert!(out.iter().all(|v| *v > 0.0), "the note sounds from the first frame");
+    }
+
+    /// One second is owed by an instrument whose blocks each cost a millisecond: making it all up on one tick would
+    /// silence every other channel for a fifth of a second and more. It goes on from where the song is. One that is
+    /// quick keeps its place.
+    #[test]
+    fn what_a_heavy_instrument_owes_does_not_hold_the_others_up() {
+        struct Costly(usize, Duration, u64);
+        impl Instrument for Costly {
+            fn note_on(&mut self, _: u32, _: u8, _: f32) {}
+            fn note_off(&mut self, _: u32, _: u8) {}
+            fn process(&mut self, _: u32, l: &mut [f32], r: &mut [f32]) {
+                if !self.1.is_zero() {
+                    std::thread::sleep(self.1);
+                }
+                (self.0, self.2) = (self.0 + 1, self.2 + l.len() as u64);
+                l.fill(0.5);
+                r.fill(0.5);
+            }
+        }
+        let play = |cost: Duration| {
+            let mut p = project(vec![long_note(0, 960, 0)], vec![]);
+            p.channels[0].kind = ChannelKind::Plugin;
+            let mut e = Engine::new(&p, &mut SampleLibrary::default(), 48000, PlayMode::Pattern(1));
+            e.busy_wait = Duration::ZERO;
+            let costly = Arc::new(Mutex::new(Costly(0, cost, 0)));
+            e.set_instrument(0, costly.clone());
+            let held = costly.lock().unwrap();
+            while e.frame < 48000 {
+                e.next_tick().unwrap();
+            }
+            drop(held);
+            assert_eq!(costly.lock().unwrap().0, 0, "busy all the while");
+            e.next_tick().unwrap();
+            let first = costly.lock().unwrap().0;
+            let mut heard = 0;
+            for _ in 0..20 {
+                heard += usize::from(e.next_tick().unwrap().0.iter().any(|v| *v != 0.0));
+            }
+            let place = (costly.lock().unwrap().2, e.frame);
+            (first, heard, place)
+        };
+        let (first, heard, _) = play(Duration::from_millis(1));
+        assert!(first < 20, "{first} blocks on the first tick");
+        assert!(heard > 10, "it sounds again: {heard}");
+        let (_, heard, (at, song)) = play(Duration::ZERO);
+        assert!(heard > 10, "{heard}");
+        assert_eq!(at, song, "a quick one is where the song is");
+    }
+
+    /// The time a tick waits for a plugin that is busy elsewhere is known, so that nobody takes it for work.
+    #[test]
+    fn waiting_for_a_busy_instrument_is_not_work() {
+        let mut p = project(vec![long_note(0, 48, 0)], vec![]);
+        p.channels[0].kind = ChannelKind::Plugin;
+        let mut e = Engine::new(&p, &mut SampleLibrary::default(), 48000, PlayMode::Pattern(1));
+        e.busy_wait = Duration::from_secs(30);
+        let probe = Arc::new(Mutex::new(Probe { log: vec![], held: vec![], at: 0 }));
+        e.set_instrument(0, probe.clone());
+        let _ = Engine::take_waited();
+        e.next_tick().unwrap();
+        assert_eq!(Engine::take_waited(), Duration::ZERO, "nobody held it");
+        let (go, held) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let _held = probe.lock().unwrap();
+            go.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(60));
+        });
+        held.recv().unwrap();
+        e.next_tick().unwrap();
+        holder.join().unwrap();
+        assert!(Engine::take_waited() > Duration::from_millis(25));
+        assert_eq!(Engine::take_waited(), Duration::ZERO);
     }
 
     /// An instrument still busy after the wait misses the tick: its notes wait and its frames are made up when it is
