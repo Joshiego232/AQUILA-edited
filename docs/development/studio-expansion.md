@@ -9,12 +9,13 @@ Order of work: **Memory**, **Remote**, **Release**, **Vocal Studio**, **Live**. 
 
 - Memory: done, `./prova.sh all` green (2884 passed, 0 failed); see commit below.
 - Remote: implemented, tests green (`./prova.sh crate os-remote`, `remote_web::tests`). Commit pending final `./prova.sh all`.
-- Release: not started.
+- Release: implemented, tests green (`./prova.sh crate os-release`, `release::tests`). Commit pending final `./prova.sh all`.
 - Vocal Studio: not started.
 - Live: not started.
 
 MILESTONE memory: done, commit 77a3955c
 MILESTONE remote: done, commit e4277bb8
+MILESTONE release: done, commit COMMITHASH
 
 ## Memory — what was built
 
@@ -89,3 +90,54 @@ MILESTONE remote: done, commit e4277bb8
 - Remote is TOOLS ▸ Remote..., off by default, local network only. New crate `os-remote` is part of the project itself
   (first-party, GPL-3.0-or-later); its only dependency is `serde_json`, already used by the project. No new third-party
   assets, so `CREDITS.md` needs no entry for Remote.
+
+## Release — what was built
+
+- New crate `crates/os-release` (GPL-3.0-or-later header; only dependency `sha2`, already used by the project):
+  - `analysis.rs`: offline BS.1770/R128-principled measurements (K-weighting biquads, 400 ms blocks with 75 % overlap,
+    absolute -70 LUFS and relative -10 LU gates, LRA 10–95 %, 4x oversampled true peak, sample peak, RMS, crest, DC,
+    stereo correlation/balance, mono loss, clipping count/timestamps, leading/trailing silence, sample rate, bit
+    depth, seven-band frequency distribution, warnings with timestamps) and a WAV reader (PCM 16/24/32, float 32/64).
+    5 tests with synthetic signals.
+  - `preview.rs`: streaming loudness/ceiling profiles marked as estimates, non-destructive gain/ceiling estimate,
+    mono/small-speaker processing, codec availability note. 2 tests.
+  - `metadata.rs`: all 22 release fields, validation (title/artist required, ISRC shape, UPC/EAN check digit, BPM,
+    date), JSON/CSV/text export. 2 tests.
+  - `lyrics.rs`: line/word timing document, offset, current line; TXT/LRC/Enhanced LRC/SRT/WebVTT/TTML export and
+    import; validation for overlaps/invalid durations/missing lyrics. 3 tests.
+  - `artwork.rs`: PNG/JPEG header inspection (resolution, aspect, color space, bit depth), warnings, recommended square
+    export sizes. 1 test.
+  - `deliverables.rs`: 12 deliverable presets with format/rate/depth/dither, 8 track/bus roles, filename template
+    sanitizer, recipe selection validation. 1 test.
+  - `package.rs`: `Artist - Title/` layout with Masters/Instrumental/Acapella/Performance/Stems/Artwork/Lyrics/Metadata/
+    Reports/Checksums, SHA-256 checksums, QC report, safe non-overwriting writes and a stored ZIP writer. 2 tests.
+- `crates/os-app/src/release.rs` + `views/release.rs`: Release workspace panel with eight tabs and actions (Read from
+  project, Analyse master, streaming profile/original-normalized/mono/small speaker, deliverable selection, metadata
+  export JSON/CSV/TXT, lyrics validate and export in six formats, Find artwork, Build release package). 3 app tests.
+- Wiring: `Action::Release`, `State.release`, `mod release`, views paint, menu `TOOLS ▸ Memory ▸ Release...`.
+- `docs/features/release.md` is the user page.
+
+## Release — known gaps / notes
+
+- Metadata fields beyond title/artist/genre are read-only in this panel and validated here; editing them happens in
+  Project info or later UI work.
+- Deliverables tab lists and selects presets/roles; batch rendering through the existing export renderers, sample-rate
+  conversion/dither controls, render queue progress/cancel, clean-version censor regions, TV mix/instrumental/acapella
+  stem routing and preview snippet rendering are not fully wired in this build. Building the package copies existing
+  rendered WAVs and reports missing media instead of rendering them.
+- Streaming preview is an estimate display; actual playback monitoring gain/mono/small-speaker processing is implemented
+  in `os-release::preview::process` but not yet applied to the transport preview in the app. Codec preview is a note
+  only when an encoder such as ffmpeg is present; no fake encoding.
+- Lyrics editing (tap-to-sync, timing handles, syllable sync, background vocalists/translations editors, import dialogs)
+  reuses the karaoke editor for editing; the Release panel shows the lines and exports/validates them.
+- Artwork import scans the project data folder for PNG/JPEG; square crop and JPEG/PNG re-encoding to target dimensions are
+  not implemented yet (only inspection, checks, recommendations and packaging of the original file).
+- Package ZIP is stored (uncompressed) but standard-compliant; an optional lyric video export and platform-specific
+  metadata embedding in audio containers are not included.
+- No distributor acceptance or certified-compliance claim is made.
+
+## For HANDOFF.md / README (not edited here)
+
+- Release is TOOLS ▸ Release... with eight sections; analysis follows BS.1770/R128 principles as estimates; packages go
+  under the project's Releases folder with QC report, SHA-256 checksums and ZIP. New crate `os-release` is first-party
+  GPL-3.0-or-later; no new third-party assets, so `CREDITS.md` needs no entry for Release.

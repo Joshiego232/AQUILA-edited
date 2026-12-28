@@ -1,0 +1,9 @@
+[package]
+name = "os-release"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "AQUILA Release: offline loudness analysis, release metadata, lyrics and release package tools"
+
+[dependencies]
+sha2 = "0.10"

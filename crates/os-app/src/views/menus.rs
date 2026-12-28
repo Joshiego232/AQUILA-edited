@@ -100,6 +100,8 @@ pub enum MenuCmd {
     Memory,
     /// TOOLS > Remote: the embedded local-network control panel (`crate::remote`).
     Remote,
+    /// TOOLS > Release: the release preparation workspace (`crate::release`).
+    Release,
     DumpAudioLog,
     /// The last tweaked parameters' entries.
     Params(crate::params::MenuEntry),
@@ -443,6 +445,7 @@ const TOOLS_A: &[Item] = &[
     it("Chord progression tool...", "").on().cmd(MenuCmd::Chords),
     it("Memory...", "Shift+R").on().cmd(MenuCmd::Memory),
     it("Remote...", "").on().cmd(MenuCmd::Remote),
+    it("Release...", "").on().cmd(MenuCmd::Release),
     it("Control builder", ""),
     head("Clipboard"),
     it(SAVE_AUDIO_CLIP_LABEL, "").on().cmd(MenuCmd::SaveAudioClip),
@@ -1041,7 +1044,7 @@ pub(crate) fn default_organized_items(s:&State,menu:usize,catalog:bool)->Vec<cra
   PATTERNS=>vec![("Find empty pattern",vec![0,1,2]),("Edit pattern",vec![4,5,6,7,8,9,10,12,13,14]),("Arrange",vec![16,17,19]),("Render",vec![20,21,22])],
   VIEW=>vec![("",(1..=11).chain(std::iter::once(all.len()-1)).collect()),("Window layout",(14..=20).collect()),("Browser shortcuts",(22..all.len()-1).collect())],
   OPTIONS_MENU=>vec![("Settings",vec![1,2,3,OPT_AI_ASSISTANT,4,5,6]),("CPU meter",vec![OPT_CPU_COMPACT,OPT_CPU_CLASSIC,OPT_CPU_COMBINED]),("Project",vec![8,9,OPT_PROJECT_KEY]),("MIDI",vec![OPT_MIDI_ROUTING,13,14,15]),("Recording / transport",(17..OPT_CPU_COMPACT-1).collect())],
-  TOOLS_MENU=>vec![("Recording",vec![1,2,5,10,11]),("Memory",vec![3,4]),("Clipboard",vec![7,8]),("Audio capture",vec![13,14,15]),("Parameters",vec![17,18]),("Project cleanup",(20..=37).collect())],
+  TOOLS_MENU=>vec![("Recording",vec![1,2,6,11,12]),("Memory",vec![3,4,5]),("Clipboard",vec![8,9]),("Audio capture",vec![14,15,16]),("Parameters",vec![18,19]),("Project cleanup",(21..=38).collect())],
   _=>vec![("",(0..all.len()).collect())],
  };
  let mut out=Vec::new();let mut included=std::collections::HashSet::new();

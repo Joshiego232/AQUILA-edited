@@ -242,6 +242,7 @@ mod rack_controls;
 mod rack_drag;
 mod rack_step_colors;
 mod remote;
+mod release;
 mod remote_web;
 mod peak_link;
 mod render;

@@ -368,6 +368,8 @@ pub enum Action {
     Memory(crate::memory::MemAct),
     /// AQUILA Remote panel actions (`crate::remote`).
     RemoteX(crate::remote_web::WebAct),
+    /// AQUILA Release workspace actions (`crate::release`).
+    Release(crate::release::RelAct),
     /// Karaoke (`crate::stage`).
     Stage(crate::stage::Act),
     /// Another track with the selected one's instrument and settings.
@@ -1502,6 +1504,8 @@ pub struct State {
     pub memory: crate::memory::MemoryUi,
     /// AQUILA Remote: embedded local-network control (`crate::remote`).
     pub remote: crate::remote_web::WebUi,
+    /// AQUILA Release workspace (`crate::release`).
+    pub release: crate::release::ReleaseUi,
     /// The Tempo tapper: where it is, the count of taps, the pad's flash.
     pub tapper: crate::tapper::TapperUi,
     /// The container's window: where it is, which container it shows, the levels its chain plays.
@@ -2461,6 +2465,7 @@ impl App {
                 perf: crate::perf::Perf::default(),
                 memory: crate::memory::MemoryUi::default(),
                 remote: crate::remote_web::WebUi::default(),
+                release: crate::release::ReleaseUi::default(),
                 tapper: Default::default(),
                 container: Default::default(),
                 palette: Default::default(),
@@ -15626,6 +15631,7 @@ impl App {
             Action::Perf(p) => self.perf_act(p),
             Action::Memory(a) => crate::memory::act(self, a),
             Action::RemoteX(a) => crate::remote_web::act(self, a),
+            Action::Release(a) => crate::release::act(self, a),
             Action::Tapper(a) => self.tapper_act(a),
             Action::Touch(a) => self.touch_act(a),
             Action::Strum(a) => self.strum_act(a),
@@ -16978,6 +16984,7 @@ impl App {
             MenuCmd::AudioLog => self.toggle_audio_log(),
             MenuCmd::Memory => crate::memory::open(self),
             MenuCmd::Remote => crate::remote_web::open(self),
+            MenuCmd::Release => crate::release::open(self),
             MenuCmd::DumpAudioLog => {
                 let m = self.dump_audio_log();
                 self.state.message = Some(m);

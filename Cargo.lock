@@ -4372,6 +4372,7 @@ dependencies = [
  "os-native",
  "os-paths",
  "os-plugkit",
+ "os-release",
  "os-remote",
  "os-session",
  "os-smf",
@@ -4582,6 +4583,13 @@ dependencies = [
  "os-ui",
  "windows-sys 0.61.2",
  "x11rb",
+]
+
+[[package]]
+name = "os-release"
+version = "0.1.0"
+dependencies = [
+ "sha2 0.10.9",
 ]
 
 [[package]]
