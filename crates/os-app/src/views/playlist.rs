@@ -3500,6 +3500,8 @@ pub fn paint_overlays(ui: &mut Ui, s: &State) {
         && let pl::EditTarget::TypeIn(t, norm) = e.target
     {
         super::typein::paint(ui, s, e, t, norm);
+    } else if let Some(e) = s.playlist.edit.as_ref().filter(|e| matches!(e.target, pl::EditTarget::StageWords(_))) {
+        crate::stage::edit_box(ui, e);
     } else if let Some(e) = &s.playlist.edit {
         let t = ui.t;
         let width = if matches!(e.target, pl::EditTarget::VisualText(..) | pl::EditTarget::Region(..)) { 240. } else { 150. };

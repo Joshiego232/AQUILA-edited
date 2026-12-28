@@ -4378,6 +4378,7 @@ dependencies = [
  "os-ui",
  "os-vst2",
  "os-vst3",
+ "os-words",
  "press",
  "pulp-filter",
  "pulseaudio",
@@ -4772,6 +4773,16 @@ dependencies = [
  "serde_json",
  "vst3-sys",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "os-words"
+version = "0.0.1"
+dependencies = [
+ "realfft",
+ "rten",
+ "rten-tensor",
+ "serde_json",
 ]
 
 [[package]]

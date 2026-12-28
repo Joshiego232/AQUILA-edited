@@ -4,10 +4,15 @@
   "sections": [
     {
       "date": "2026-12-28",
-      "title": "AQUILA · the song's key in the display, and meters that never stop",
+      "title": "AQUILA · karaoke that writes its own words",
       "changes": [
+        "Karaoke writes the words by itself. It listens to the singer and writes down what he sings, line by line and in time, in some hundred languages, and you can sing as soon as the first lines are there. Nothing leaves your computer; what it needs is downloaded once, 760 MB. Click a line to correct it.",
         "The song's key stands in the display, under the time signature. Click it to choose another; loops, the piano roll and the vocal chains follow it.",
         "The pencil and the brush work in a new song. A click puts the pattern down and brings its track with it, also under the last track; there was no track yet, and they did nothing.",
+        "Pull a pattern out of its box, in the display or above the tracks, and let it go in the song.",
+        "Play plays what you work on: the song once a clip is in it, the pattern while the one you write is nowhere in the song. It played the pattern alone after you had put it in the song. What you choose in the display stays.",
+        "Drop audio files on the Mixer: each gets a track and a Mixer track of its own, from the strip you drop them on. Nothing happened before.",
+        "Double-click an audio clip for its own gain, pitch, pan, fades, mute and reverse, in the inspector. It opened ML Sampler, which Alt and a double-click still do.",
         "The level meters read on when you jump to another place while a song plays, change the buffer or switch the audio device. They could stand still for many seconds, while a recording still moved them."
       ]
     },

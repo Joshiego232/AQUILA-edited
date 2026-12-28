@@ -501,6 +501,8 @@ Related: Play and shape samples in ML Sampler | Program steps and patterns
 ### Route selected channels to the Mixer
 Keywords: route track mixer assignment group routing consecutive destination selected rack channels wheel drag miniature many stems multitrack all at once ctrl+l shortcut free mixer tracks name color
 To send many sounds at once, select audio clips or track headers in the Playlist, or rows in the Channel Rack, and press Ctrl+L, or Command+L on macOS. Each one gets a Mixer track of its own with its name and color, from the selected Mixer track on. Tracks in use are skipped and missing ones are added. A sound that already has a Mixer track to itself keeps it. Shift+Ctrl+L puts them all in a row from the selected Mixer track on, also onto tracks where you have prepared effects. One Undo takes everything back. Both commands are under **Mixer routing** in the clip and track menus. With the Mixer in front, Ctrl+L sends the whole selection to the selected Mixer track; with nothing selected, the audio of the Playlist track you clicked last. An empty ML Sampler is never sent in its place. Several audio files dropped together on the Playlist have a Mixer track each already.
+
+Audio files can also go straight onto the Mixer, from the Browser or from a folder. Each gets a track of its own at the song position and a Mixer track of its own: the first takes the strip you drop it on if nothing plays there, the others the next free ones.
 For a single instrument or sample, click its Mixer track number in the Channel Rack (or the TRACK box in its channel window). Pick the destination Mixer insert by name or number. For a Playlist audio clip, open its menu and choose **Send to mixer track**, then choose the insert. Clips sharing a source share its route; use **Make unique** first if only this copy should change.
 Select the instrument or sample rows first. Open the routing command from a channel or Mixer-number context menu and choose a shared insert or consecutive destinations. Consecutive routing follows rack order. Automation channels are skipped.
 Wheel the Mixer number on a selected channel or drag that number to an insert to route the selection together. On an unselected channel the same gesture routes just that row. Escape cancels a routing drag. Locked inserts reject the full group change. Consecutive routing adds the Mixer tracks that are missing at the end. Undo and project saving include the routing change.
@@ -742,7 +744,7 @@ With **Count-in (clicks only)** chosen in the Recording lead-in menu (right-clic
 In the Studio Playlist, drag in the narrow top bar above the ruler to draw a loop. Drag inside that bar to move the loop, or drag its edges to resize it. The lower part of the ruler sets the play position. To loop one clip, right-click it and choose **Loop this clip**: for audio clips it is under **Select & organize**; pattern and automation clips have it at the top. It sets the loop to the clip's range, moves the playhead to the clip's start and switches to Song mode.
 
 ### Sing with Karaoke and Autotune
-Keywords: karaoke, autotune, sing, singer, lyrics, words, lrc, vocal remover, remove vocals, microphone, live, latency, score, key change, party
+Keywords: karaoke, autotune, sing, singer, lyrics, words, write lyrics, transcribe, automatic lyrics, lrc, vocal remover, remove vocals, microphone, live, latency, score, key change, party
 
 Choose **Karaoke** on the empty start page or in the **+** sheet, or search functions (Ctrl+Shift+F) for **Karaoke with Autotune**. Pick a song, or drop one on the stage. AQUILA takes the singer out of it, finds its tempo and key, and opens your microphone. A bar shows how far it is; the first time it asks to download the separation model. In a song that is already open, the stage opens over it.
 
@@ -752,7 +754,9 @@ At the bottom, **Autotune** draws your voice to the song's notes: **Natural** he
 
 The light bars are the notes of the original singer. The line is your voice; a bar fills where you meet it, in whatever octave suits you. At the end you get points out of a hundred.
 
-For the words, copy them from wherever you have them, one line for each line that is sung, and choose **Paste the words**. They find their place by listening to the original singer. An **.lrc** file brings its own times. If a line begins at the wrong moment, choose **Words > Time them by hand** and press **Enter** as each line begins. **Words > Save as .lrc...** keeps them for other programs.
+The words write themselves. AQUILA listens to the singer and writes down what he sings, line by line and in time; you can start singing as soon as the first lines are there. The first time, choose **Write the words by ear**: it downloads 760 MB once, and from then on every new song gets its words without asking. It all happens on your computer, and no song leaves it. Singing is harder to understand than speech, so expect a wrong word here and there: while the song stands still, click a line to correct it, and press **Enter**. An empty line goes away. If the words come in the wrong language, choose the right one under **Words > Write the words by ear**.
+
+If you have the words, copy them, one line for each line that is sung, and choose **Words > Paste the words**. They find their place by listening to the original singer. An **.lrc** file brings its own times. If a line begins at the wrong moment, choose **Words > Time them by hand** and press **Enter** as each line begins. **Words > Save as .lrc...** keeps them for other programs.
 
 When you stop, **Listen** plays what you sang, **Again** throws the take away and starts over, and **Save...** exports the song. Leaving the stage with **Esc** leaves an ordinary song: the separated tracks, and your voice, recorded dry, on a track named **Karaoke voice** with the same effects on its insert.
 
@@ -903,6 +907,8 @@ Keywords: empty template delete all tracks remove lanes blank Playlist plus add 
 
 A new song has no tracks yet: the cards in the middle say how it can begin. **None of these** leaves the Playlist empty and free, and so does anything you drop or draw there: a click with the Pencil or the Brush puts the current pattern down and brings its track with it, also under the last track. The **+** has the cards again.
 
+You can also pull a pattern out of its box, the one in the display or the one above the tracks, and let it go where it should play. Play follows what you work on: the song once you have put a clip in it, the pattern alone while the one you are writing is nowhere in the song. Click **Song** or **Pattern** in the display to choose yourself; from then on it stays as you chose.
+
 Choose **File > New from Template > Empty (no tracks)** to start with a blank Playlist and just the Master in the Mixer. **Empty** still opens the original template. You can also choose **Empty (no tracks)** as your default template in General settings.
 
 Right-click a track header and choose **Delete track**, **Delete selected tracks**, or **Delete all Playlist tracks**. The last option asks for confirmation. Deletion removes those lanes and their clip placements from the current arrangement. Save the project to keep that layout, or use Undo to restore the edit. Locked or frozen tracks must be unlocked or unfrozen before deletion.
@@ -1002,6 +1008,14 @@ Open an audio clip's menu for its processing and editing actions. Use Make uniqu
 Clip gain, fades and timeline trimming are Playlist edits. Audio Timing and Vocal Tuning have their own apply and undo paths. Applying one to an already rendered result can bake the previous edit into the new audio. Read the confirmation before combining them.
 When an ARA editor is active, render its edit to ordinary audio before applying unsupported clip-processing operations. Keep the project's Rendered folder and referenced audio when moving or archiving the session.
 Related: Make a clip independent | Edit audio timing with warp markers | Tune vocals in the Playlist | Use an ARA audio editor
+
+### Set an audio clip's own gain, pitch, pan and fades
+Keywords: audio clip settings properties inspector double click gain pitch fine tune pan fade in fade out mute reverse region ML Sampler
+In the Studio skin, double-click an audio clip. Its own settings open in the inspector, under its name. Drag a bar sideways to change it, hold Shift to be precise, and double-click it to put it back. **Mute** and **Reverse** are below the bars. With several audio clips selected they all change together, and one Undo takes a drag back. Click the clip's name in the inspector to fold the settings away or to show them again.
+They belong to the clip: other clips of the same file keep theirs, and the file stays as it is.
+Hold Alt and double-click, or choose **Audio processing > Show channel settings** in the clip's menu, to open the channel that plays it, such as ML Sampler. Settings > Input > Manage shortcuts changes which double-click opens what. In a skin without the inspector a double-click opens the channel.
+
+Related: Make a clip independent | Add effects to a single audio clip | Import, trim and fade audio
 
 ### Add effects to a single audio clip
 Keywords: clip effects clip FX single clip only reverb delay reverse automation independent per clip insert bypass
@@ -7254,13 +7268,13 @@ This is a per-profile preference. Existing saved choices override the default. A
 ### Setting: Show clip properties
 Keywords: setting: show clip properties reference controls options settings
 Available choices: (disabled); (none); Alt.
-Default: Alt.
+Default: (none).
 This is a per-profile preference. Existing saved choices override the default. A hidden preference can be revealed through Settings > Visibility; a disabled control may require another setting or a supported context.
 
 ### Setting: Show channel settings
 Keywords: setting: show channel settings reference controls options settings
 Available choices: (disabled); (none); Alt.
-Default: (none).
+Default: Alt.
 This is a per-profile preference. Existing saved choices override the default. A hidden preference can be revealed through Settings > Visibility; a disabled control may require another setting or a supported context.
 
 ### Advanced Theme - control hints 1

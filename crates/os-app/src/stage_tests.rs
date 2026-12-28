@@ -284,6 +284,20 @@ fn a_real_song_gets_on_the_stage() {
     canvas.pixmap.save_png(dir.join("stage-6-ready.png")).unwrap();
     println!("frames by who asked for them: {why:?}");
     println!("ready in {:.0} s; {frames} frames, {:.1} ms each; {:?}", begun.elapsed().as_secs_f64(), painting.as_secs_f64() * 1000.0 / f64::from(frames.max(1)), app.state.message);
+    if !heard_words::installed() { return; }
+    // Then the words, by ear.
+    let (begun, mut first) = (Instant::now(), None);
+    while still(&app) {
+        app.tick();
+        if !texts(&app).is_empty() { first.get_or_insert_with(|| begun.elapsed()); }
+        assert!(begun.elapsed().as_secs() < 900, "{:?}", app.state.message);
+        std::thread::sleep(std::time::Duration::from_millis(16));
+    }
+    println!("ready with the first lines after {first:?}, with all after {:?}; {:?}", begun.elapsed(), app.state.message);
+    let second = f64::from(app.state.project.beat_ticks()) * app.state.tempo / 60.0;
+    for line in words(&app.state) { println!("left {:6.2}-{:6.2} {} ({})", f64::from(line.start.unwrap()) / second, f64::from(line.end.unwrap()) / second, line.text, line.words.len()); }
+    app.paint(&mut canvas, None);
+    canvas.pixmap.save_png(dir.join("stage-7-words.png")).unwrap();
 }
 
 /// Pictures of the stage: `OS_SHOT_DIR=<folder> cargo test -p os-app stage::tests::pictures -- --ignored`.
@@ -331,4 +345,114 @@ fn pictures() {
     app.tick();
     if let Some(stage) = app.state.stage.as_mut() { (stage.sings, stage.over) = (false, true); }
     save(&mut app, "stage-4-over.png");
+}
+
+/// A picture of the window for whoever looks at it, in the folder `AQUILA_SHOTS`.
+fn shot(canvas: &Canvas, name: &str) {
+    let Ok(dir) = std::env::var("AQUILA_SHOTS") else { return };
+    canvas.pixmap.save_png(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
+}
+
+/// Runs the stage until `done`.
+fn until(app: &mut App, done: impl Fn(&App) -> bool) {
+    let end = Instant::now() + std::time::Duration::from_secs(20);
+    while !done(app) {
+        tick(app);
+        assert!(Instant::now() < end, "{:?}", app.state.message);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+fn texts(app: &App) -> Vec<String> { words(&app.state).iter().map(|line| line.text.clone()).collect() }
+fn still(app: &App) -> bool { app.state.stage.as_ref().unwrap().writing.is_some() }
+
+#[test]
+fn the_words_write_themselves_while_the_song_may_be_sung() {
+    heard_words::OTHER.set(Some(heard_words::tests::echo()));
+    let (mut app, mut canvas, _dir) = on_stage();
+    assert!(still(&app), "as soon as it is known where the singer sings");
+    app.paint(&mut canvas, None);
+    shot(&canvas, "writing");
+    assert!(there(&app, Act::Unwrite).is_some() && there(&app, Act::Paste).is_none());
+    // The first lines are there before the last.
+    until(&mut app, |app| !texts(app).is_empty());
+    let first = texts(&app).len();
+    app.paint(&mut canvas, None);
+    assert!(there(&app, Act::Unwrite).is_none() && there(&app, Act::Line(0)).is_some());
+    until(&mut app, |app| !still(app));
+    assert!(first < 4);
+    assert_eq!(texts(&app), ["Phrase 1", "Phrase 2", "Phrase 3", "Phrase 4"]);
+    // At 120 a second is 2 beats: the singer begins at 1, 4, 7 and 10.
+    let beat = f64::from(app.state.project.beat_ticks());
+    for (line, start) in words(&app.state).iter().zip([1.0, 4.0, 7.0, 10.0]) {
+        assert!((f64::from(line.start.unwrap()) / beat / 2.0 - start).abs() < 0.05 && line.words.len() == 2, "{line:?} for {start}");
+    }
+    // One step takes them all back.
+    assert_eq!(crate::history::undo(&mut app.state).as_deref(), Some("Words"));
+    assert!(texts(&app).is_empty());
+    crate::history::redo(&mut app.state).unwrap();
+    assert_eq!(texts(&app).len(), 4);
+}
+
+#[test]
+fn words_that_somebody_brings_count_more_than_the_ear() {
+    heard_words::OTHER.set(Some(heard_words::tests::echo()));
+    let (mut app, _canvas, _dir) = on_stage();
+    until(&mut app, |app| !texts(app).is_empty());
+    assert!(still(&app));
+    take_words(&mut app, "Mine\nand only mine");
+    assert!(!still(&app));
+    for _ in 0..40 { tick(&mut app); std::thread::sleep(std::time::Duration::from_millis(3)); }
+    assert_eq!(texts(&app), ["Mine", "and only mine"]);
+    // Asked for, they are written anew in the language that was chosen; stopped, what is there stays.
+    act(&mut app, Act::Write(2));
+    until(&mut app, |app| texts(app).first().is_some_and(|line| line == "Phrase 1"));
+    act(&mut app, Act::Unwrite);
+    assert!(!still(&app));
+    let left = texts(&app);
+    for _ in 0..20 { tick(&mut app); std::thread::sleep(std::time::Duration::from_millis(3)); }
+    assert_eq!(texts(&app), left);
+}
+
+#[test]
+fn nothing_is_downloaded_before_somebody_asks_for_the_words() {
+    heard_words::OTHER.set(Some(heard_words::tests::absent()));
+    let (mut app, mut canvas, _dir) = on_stage();
+    for _ in 0..10 { tick(&mut app); }
+    assert!(!still(&app) && app.state.stage.as_ref().unwrap().wanted.is_none());
+    app.paint(&mut canvas, None);
+    shot(&canvas, "ask");
+    let hit = app.hits.iter().find(|hit| hit.action == Action::Stage(Act::Write(0))).expect("the way to have them written");
+    assert!(hit.hint.contains("760 MB"), "{}", hit.hint);
+    assert!(there(&app, Act::Paste).is_some() && there(&app, Act::WordsFile).is_some());
+}
+
+#[test]
+fn a_line_is_put_right_by_a_click() {
+    heard_words::OTHER.set(Some(heard_words::tests::echo()));
+    let (mut app, mut canvas, _dir) = on_stage();
+    until(&mut app, |app| !still(app) && !texts(app).is_empty());
+    app.paint(&mut canvas, None);
+    let line = there(&app, Act::Line(0)).unwrap();
+    app.mouse_move(line.cx(), line.cy());
+    app.mouse_down();
+    app.mouse_up();
+    app.paint(&mut canvas, None);
+    assert_eq!(app.state.playlist.edit.as_ref().map(|edit| (edit.target, edit.text.clone())), Some((pl::EditTarget::StageWords(0), "Phrase 1".into())));
+    shot(&canvas, "correct");
+    // Keys go into the box, at the end of the line, and not to the stage.
+    for key in ["0", "x"] { app.key(&winit::keyboard::Key::Character(key.into()), false, false); }
+    app.key(&winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter), false, false);
+    assert!(app.state.playlist.edit.is_none() && app.state.stage.is_some());
+    assert_eq!(texts(&app)[0], "Phrase 10x");
+    let before = words(&app.state)[1].clone();
+    correct(&mut app.state, 1, "  two words ");
+    assert_eq!((words(&app.state)[1].text.as_str(), &words(&app.state)[1].words), ("two words", &before.words), "as many as before: they keep their times");
+    correct(&mut app.state, 1, "now there are four");
+    let now = &words(&app.state)[1];
+    assert_eq!((now.start, now.end, now.words.len()), (before.start, before.end, 4));
+    assert!(now.words.windows(2).all(|two| two[0] < two[1]) && now.words[0] == before.start.unwrap() && now.words[3] < before.end.unwrap());
+    correct(&mut app.state, 0, "");
+    assert_eq!(texts(&app), ["now there are four", "Phrase 3", "Phrase 4"]);
+    crate::history::undo(&mut app.state).unwrap();
+    assert_eq!(texts(&app).len(), 4);
 }

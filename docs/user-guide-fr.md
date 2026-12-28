@@ -569,6 +569,8 @@ Related: Play and shape samples in ML Sampler | Program steps and patterns
 <!-- article-id: Route selected channels to the Mixer -->
 Keywords: route track mixer assignment group routing consecutive destination selected rack channels wheel drag miniature many stems multitrack all at once ctrl+l shortcut free mixer tracks name color
 Pour envoyer beaucoup de sons d'un coup, sélectionnez des clips audio ou des en-têtes de piste dans la Playlist, ou des lignes du Channel Rack, puis appuyez sur Ctrl+L, ou Commande+L sous macOS. Chacun reçoit sa propre piste du mixeur, avec son nom et sa couleur, à partir de la piste du mixeur sélectionnée. Les pistes occupées sont ignorées et celles qui manquent sont ajoutées. Un son déjà seul sur sa piste la garde. Maj+Ctrl+L les aligne tous à partir de la piste sélectionnée, même sur des pistes où vous avez préparé des effets. Une seule annulation rétablit tout. Les deux commandes sont sous **Mixer routing** dans les menus des clips et des pistes. Quand le mixeur est au premier plan, Ctrl+L envoie toute la sélection vers la piste du mixeur sélectionnée ; sans sélection, l'audio de la piste Playlist cliquée en dernier. Un ML Sampler vide n'est jamais envoyé à sa place. Plusieurs fichiers audio déposés ensemble dans la Playlist ont déjà chacun leur piste du mixeur.
+
+Les fichiers audio peuvent aussi aller directement sur le mixeur, depuis le navigateur ou un dossier. Chacun reçoit sa propre piste à la position du morceau et sa propre piste du mixeur : le premier prend la tranche où vous le lâchez si rien n'y joue, les autres les suivantes qui sont libres.
 Pour un seul instrument ou échantillon, cliquez sur son numéro de piste Mixer dans le rack Channel (ou la boîte TRACK dans sa fenêtre canal). Choisissez la destination Mixer insert par nom ou numéro. Pour un clip audio Playlist, ouvrez son menu et choisissez **Send to mixer track**, puis choisissez l'insert. Les clips partageant une source partagent son itinéraire; utiliser **Make unique** d'abord si seulement cette copie devrait changer.
 Sélectionnez d'abord l'instrument ou les lignes de prélèvement. Ouvrez la commande routage à partir d'un canal ou du menu contextuel Mixer-numéro et choisissez un insert partagé ou des destinations consécutives. Le routage consécutif suit l'ordre du rack. Les chaînes d'automatisation sont ignorées.
 Roulez le numéro Mixer sur un canal sélectionné ou faites glisser ce numéro vers un insert pour acheminer la sélection ensemble. Sur un canal non sélectionné, le même geste s'effectue juste sur cette rangée. Échappe annule une traînée de routage. Les inserts verrouillés rejettent le changement de groupe complet. Le routage consécutif ajoute à la fin les pistes du mixeur qui manquent. L'annulation et l'enregistrement de projet incluent le changement de routage.
@@ -840,7 +842,7 @@ Dans la Playlist Studio, faites glisser dans la bande étroite du haut, au-dessu
 
 ### Chanter avec le karaoké et l’Autotune
 <!-- article-id: Sing with Karaoke and Autotune -->
-Keywords: karaoké, autotune, chanter, chanteur, paroles, lrc, enlever la voix, micro, direct, latence, score, tonalité, fête
+Keywords: karaoké, autotune, chanter, chanteur, paroles, écrire les paroles, transcription, paroles automatiques, lrc, enlever la voix, micro, direct, latence, score, tonalité, fête
 
 Choisissez **Karaoke** sur la page d’accueil vide ou dans la feuille **+**, ou cherchez **Karaoke with Autotune** dans les fonctions (Ctrl+Shift+F). Prenez une chanson, ou déposez-la sur la scène. AQUILA en retire le chanteur, trouve son tempo et sa tonalité, et ouvre votre micro. Une barre montre où il en est ; la première fois, il demande à télécharger le modèle de séparation. Dans un morceau déjà ouvert, la scène s’ouvre par-dessus.
 
@@ -850,7 +852,9 @@ En bas, **Autotune** attire votre voix vers les notes du morceau : **Natural** a
 
 Les barres claires sont les notes du chanteur d’origine. La ligne est votre voix ; une barre se remplit là où vous la touchez, dans l’octave qui vous convient. À la fin, vous avez des points sur cent.
 
-Pour les paroles, copiez-les là où vous les avez, une ligne par phrase chantée, et choisissez **Paste the words**. Elles trouvent leur place en écoutant le chanteur d’origine. Un fichier **.lrc** apporte ses propres temps. Si une ligne commence au mauvais moment, choisissez **Words > Time them by hand** et appuyez sur **Entrée** au début de chaque ligne. **Words > Save as .lrc...** les garde pour d’autres programmes.
+Les paroles s’écrivent toutes seules. AQUILA écoute le chanteur et note ce qu’il chante, ligne par ligne et en rythme ; vous pouvez chanter dès que les premières lignes sont là. La première fois, choisissez **Write the words by ear** : cela télécharge 760 Mo une seule fois, puis chaque nouvelle chanson reçoit ses paroles sans rien demander. Tout se passe sur votre ordinateur, aucune chanson n’en sort. Le chant est plus difficile à comprendre que la parole, attendez-vous donc à un mot faux ici ou là : quand la chanson est arrêtée, cliquez sur une ligne pour la corriger, puis appuyez sur **Entrée**. Une ligne vide disparaît. Si les paroles arrivent dans la mauvaise langue, choisissez la bonne sous **Words > Write the words by ear**.
+
+Si vous avez les paroles, copiez-les, une ligne par phrase chantée, et choisissez **Words > Paste the words**. Elles trouvent leur place en écoutant le chanteur d’origine. Un fichier **.lrc** apporte ses propres temps. Si une ligne commence au mauvais moment, choisissez **Words > Time them by hand** et appuyez sur **Entrée** au début de chaque ligne. **Words > Save as .lrc...** les garde pour d’autres programmes.
 
 À l’arrêt, **Listen** joue ce que vous avez chanté, **Again** jette la prise et recommence, et **Save...** exporte la chanson. Quitter la scène avec **Échap** laisse un morceau ordinaire : les pistes séparées, et votre voix, enregistrée sans effet, sur une piste nommée **Karaoke voice** avec les mêmes effets sur sa tranche.
 
@@ -1020,6 +1024,8 @@ Keywords: empty template delete all tracks remove lanes blank Playlist plus add 
 
 Un nouveau morceau n'a pas encore de pistes : les cartes au milieu disent comment il peut commencer. **None of these** laisse la Playlist vide et libre, comme tout ce que vous y déposez ou dessinez : un clic avec le crayon ou le pinceau pose le motif actuel et apporte sa piste, aussi sous la dernière piste. Le **+** montre à nouveau les cartes.
 
+Vous pouvez aussi tirer un motif hors de sa case, celle de l'afficheur ou celle au-dessus des pistes, et le lâcher là où il doit jouer. La lecture suit votre travail : le morceau dès que vous y avez mis un clip, le motif seul tant que celui que vous écrivez n'est nulle part dans le morceau. Cliquez sur **Song** ou **Pattern** dans l'afficheur pour choisir vous-même ; votre choix reste ensuite.
+
 Choisir **Fichier > New from Template > Empty (no tracks)** pour commencer avec une Playlist vierge et juste le Master dans le Mixer. **Empty** ouvre toujours le modèle original. Vous pouvez également choisir **Empty (no tracks)** comme modèle par défaut dans les paramètres généraux.
 
 Faites un clic droit sur un en-tête de piste et choisissez **Delete track**, **Delete selected tracks** ou **Delete all Playlist tracks**. La dernière option demande une confirmation. La suppression enlève ces voies et leurs clips de l'arrangement actuel. Enregistrer le projet pour conserver cette mise en page, ou utiliser Undo pour restaurer l'édition. Les pistes verrouillées ou gelées doivent être déverrouillées ou dégelées avant leur suppression.
@@ -1128,6 +1134,15 @@ Ouvrez le menu d'un clip audio pour ses actions de traitement et d'édition. Uti
 Clip gain, les fades et la taille de timeline sont des modifications Playlist. Le timing audio et le tuning vocal ont leurs propres chemins d'application et de désactivation. L'application d'un résultat déjà rendu peut faire entrer l'édition précédente dans le nouvel audio. Lisez la confirmation avant de les combiner.
 Lorsqu'un éditeur ARA est actif, effectuez sa modification sur un audio ordinaire avant d'appliquer des opérations de traitement de clip non supportées. Gardez le dossier rendu du projet et l'audio référencé lors du déplacement ou de l'archivage de la session.
 Related: Make a clip independent | Edit audio timing with warp markers | Tune vocals in the Playlist | Use an ARA audio editor
+
+### Régler le gain, la hauteur, le panoramique et les fondus d'un clip audio
+<!-- article-id: Set an audio clip's own gain, pitch, pan and fades -->
+Keywords: audio clip settings properties inspector double click gain pitch fine tune pan fade in fade out mute reverse region ML Sampler
+Dans l'apparence Studio, double-cliquez sur un clip audio. Ses propres réglages s'ouvrent dans l'inspecteur, sous son nom. Faites glisser une barre sur le côté pour la changer, maintenez Maj pour plus de précision, et double-cliquez dessus pour la remettre. **Mute** et **Reverse** sont sous les barres. Si plusieurs clips audio sont sélectionnés, ils changent tous ensemble, et une seule annulation défait un glissement. Cliquez sur le nom du clip dans l'inspecteur pour replier les réglages ou les montrer à nouveau.
+Ils appartiennent au clip : les autres clips du même fichier gardent les leurs, et le fichier reste tel quel.
+Maintenez Alt et double-cliquez, ou choisissez **Audio processing > Show channel settings** dans le menu du clip, pour ouvrir le canal qui le joue, comme ML Sampler. Settings > Input > Manage shortcuts change ce que chaque double-clic ouvre. Dans une apparence sans inspecteur, un double-clic ouvre le canal.
+
+Related: Make a clip independent | Add effects to a single audio clip | Import, trim and fade audio
 
 ### Ajouter des effets à un seul clip audio
 <!-- article-id: Add effects to a single audio clip -->
@@ -8295,14 +8310,14 @@ C'est une préférence par profil. Les choix sauvegardés existants dépassent l
 <!-- article-id: Setting: Show clip properties -->
 Keywords: setting: show clip properties reference controls options settings
 Choix disponibles: (désactivé); (aucun); Alt.
-Par défaut : Alt.
+Par défaut : (aucun).
 C'est une préférence par profil. Les choix sauvegardés existants dépassent la valeur par défaut. Une préférence cachée peut être révélée via Paramètres > Visibilité; une commande désactivée peut nécessiter un autre réglage ou un contexte pris en charge.
 
 ### Réglage : Afficher les paramètres du canal
 <!-- article-id: Setting: Show channel settings -->
 Keywords: setting: show channel settings reference controls options settings
 Choix disponibles: (désactivé); (aucun); Alt.
-Par défaut : (aucune).
+Par défaut : Alt.
 C'est une préférence par profil. Les choix sauvegardés existants dépassent la valeur par défaut. Une préférence cachée peut être révélée via Paramètres > Visibilité; une commande désactivée peut nécessiter un autre réglage ou un contexte pris en charge.
 
 ### Advanced Theme · conseils de contrôle 1

@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Instant;
 
+use crate::heard_words;
 use os_model::lyrics::{self, Phrase, Read};
 use os_model::{Clip, ClipSource};
 use os_session::live_voice::{self, Sound, Told};
@@ -49,6 +50,11 @@ pub enum Act {
     WordsFile,
     WordsSave,
     Forget,
+    /// Writes them by ear, in one of `heard_words::LANGUAGES`; no longer.
+    Write(u8),
+    Unwrite,
+    /// Corrects a line.
+    Line(u16),
     /// Finds the place of each line in what the singer sings; by hand, a key for each line.
     Place,
     Tap,
@@ -79,6 +85,9 @@ pub(crate) struct Stage {
     original: Option<(u16, Clip)>,
     listening: Option<mpsc::Receiver<Heard>>,
     heard: Heard,
+    /// The words are being written by ear; `wanted`: as soon as it is known where the singer sings, in this language.
+    writing: Option<heard_words::Job>,
+    wanted: Option<u8>,
     notes: Vec<Note>,
     low: f32,
     high: f32,
@@ -165,6 +174,12 @@ pub(crate) fn act(app: &mut App, act: Act) {
             app.file_dialog(FileDlg::new(Mode::Save, "Words", "words file", crate::dialog::Then::StageWordsSave).filter("Words", &["lrc"]).name(&name));
         }
         Act::Forget => { edit_words(app, Vec::new()); }
+        Act::Write(language) => write(app, language),
+        Act::Unwrite => { if let Some(stage) = stage(app) { (stage.writing, stage.wanted) = (None, None); } }
+        Act::Line(line) => {
+            let at = app.hits.iter().rev().find(|hit| hit.action == Action::Stage(act)).map_or((0.0, 0.0), |hit| (hit.rect.cx(), hit.rect.cy()));
+            pl::start_edit(&mut app.state, pl::EditTarget::StageWords(line), at);
+        }
         Act::Place => place(app),
         Act::Tap => tap(app),
     }
@@ -530,28 +545,112 @@ fn microphones(app: &mut App) {
 fn words(s: &State) -> &[lyrics::Line] { s.project.arrangement().map_or(&[], |arrangement| &arrangement.timeline.lyrics) }
 
 /// The words as they are, for one step back.
-fn remember(app: &mut App) {
-    let s = &mut app.state;
+fn remember(s: &mut State) {
     pl::arr_mut(s);
     let step = crate::history::Snap::Scoring(s.project.arrangement_index(), crate::scoring::data(s).clone());
     crate::history::record(s, "Words", step);
 }
 
 fn edit_words(app: &mut App, lines: Vec<lyrics::Line>) {
+    // Whoever has the words needs no ear for them.
+    if let Some(stage) = stage(app) { (stage.taps, stage.writing, stage.wanted) = (None, None, None); }
     if words(&app.state) == lines.as_slice() { return; }
-    remember(app);
+    remember(&mut app.state);
     pl::arr_mut(&mut app.state).timeline.lyrics = lines;
-    if let Some(stage) = stage(app) { stage.taps = None; }
 }
+
+/// Writes the words by ear. What that needs is downloaded the first time.
+fn write(app: &mut App, language: u8) {
+    let Some(on) = app.state.stage.as_deref() else { return };
+    // Where the singer sings is about to be known.
+    if on.listening.is_some() || on.splitting {
+        if let Some(stage) = stage(app) { stage.wanted = Some(language); }
+        return;
+    }
+    let file = |index: u16| app.state.project.channel(index).and_then(|channel| channel.sample_path.as_deref()).map(|path| PathBuf::from(crate::plugins::resolve_sample(path)));
+    let singer = on.original.as_ref().and_then(|(index, _)| file(*index));
+    let clip = clock(&app.state);
+    // The song as it was before its singer was taken out of it: its clip lies there still, muted.
+    let whole = clip.as_ref().and_then(|clip| pl::clips(&app.state).iter()
+        .find(|other| other.muted && (other.position, other.length) == (clip.position, clip.length))
+        .and_then(|other| match other.source { ClipSource::Channel(index) => file(index), _ => None }));
+    let first = clip.and_then(|clip| match clip.source { ClipSource::Channel(index) => file(index), _ => None });
+    let Some(song) = whole.clone().or(first) else { return };
+    let request = heard_words::Request {
+        song,
+        singer: singer.filter(|_| whole.is_some()),
+        voice: on.heard.phrases.iter().map(|phrase| (phrase.start, phrase.end)).collect(),
+        language: heard_words::LANGUAGES.get(usize::from(language)).and_then(|language| language.0),
+        likely: Language::current().tag(),
+    };
+    if let Some(stage) = stage(app) { (stage.writing, stage.wanted, stage.taps) = (Some(heard_words::start(request)), None, None); }
+}
+
+/// The lines come one after the other, while the song may be sung already.
+fn written(app: &mut App) {
+    let go = app.stem_job.is_none();
+    let Some(job) = app.state.stage.as_deref_mut().and_then(|stage| stage.writing.as_mut()) else { return };
+    let (before, first) = ((job.lines.len(), job.done, job.download), job.lines.is_empty());
+    let news = job.news(go);
+    if news.is_none() && before == (job.lines.len(), job.done, job.download) { return; }
+    let lines = match &news { Some(Ok(lines)) => lines.clone(), _ => job.lines.clone() };
+    if !lines.is_empty() {
+        if first { remember(&mut app.state); }
+        let lines = in_ticks(&app.state, &lines);
+        pl::arr_mut(&mut app.state).timeline.lyrics = lines;
+    }
+    if let Some(news) = news {
+        if let Some(stage) = stage(app) { stage.writing = None; }
+        if let Err(reason) = news { say(app, reason); }
+    }
+    app.invalidate();
+}
+
+/// What was typed for line `line`. Its words keep their times if there are as many as before; nothing takes it away.
+pub(crate) fn correct(s: &mut State, line: u16, text: &str) {
+    let text = text.trim();
+    let Some(old) = words(s).get(usize::from(line)) else { return };
+    if old.text == text { return; }
+    let count = text.split_whitespace().count();
+    let times = match (old.start, old.end) {
+        _ if old.words.len() == count => old.words.clone(),
+        (Some(start), Some(end)) if count > 1 && !old.words.is_empty() => {
+            // Longer words take longer.
+            let all = text.chars().count().max(1) as f64;
+            let mut before = 0;
+            text.split_whitespace().map(|word| {
+                let at = f64::from(start) + f64::from(end.saturating_sub(start)) * before as f64 / all;
+                before += word.chars().count() + 1;
+                at as u32
+            }).collect()
+        }
+        _ => Vec::new(),
+    };
+    remember(s);
+    let lines = &mut pl::arr_mut(s).timeline.lyrics;
+    if text.is_empty() { lines.remove(line.into()); return; }
+    (lines[usize::from(line)].text, lines[usize::from(line)].words) = (text.to_owned(), times);
+}
+
+pub(crate) fn line(s: &State, line: u16) -> String { words(s).get(usize::from(line)).map(|line| line.text.clone()).unwrap_or_default() }
 
 fn words_menu(app: &mut App) {
     let at = app.hits.iter().rev().find(|hit| hit.action == Action::Stage(Act::Words)).map_or((0.0, 0.0), |hit| (hit.rect.x, hit.rect.bottom() + 6.0));
     let press = |label: &'static str, act| PItem::new(label, Cmd::Press(Box::new(Action::Stage(act))));
-    let mut items = vec![press("Paste the words", Act::Paste), press("Open .lrc or .txt...", Act::WordsFile)];
+    let by_ear = if app.state.stage.as_ref().is_some_and(|stage| stage.writing.is_some()) { press("Stop writing", Act::Unwrite) } else {
+        PItem::sub(by_ear(Language::current()), heard_words::LANGUAGES.iter().enumerate().map(|(k, language)| press(language.1, Act::Write(k as u8))).collect())
+    };
+    let mut items = vec![by_ear, press("Paste the words", Act::Paste), press("Open .lrc or .txt...", Act::WordsFile)];
     if !words(&app.state).is_empty() {
         items.extend([press("Find their place in the song", Act::Place), press("Time them by hand", Act::Tap), press("Save as .lrc...", Act::WordsSave), press("Remove the words", Act::Forget)]);
     }
     app.state.playlist.popup = Some(Popup { x: at.0, y: at.1, items, sub: None, scroll: [0; 2], cascade: Vec::new() });
+}
+
+/// The first time it says how much is downloaded.
+fn by_ear(language: Language) -> String {
+    let text = language.text("Write the words by ear");
+    if heard_words::installed() { text.to_owned() } else { format!("{text}  ·  {} MB", heard_words::megabytes()) }
 }
 
 pub(crate) fn words_file(app: &mut App, path: &std::path::Path) {
@@ -613,7 +712,7 @@ fn tap(app: &mut App) {
     // A hand is a little later than the ear.
     let map = app.state.project.tempo_map(app.state.tempo.max(1.0));
     let now = map.ticks_in(0, (map.seconds(app.transport.tick()) - 0.08).max(0.0)).round() as u32;
-    if line == 0 { remember(app); }
+    if line == 0 { remember(&mut app.state); }
     let lines = &mut pl::arr_mut(&mut app.state).timeline.lyrics;
     if line > 0 && lines[line - 1].end.is_none_or(|end| end > now || end <= lines[line - 1].start.unwrap_or(0)) { lines[line - 1].end = Some(now); }
     lines[line] = lyrics::Line { text: std::mem::take(&mut lines[line].text), start: Some(now), ..lyrics::Line::default() };
@@ -624,7 +723,7 @@ fn tap(app: &mut App) {
 /// Space, Enter and Escape on the stage. `false`: the key is somebody else's.
 pub(crate) fn key(app: &mut App, key: &winit::keyboard::Key) -> bool {
     use winit::keyboard::{Key, NamedKey};
-    if app.state.stage.is_none() || app.modal_open() || app.state.playlist.popup.is_some() { return false; }
+    if app.state.stage.is_none() || app.modal_open() || app.state.playlist.popup.is_some() || app.state.playlist.edit.is_some() { return false; }
     match key {
         Key::Named(NamedKey::Escape) if app.state.stage.as_ref().is_some_and(|stage| stage.taps.is_some()) => {
             if let Some(stage) = stage(app) { stage.taps = None; }
@@ -649,6 +748,7 @@ pub(crate) fn tick(app: &mut App) {
     }
     let heard = app.state.stage.as_ref().and_then(|stage| stage.listening.as_ref()).and_then(|heard| heard.try_recv().ok());
     if let Some(heard) = heard { listened(app, heard); }
+    written(app);
     // Headphones were plugged in, or pulled out.
     let now = output(app);
     if app.on_stage && !now.0.is_empty() && app.audio_rec.is_none() && app.state.stage.as_ref().is_some_and(|stage| stage.output != now) {
@@ -704,6 +804,9 @@ fn listened(app: &mut App, heard: Heard) {
     (stage.notes, stage.heard, stage.listening) = (notes, heard, None);
     // Words that came before what the singer sings was known.
     if words(&app.state).iter().any(|line| line.start.is_none()) { place(app); }
+    // None came: they are written by ear, unless that needs a download that nobody asked for.
+    let wanted = app.state.stage.as_ref().and_then(|stage| stage.wanted);
+    if wanted.is_some() || words(&app.state).is_empty() && heard_words::installed() { write(app, wanted.unwrap_or(0)); }
     app.invalidate();
 }
 
@@ -784,7 +887,9 @@ fn head(ui: &mut Ui, s: &State, stage: &Stage, w: f32) {
     ui.c.fill_circle(close.cx(), close.cy(), 17.0, LIGHT.with_alpha(if hot { 46 } else { 22 }));
     glyphs::draw(ui, &glyphs::CLOSE, close, 14.0, LIGHT);
     if crate::new_tracks::empty(s) { return; }
-    button(ui, Rect::new(66.0, y, 96.0, 34.0), Act::Words, language.text("Words"), false);
+    let words = Rect::new(66.0, y, 96.0, 34.0);
+    button(ui, words, Act::Words, language.text("Words"), false);
+    if let Some(job) = stage.writing.as_ref().filter(|job| !job.lines.is_empty()) { bar(ui, Rect::new(words.x + 12.0, words.bottom() - 5.0, words.w - 24.0, 3.0), job.done); }
     let name = title(s);
     ui.c.push_clip(Rect::new(w * 0.25, 0.0, w * 0.5, 70.0));
     ui.c.text_center(Font::new(18).bold(), Rect::new(w * 0.25, y, w * 0.5, 34.0), LIGHT.with_alpha(210), &name);
@@ -905,14 +1010,49 @@ fn sung(line: &lyrics::Line, until: f64, stage: &Stage, at: f64) -> f32 {
     if all > (end - start) * 0.3 { (before / all) as f32 } else { ((at - start) / (end - start)) as f32 }
 }
 
+/// The box in which a line is put right, in the line's place.
+pub(crate) fn edit_box(ui: &mut Ui, edit: &pl::TextEdit) {
+    let font = Font::new(30).bold();
+    let (w, h) = ((ui.c.size().0 * 0.8).min(1000.0), ui.c.line_height(font) + 20.0);
+    let r = Rect::new((edit.at.0 - w / 2.0).round(), (edit.at.1 - h / 2.0).round(), w, h);
+    ui.hit(r, Action::Swallow, "");
+    ui.c.fill_rrect(r, 12.0, DEEP[1]);
+    ui.c.stroke_rrect(r, 12.0, 1.5, WARM);
+    crate::views::playlist::inline_text(ui, edit, r.inset(8.0), font, LIGHT);
+}
+
+/// How much is done, from 0 to 1.
+fn bar(ui: &mut Ui, r: Rect, done: f32) {
+    ui.c.fill_rrect(r, r.h / 2.0, LIGHT.with_alpha(40));
+    let long = r.w * done.clamp(0.0, 1.0);
+    if long > 0.0 { ui.c.fill_rrect(Rect::new(r.x, r.y, long.max(r.h), r.h), r.h / 2.0, WARM); }
+}
+
+/// The words are on their way.
+fn writing(ui: &mut Ui, stage: &Stage, place: Rect) {
+    let language = Language::current();
+    let job = stage.writing.as_ref();
+    let mega = |bytes: u64| (bytes + 500_000) / 1_000_000;
+    let (text, done) = match job.and_then(|job| job.download) {
+        Some((count, of)) => (format!("{}  {} / {} MB", language.text("Downloading..."), mega(count), mega(of)), count as f32 / of.max(1) as f32),
+        None => (language.text("Writing the words...").to_owned(), job.map_or(0.0, |job| job.done)),
+    };
+    let y = place.cy() - 56.0;
+    ui.c.text_center(Font::new(22).bold(), Rect::new(place.x, y, place.w, 32.0), LIGHT, &text);
+    bar(ui, Rect::new(place.cx() - 160.0, y + 46.0, 320.0, 6.0), done);
+    button(ui, Rect::new(place.cx() - 60.0, y + 72.0, 120.0, 38.0), Act::Unwrite, language.text("Stop"), false);
+}
+
 fn lines(ui: &mut Ui, s: &State, stage: &Stage, place: Rect, at: f64, playing: bool) {
     let language = Language::current();
     let words = words(s);
     if words.is_empty() {
+        if stage.writing.is_some() || stage.wanted.is_some() { return writing(ui, stage, place); }
         if stage.sings { return; }
-        let y = place.cy() - 26.0;
-        button(ui, Rect::new(place.cx() - 230.0, y, 220.0, 48.0), Act::Paste, language.text("Paste the words"), false);
-        button(ui, Rect::new(place.cx() + 10.0, y, 220.0, 48.0), Act::WordsFile, language.text("Open .lrc or .txt..."), false);
+        let y = place.cy() - 56.0;
+        button(ui, Rect::new(place.cx() - 230.0, y, 460.0, 48.0), Act::Write(0), &by_ear(language), true);
+        button(ui, Rect::new(place.cx() - 230.0, y + 60.0, 222.0, 48.0), Act::Paste, language.text("Paste the words"), false);
+        button(ui, Rect::new(place.cx() + 8.0, y + 60.0, 222.0, 48.0), Act::WordsFile, language.text("Open .lrc or .txt..."), false);
         return;
     }
     if let Some(line) = stage.taps {
@@ -945,6 +1085,13 @@ fn lines(ui: &mut Ui, s: &State, stage: &Stage, place: Rect, at: f64, playing: b
     let until = begins(k + 1).min(begins(k) + 16.0 * beat);
     let widths: Vec<f32> = texts.iter().map(|row| ui.c.text_width(font, row)).collect();
     let mut left = sung(line, until, stage, at) * widths.iter().sum::<f32>();
+    // A line is put right by a click, while nothing plays.
+    if !playing && !stage.sings {
+        ui.hit(Rect::new(place.x, y, place.w, tall * widths.len() as f32), Action::Stage(Act::Line(k as u16)), language.text("Correct this line").to_owned());
+    }
+    // The box stands in its place while it is put right.
+    let corrected = s.playlist.edit.as_ref().is_some_and(|edit| edit.target == pl::EditTarget::StageWords(k as u16));
+    let texts = if corrected { Vec::new() } else { texts };
     for (row, wide) in texts.iter().zip(&widths) {
         let x = (place.cx() - wide / 2.0).round();
         ui.c.text(font, x, y, LIGHT.with_alpha(if playing { 150 } else { 230 }), row);

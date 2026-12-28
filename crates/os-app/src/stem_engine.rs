@@ -7,13 +7,12 @@
 //! It knows nothing of clips, tracks and dialogs, which are `stem_separation`'s. No audio leaves the computer.
 use crate::dialog::PERCENT;
 use os_stems::{Network, Stem};
-use sha2::{Digest, Sha256};
+use crate::model_file::{ModelFile, check, io, megabytes};
 use std::{
     fs,
-    io::{Read, Write},
+    io::Write,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
+    sync::atomic::AtomicBool,
 };
 
 type Result<T> = std::result::Result<T, String>;
@@ -42,7 +41,7 @@ impl Model {
 
     /// The size of the download.
     pub(crate) fn megabytes(self) -> u64 {
-        megabytes(self.asset().size)
+        megabytes(self.asset().model.size)
     }
 }
 
@@ -122,8 +121,8 @@ impl Engine {
             if !download {
                 return Err("The separation model is missing. Choose Stem separation again to download it.".into());
             }
-            let (size, mut told) = (self.asset.size, 0);
-            self.asset.download(&self.root, stop, |count| {
+            let (size, mut told) = (self.asset.model.size, 0);
+            self.asset.model.download(&self.root.join("models"), false, stop, |count| {
                 if count >= told + size / 200 || count == size {
                     told = count;
                     progress(Progress::Downloading(count, size));
@@ -135,7 +134,7 @@ impl Engine {
         let sample =
             os_engine::sample::load_shared(input).map_err(|e| format!("Could not decode the sample: {e}"))?;
         let mut network = {
-            let model = self.asset.read(&self.root)?;
+            let model = self.asset.model.read(&self.root.join("models"))?;
             check(stop)?;
             (self.open)(model, self.asset.stems, self.threads).map_err(|e| e.to_string())?
         };
@@ -165,29 +164,30 @@ impl Engine {
     }
 }
 
-/// A model on Hugging Face, at a fixed revision.
+/// A model and what it answers.
 struct Asset {
-    file: &'static str,
-    url: &'static str,
-    size: u64,
-    sha256: &'static str,
+    model: ModelFile,
     /// Its stems, in the order of its answer.
     stems: &'static [Stem],
 }
 
 static FOUR: Asset = Asset {
-    file: "htdemucs_fp16weights.onnx",
-    url: "https://huggingface.co/StemSplitio/htdemucs-onnx/resolve/d54ed9eb60e258ea82131c6ee14578628816456a/htdemucs_fp16weights.onnx",
-    size: 165_612_636,
-    sha256: "d05c269d0178d2a72ad484b10b11dd370193fc923201c3b27a99f848745db70a",
+    model: ModelFile {
+        file: "htdemucs_fp16weights.onnx",
+        url: "https://huggingface.co/StemSplitio/htdemucs-onnx/resolve/d54ed9eb60e258ea82131c6ee14578628816456a/htdemucs_fp16weights.onnx",
+        size: 165_612_636,
+        sha256: "d05c269d0178d2a72ad484b10b11dd370193fc923201c3b27a99f848745db70a",
+    },
     stems: &[Stem::Drums, Stem::Bass, Stem::Other, Stem::Vocals],
 };
 
 static SIX: Asset = Asset {
-    file: "htdemucs_6s_fp16weights.onnx",
-    url: "https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/49df9b6989cf2150840ea65b0bef77a2e471b678/htdemucs_6s_fp16weights.onnx",
-    size: 136_428_532,
-    sha256: "7ce55792e2231c93fbf92de95f5fd5b3a5e6c89f7db690dfd693e8f1dce56869",
+    model: ModelFile {
+        file: "htdemucs_6s_fp16weights.onnx",
+        url: "https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/49df9b6989cf2150840ea65b0bef77a2e471b678/htdemucs_6s_fp16weights.onnx",
+        size: 136_428_532,
+        sha256: "7ce55792e2231c93fbf92de95f5fd5b3a5e6c89f7db690dfd693e8f1dce56869",
+    },
     stems: &[Stem::Drums, Stem::Bass, Stem::Other, Stem::Vocals, Stem::Guitar, Stem::Piano],
 };
 
@@ -196,80 +196,16 @@ impl Asset {
         self.stems.iter().copied().find(|s| s.name() == name).ok_or_else(|| format!("This model has no \"{name}\" stem"))
     }
 
-    fn path(&self, root: &Path) -> PathBuf {
-        root.join("models").join(self.file)
-    }
-
     fn installed(&self, root: &Path) -> bool {
-        fs::metadata(self.path(root)).is_ok_and(|m| m.is_file() && m.len() == self.size)
+        self.model.installed(&root.join("models"))
     }
-
-    /// The model, once its SHA-256 is right. A damaged file goes, so that the next try downloads it again.
-    fn read(&self, root: &Path) -> Result<Vec<u8>> {
-        let path = self.path(root);
-        let bytes = io(fs::read(&path))?;
-        if format!("{:x}", Sha256::digest(&bytes)) != self.sha256 {
-            let _ = fs::remove_file(path);
-            return Err("The separation model was damaged. Choose Stem separation again to download it.".into());
-        }
-        Ok(bytes)
-    }
-
-    /// Downloads the model. It takes its place only when it is whole and its SHA-256 is right.
-    fn download(&self, root: &Path, stop: &AtomicBool, mut progress: impl FnMut(u64)) -> Result<()> {
-        let path = self.path(root);
-        let part = path.with_extension("part");
-        let mut fetch = || {
-            let response = ureq::AgentBuilder::new()
-                .timeout_connect(Duration::from_secs(30))
-                .timeout_read(Duration::from_secs(30))
-                .build()
-                .get(self.url)
-                .call()
-                .map_err(|e| format!("The download failed: {e}"))?;
-            let mut input = response.into_reader();
-            let mut out = io(fs::File::create(&part))?;
-            let (mut hash, mut count, mut buf) = (Sha256::new(), 0, vec![0; 1 << 16]);
-            while count <= self.size {
-                check(stop)?;
-                let n = input.read(&mut buf).map_err(|e| format!("The download failed: {e}"))?;
-                if n == 0 {
-                    break;
-                }
-                io(out.write_all(&buf[..n]))?;
-                hash.update(&buf[..n]);
-                count += n as u64;
-                progress(count);
-            }
-            if count != self.size || format!("{:x}", hash.finalize()) != self.sha256 {
-                return Err("The downloaded model failed verification. Please try again.".into());
-            }
-            io(out.sync_all())
-        };
-        let result = io(fs::create_dir_all(root.join("models"))).and_then(|()| fetch());
-        if result.is_err() {
-            let _ = fs::remove_file(&part);
-        }
-        result.and_then(|()| io(fs::rename(part, path)))
-    }
-}
-
-fn megabytes(bytes: u64) -> u64 {
-    (bytes + 500_000) / 1_000_000
-}
-
-fn check(stop: &AtomicBool) -> Result<()> {
-    if stop.load(Ordering::Relaxed) { Err("Cancelled".into()) } else { Ok(()) }
-}
-
-fn io<T>(r: std::io::Result<T>) -> Result<T> {
-    r.map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::TcpListener;
+    use sha2::{Digest, Sha256};
+    use std::{io::Read, net::TcpListener, sync::atomic::Ordering, time::Duration};
 
     /// Hands every stem a tenth of what it hears.
     struct Tenths(&'static [Stem]);
@@ -311,13 +247,8 @@ mod tests {
             let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {claimed}\r\nConnection: close\r\n\r\n");
             let _ = stream.write_all(sent);
         });
-        Box::leak(Box::new(Asset {
-            file: "model.onnx",
-            url: url.leak(),
-            size: PAYLOAD.len() as u64,
-            sha256: format!("{:x}", Sha256::digest(PAYLOAD)).leak(),
-            stems,
-        }))
+        let sha256 = format!("{:x}", Sha256::digest(PAYLOAD)).leak();
+        Box::leak(Box::new(Asset { model: ModelFile { file: "model.onnx", url: url.leak(), size: PAYLOAD.len() as u64, sha256 }, stems }))
     }
     fn engine(dir: &tempfile::TempDir, asset: &'static Asset) -> Engine {
         Engine { root: dir.path().join("Stem separation"), asset, threads: 2, open: |model, stems, threads| {
@@ -410,7 +341,7 @@ mod tests {
         let engine = engine(&dir, served(FOUR.stems, PAYLOAD, PAYLOAD.len()));
         let (song, go) = (song(&dir), AtomicBool::new(false));
         fs::create_dir_all(engine.root.join("models")).unwrap();
-        fs::write(engine.asset.path(&engine.root), b"a model of a mOdel").unwrap();
+        fs::write(engine.asset.model.path(&engine.root.join("models")), b"a model of a mOdel").unwrap();
         assert!(engine.asset.installed(&engine.root), "its length is right");
         assert!(engine.separate(&song, &["vocals"], true, &go, |_| {}).unwrap_err().contains("damaged"));
         assert!(!engine.asset.installed(&engine.root));
@@ -420,7 +351,7 @@ mod tests {
     #[test]
     fn nothing_is_downloaded_unasked() {
         let dir = tempfile::tempdir().unwrap();
-        let asset = Asset { file: "model.onnx", url: "http://127.0.0.1:1/", size: 1, sha256: "", stems: FOUR.stems };
+        let asset = Asset { model: ModelFile { file: "model.onnx", url: "http://127.0.0.1:1/", size: 1, sha256: "" }, stems: FOUR.stems };
         let engine = engine(&dir, Box::leak(Box::new(asset)));
         let result = engine.separate(&song(&dir), &["vocals"], false, &AtomicBool::new(false), |_| panic!("nothing runs"));
         assert!(result.unwrap_err().contains("missing"));
@@ -441,7 +372,7 @@ mod tests {
         });
         let dir = tempfile::tempdir().unwrap();
         let song = song(&dir);
-        let asset = Asset { file: "model.onnx", url: url.leak(), size: 1_000_000, sha256: "", stems: FOUR.stems };
+        let asset = Asset { model: ModelFile { file: "model.onnx", url: url.leak(), size: 1_000_000, sha256: "" }, stems: FOUR.stems };
         let downloading = engine(&dir, Box::leak(Box::new(asset)));
         let stop = AtomicBool::new(false);
         let result = downloading.separate(&song, &["vocals"], true, &stop, |p| {
@@ -492,9 +423,9 @@ mod tests {
             (Model::Six, &["vocals", "drums", "bass", "other", "guitar", "piano"], 136),
         ] {
             let asset = model.asset();
-            assert!(asset.url.starts_with("https://huggingface.co/") && asset.url.ends_with(asset.file));
-            assert!(!asset.url.contains("/main/"), "a revision, not a branch");
-            assert_eq!(asset.sha256.len(), 64);
+            assert!(asset.model.url.starts_with("https://huggingface.co/") && asset.model.url.ends_with(asset.model.file));
+            assert!(!asset.model.url.contains("/main/"), "a revision, not a branch");
+            assert_eq!(asset.model.sha256.len(), 64);
             assert_eq!(model.megabytes(), size);
             assert_eq!(asset.stems.len(), stems.len());
             for stem in stems {
@@ -503,7 +434,7 @@ mod tests {
             }
             assert!(asset.stem("kick").is_err());
         }
-        assert_eq!(Progress::Downloading(41, FOUR.size).told(), ("Downloading the separation model...", (41, FOUR.size)));
+        assert_eq!(Progress::Downloading(41, FOUR.model.size).told(), ("Downloading the separation model...", (41, FOUR.model.size)));
         assert_eq!(Progress::Separating(0.429).told(), ("Separating...", (42, PERCENT)));
     }
 

@@ -1,0 +1,15 @@
+[package]
+name = "os-words"
+description = "AQUILA's ear for words: what is sung or said in a sound, and when"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+realfft = "3.5"
+rten = { version = "0.28", default-features = false, features = ["onnx_format", "contrib"] }
+rten-tensor = "0.28"
+serde_json = "1"

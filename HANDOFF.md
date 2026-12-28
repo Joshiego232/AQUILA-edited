@@ -1845,3 +1845,21 @@ La 27.1 è stata annullata alle 19:29, su richiesta, per farci stare queste corr
 - **Sulla 27.1** la strada è trascinare il pattern da Browser > i tre puntini > Current project > Patterns, oppure le schede Instrument e Drums.
 - **Tonalità:** stava solo in Options > Project > Project key and scale. Nell'aspetto Studio ora è nel display, sotto 4/4 (`Action::SongKey`, `harmony::song_key_text` e `song_key_menu`); "Key" in grigio se la canzone non ne ha una. Scrive `Project::harmony` con un solo annulla (`Snap::Harmony`) e non accende l'ombra della scala nel piano roll, come fanno invece `HCmd::Root` e `HCmd::Scale`.
 - **Prove:** `what_is_drawn_under_the_last_track_brings_a_track`, `the_songs_key_is_in_the_display`.
+
+## 55. Play segue il lavoro, pattern dalla casella, audio sul mixer, impostazioni della clip (per la 28.1) — 28 dicembre 2026
+
+- **Play** (`App::follow_work`, `playlist::Plays`, solo stile Studio): a trasporto fermo passa al brano quando si mette una clip a mano (`PlaylistState::placed`, acceso in `push_placement` e `paint_to`), e torna al pattern finché quello che si scrive ha note e non è nel brano (`loose_pattern`). Chi sceglie nel display (`PatSong`) comanda fino al progetto dopo; ciò che suona non si interrompe. Un clic sul righello vale per il brano.
+- **Pattern trascinato** dalla casella del display (`PatternPrev`) e da quella sopra le tracce (`PlClips`): stesso `Drag::ClipPicker` dell'elenco, con `armed` che ricorda la casella. Lasciato dov'era, apre il menu di prima.
+- **Audio sul mixer** (`drops::on_mixer`, `App::import_sounds`, `mixer_drop_strip`): una traccia e un insert per file, dalla striscia sotto il puntatore in poi (`MixerUi::free_from`); dal browser, dal Finder e nella finestra staccata. Un passo indietro solo.
+- **Clip audio** (`clip_props::Setting`, `views/inspector.rs`): doppio clic = guadagno, intonazione, pan, dissolvenze, muto e inverti nell'ispettore. Alt+doppio clic apre il canale (ML Sampler). I valori di fabbrica di "Manage shortcuts" si sono scambiati; senza ispettore il doppio clic apre il canale come prima.
+- Annulla tiene selezionate le clip che non si sono mosse (`playlist::restore`), e ciò che si disegna sotto l'ultima traccia agganciata è un passo solo (`press_track`).
+
+## 56. Karaoke: le parole a orecchio (per la 28.1) — 28 dicembre 2026
+
+- **Modello:** Whisper large-v3-turbo (MIT) in ONNX a 4 bit, `onnx-community/whisper-large-v3-turbo_timestamped` alla revisione `b3f77bf9a8c4`: 760 MB in tre file, scaricati una volta in `<cartella utente>/Words`, con SHA-256 e ripresa se la linea cade (`model_file.rs`, ora comune con gli stem).
+- **Perché questo.** Provati su cinque nostre canzoni con il testo scritto da noi: Whisper turbo sbaglia circa il 12% delle parole, Parakeet v3 di NVIDIA e Qwen3-ASR 0.6B il 22%, Whisper small oltre il 50%. Tutti sentono meglio **dal brano intero** che dalla voce separata; la voce separata serve per la lingua, per sapere dove si canta e per non inventare parole sulla musica.
+- **`crates/os-words`** (non conosce l'app): `mel.rs`, `whisper.rs`. Tratti di 30 s tagliati dove il cantante respira (`Song::next`), lingua decisa sui primi tratti di brano e voce, tre modi di scrivere seguiti insieme (`WAYS`), tempo di ogni parola dall'attenzione (`times`), via ciò che cade dove nessuno canta (`settle`) e le frasi inventate note (`made_up`). `cargo run -p os-words --example hear` lo prova su un file a 16 kHz.
+- **`heard_words.rs`**: il lavoro in sottofondo e le righe (`lines`: a capo a ogni frase, respiro o oltre 38 lettere). Non gira mai insieme alla separazione (`Job::news(go)`), e lascia due processori all'audio.
+- **Palco:** parte da solo quando si sa dove canta il cantante, se il modello c'è già; altrimenti un pulsante dice quanti MB. Le righe arrivano man mano e si può già cantare. Un clic su una riga ferma la corregge (`EditTarget::StageWords`). Parole incollate o aperte vincono sull'orecchio. In "Words" si sceglie la lingua.
+- **Tempi su un M4:** prime righe dopo 10–15 s, un minuto di canzone in 20–30 s (mentre l'altro lavoro compilava), 1,7 GB di memoria finché ascolta.
+- **Resta da fare:** su computer senza molta memoria (8 GB) non è stato provato; il canto di gruppo e i vocalizzi danno qualche "ah" in più.

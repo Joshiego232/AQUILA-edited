@@ -164,6 +164,11 @@ fn windows_preferred_languages() -> Vec<String> {
 pub struct Language(usize);
 
 impl Language {
+    /// As `it`, in the order of `choice_for_locale`.
+    pub fn tag(self) -> &'static str {
+        ["en", "fr", "es", "de", "pt", "it", "ko", "ja", "zh", "ru"].get(self.0).copied().unwrap_or("en")
+    }
+
     pub fn current() -> Self {
         Self(super::index(&super::INTERFACE_LANGUAGE))
     }

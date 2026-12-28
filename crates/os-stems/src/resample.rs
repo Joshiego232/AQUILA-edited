@@ -10,7 +10,7 @@ use os_dsp::sinc_kernel::BlackmanSinc;
 const HALF: f64 = 32.0;
 
 /// Resamples by the ratio of two rates. Between equal rates every frame is passed on as it is.
-pub(crate) struct Resampler {
+pub struct Resampler {
     /// Input frames per output frame: `step / per`, in lowest terms.
     step: u64,
     per: u64,

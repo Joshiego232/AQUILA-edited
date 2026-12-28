@@ -834,6 +834,8 @@ pub enum EditTarget {
     MixerInputDelay(u16),
     PlaybackDelay(usize),
     SlotName(u16, u8),
+    /// A line of the karaoke's words.
+    StageWords(u16),
     /// The name of member `.2` (its id) of the container at place (`.0`, `.1`): a track and slot, or a rack row and
     /// `container::CHANNEL` (Lemon Studio's design, `crate::container::rename`).
     MemberName(u16, u8, u32),
@@ -8386,6 +8388,7 @@ pub fn start_edit(s: &mut State, target: EditTarget, at: (f32, f32)) {
         EditTarget::CompoundName(id) => compound::name(s, id),
         EditTarget::Region(index,..)=>regions::name(s,index),
         EditTarget::Tempo => format!("{:.3}", s.tempo),
+        EditTarget::StageWords(line) => crate::stage::line(s, line),
         EditTarget::Handle(i, h) => clips(s).get(i).map_or_else(String::new, |c| crate::clip_handles::text(c, h)),
         EditTarget::VisualText(key, artist) => crate::visual_scenes::text(s, key, artist),
         EditTarget::VisualValue(key, param) => crate::visual_scenes::value_text(s, key, param),
@@ -8518,6 +8521,9 @@ pub fn commit_edit(s: &mut State) {
     if let EditTarget::TrackName(t) = e.target {
         return rename_track(s, t, &e.text);
     }
+    if let EditTarget::StageWords(line) = e.target {
+        return crate::stage::correct(s, line, &e.text);
+    }
     // The pattern's and the arrangement's names record their own step (a command on the project), and the name box
     // ArrAdd / ArrClone opened joins theirs (`newest_done`): a snapshot here would come first and split it off.
     if !matches!(e.target, EditTarget::PatternName(_) | EditTarget::ArrangementName) {
@@ -8525,7 +8531,7 @@ pub fn commit_edit(s: &mut State) {
     }
     let text = e.text.trim().to_string();
     match e.target {
-        EditTarget::VisualText(..) | EditTarget::VisualValue(..) | EditTarget::Tempo | EditTarget::TimelineTempo(_) | EditTarget::TimelineTempoPosition(_) | EditTarget::TimelineChord(_) | EditTarget::TimelineVideoStart(_) | EditTarget::TimelineMarkerSeconds(_) => unreachable!(),
+        EditTarget::StageWords(_) | EditTarget::VisualText(..) | EditTarget::VisualValue(..) | EditTarget::Tempo | EditTarget::TimelineTempo(_) | EditTarget::TimelineTempoPosition(_) | EditTarget::TimelineChord(_) | EditTarget::TimelineVideoStart(_) | EditTarget::TimelineMarkerSeconds(_) => unreachable!(),
         EditTarget::ArrangementName => {
             if !text.trim().is_empty() {
                 // The box ArrAdd / ArrClone just opened names the arrangement they made: their step, not a second one.

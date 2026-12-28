@@ -16,6 +16,7 @@ mod separate;
 
 pub use htdemucs::open;
 pub use join::{SEGMENT, STRIDE};
+pub use resample::Resampler;
 pub use separate::{Audio, Network, separate};
 
 /// The sample rate the network works at.
