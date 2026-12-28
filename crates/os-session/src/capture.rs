@@ -402,12 +402,16 @@ pub fn open_input(name: &str) -> Result<InputStream, String> {
 /// `None`: the device's own, where no length was chosen or the device does not take it.
 #[cfg(feature = "device")]
 fn input_block(takes: &cpal::SupportedBufferSize, chosen: Option<u32>) -> Option<u32> {
-    let cpal::SupportedBufferSize::Range { min, max } = takes else { return None };
+    let cpal::SupportedBufferSize::Range { min, max } = *takes else { return None };
     let wanted = match chosen? {
-        crate::audio_cfg::SMALLEST => (*min).max(32),
+        crate::audio_cfg::SMALLEST => min.max(32),
         frames => frames,
     };
-    (*min..=*max).contains(&wanted).then_some(wanted)
+    if wanted < min {
+        (min <= max).then_some(min)
+    } else {
+        (min..=max).contains(&wanted).then_some(wanted)
+    }
 }
 
 /// The block that a program with audio settings of its own asks for; before it does, this crate's settings say it.
@@ -854,6 +858,8 @@ mod tests {
         assert_eq!(input_block(&takes, Some(8192)), None);
         assert_eq!(input_block(&takes, None), None, "nothing chosen: the device's own");
         assert_eq!(input_block(&cpal::SupportedBufferSize::Unknown, Some(128)), None);
+        let floor64 = cpal::SupportedBufferSize::Range { min: 64, max: 4096 };
+        assert_eq!(input_block(&floor64, Some(32)), Some(64), "below min rises to min instead of falling back");
     }
     #[test]
     fn recording_file_names_never_overwrite_an_existing_take() {

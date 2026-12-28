@@ -78,8 +78,16 @@ pub enum Set {
 
 /// Sample rates the settings offer.
 pub const RATES: [u32; 6] = [44100, 48000, 88200, 96000, 176400, 192000];
-/// Buffer lengths the settings offer, frames.
-pub const BUFFERS: [u32; 8] = [64, 128, 256, 512, 1024, 2048, 4096, 8192];
+/// Buffer lengths the settings offer, frames (16 and 32 are shown only when the device accepts them).
+pub const BUFFERS: [u32; 10] = [16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192];
+
+/// Buffer lengths to offer for a device reporting `buffers` (`None`: unknown, keep the list starting at 64).
+pub fn buffer_choices(buffers: Option<(u32, u32)>) -> Vec<u32> {
+    match buffers {
+        Some((min, max)) => BUFFERS.into_iter().filter(|&b| (min..=max).contains(&b)).collect(),
+        None => BUFFERS.into_iter().filter(|&b| b >= 64).collect(),
+    }
+}
 
 static CURRENT: Mutex<Option<AudioCfg>> = Mutex::new(None);
 
@@ -433,17 +441,25 @@ pub fn output(cfg: &AudioCfg) -> Result<Output, String> {
     let through_server = server(cfg);
     #[cfg(not(target_os = "linux"))]
     let through_server = false;
-    if let Some(b) = wanted_buffer(cfg.buffer, through_server) {
-        let fits = match range {
-            // Windows shared mode takes any length (it sizes the device buffer; blocks stay one device period).
-            SupportedBufferSize::Range { min, max } => cfg!(windows) || (min..=max).contains(&b),
-            SupportedBufferSize::Unknown => true,
-        };
-        if fits {
-            config.buffer_size = BufferSize::Fixed(b);
-        }
+    if let Some(b) = wanted_buffer(cfg.buffer, through_server)
+        && let Some(b) = fit_buffer(b, &range)
+    {
+        config.buffer_size = BufferSize::Fixed(b);
     }
     Ok(Output { host: host.id().name(), name: device_name(&device), device, format, config, buffers })
+}
+
+/// Fits `wanted` into the device's buffer range. Below `min`, rises to `min` instead of falling back to the device's
+/// default length (which may be 512 or more).
+#[cfg(feature = "device")]
+fn fit_buffer(wanted: u32, range: &SupportedBufferSize) -> Option<u32> {
+    match *range {
+        // Windows shared mode takes any length (it sizes the device buffer; blocks stay one device period).
+        SupportedBufferSize::Range { .. } if cfg!(windows) => Some(wanted),
+        SupportedBufferSize::Range { min, max } if wanted < min => (min <= max).then_some(min),
+        SupportedBufferSize::Range { min, max } => (min..=max).contains(&wanted).then_some(wanted),
+        SupportedBufferSize::Unknown => Some(wanted),
+    }
 }
 
 /// The buffer length a stream asks for, `chosen` being the setting. "Smallest" is exclusive mode's; elsewhere it is the
@@ -649,5 +665,20 @@ mod tests {
         let want = if cfg!(target_os = "linux") { Some(512) } else { None };
         assert_eq!(AudioCfg::default().buffer, want);
         assert_eq!(AudioCfg::parse("rate=48000\n").buffer, want, "a settings file without a buffer length");
+    }
+
+    #[test]
+    fn buffers_follow_the_device_range_and_rise_to_its_minimum() {
+        assert_eq!(buffer_choices(None), [64, 128, 256, 512, 1024, 2048, 4096, 8192]);
+        assert_eq!(buffer_choices(Some((64, 2048))), [64, 128, 256, 512, 1024, 2048]);
+        assert_eq!(buffer_choices(Some((32, 512))), [32, 64, 128, 256, 512]);
+        assert_eq!(buffer_choices(Some((16, 4096))), [16, 32, 64, 128, 256, 512, 1024, 2048, 4096]);
+        let range = SupportedBufferSize::Range { min: 64, max: 4096 };
+        assert_eq!(fit_buffer(32, &range), Some(if cfg!(windows) { 32 } else { 64 }));
+        assert_eq!(fit_buffer(16, &range), Some(if cfg!(windows) { 16 } else { 64 }));
+        assert_eq!(fit_buffer(128, &range), Some(128));
+        assert_eq!(fit_buffer(8192, &range), if cfg!(windows) { Some(8192) } else { None });
+        assert_eq!(fit_buffer(32, &SupportedBufferSize::Unknown), Some(32));
+        assert_eq!(fit_buffer(32, &SupportedBufferSize::Range { min: 16, max: 4096 }), Some(32));
     }
 }

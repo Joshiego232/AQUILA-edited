@@ -217,6 +217,8 @@ pub struct SettingsUi {
     /// What the chosen Windows device offers for short buffers (`device::periods`; `None` under an ASIO driver, off
     /// Windows, or when Windows does not say).
     pub periods: Option<crate::device::Periods>,
+    /// The buffer length range `(min, max)` reported by the selected non-ASIO device (`Output::buffers`).
+    pub buffers: Option<(u32, u32)>,
     /// The chosen ASIO driver as it last opened in this session (its rate and buffer length, the rates and lengths it
     /// takes), whether an ASIO driver is open now (Show ASIO panel works), and the device playing in place of the
     /// driver chosen (`DeviceInfo::instead`).
@@ -453,7 +455,7 @@ impl SettingsUi {
     }
 
     pub(crate) fn latency_presets(&self) -> Vec<(&'static str, Option<u32>)> {
-        use crate::audio_cfg::{BUFFERS, SMALLEST};
+        use crate::audio_cfg::SMALLEST;
         let asio = self.audio.asio_driver().is_some();
         let rate = self.rate.unwrap_or(44100);
         let mut sizes = if asio {
@@ -466,7 +468,7 @@ impl SettingsUi {
             }
             sizes
         } else {
-            BUFFERS.to_vec()
+            crate::audio_cfg::buffer_choices(self.buffers)
         };
         sizes.sort_unstable();
         sizes.dedup();

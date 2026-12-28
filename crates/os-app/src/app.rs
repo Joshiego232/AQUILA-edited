@@ -8131,6 +8131,11 @@ impl App {
         st.inputs = inputs;
         // What the Windows device offers for short buffers (spec: audio/wasapi-low-latency.md 4.3).
         st.periods = if cfg.asio_driver().is_some() { None } else { crate::device::periods(cfg.device.as_deref()) };
+        st.buffers = if cfg.asio_driver().is_some() || cfg!(windows) || crate::transport::is_headless() {
+            None
+        } else {
+            crate::audio_cfg::output(&cfg).ok().and_then(|o| o.buffers)
+        };
         st.audio = cfg;
         st.rate = Transport::device_rate();
         self.audio_status();
@@ -8199,7 +8204,7 @@ impl App {
 
     /// The menu of an Audio page combo, under its box (`x`, `y`).
     fn audio_menu(&mut self, label: &str, x: f32, y: f32) {
-        use crate::audio_cfg::{Set, BUFFERS, RATES, SMALLEST};
+        use crate::audio_cfg::{Set, RATES, SMALLEST};
         use crate::playlist::{Cmd, Mark, PItem, Popup};
         use views::settings::{ANIMATIONS, BUFFER_LENGTH, INPUT_DEVICE, LATENCY_PRESET, MODE, MODE_EXCLUSIVE, MODE_SHARED, OUTPUT_DEVICE, SAMPLE_RATE};
         let st = &self.state.settings;
@@ -8303,7 +8308,7 @@ impl App {
                         }
                         (format!("Device ({})", text(p.own(x, rate))), p.sizes(x, rate))
                     }
-                    (None, _, None) => ("Device default".to_string(), BUFFERS.to_vec()),
+                    (None, _, None) => ("Device default".to_string(), crate::audio_cfg::buffer_choices(st.buffers)),
                 };
                 std::iter::once(PItem::new(own, Cmd::Audio(Set::Buffer(None))).mark(Mark::Radio(cfg.buffer.is_none())))
                     .chain(smallest)
@@ -52884,6 +52889,27 @@ MLStudioColor.detail_edge=#778899");
         crate::workspace_visibility::toggle(views::settings::AUDIO_ADVANCED_VISIBILITY);
         app.settings_act(SAct::AudioView(false));
         AudioCfg::default().apply();
+    }
+
+    #[test]
+    fn buffer_menu_offers_16_and_32_only_when_the_device_accepts_them() {
+        use crate::views::settings::BUFFER_LENGTH;
+        let mut app = App::new(None);
+        app.state.settings.periods = None;
+        app.state.settings.rate = Some(48_000);
+        let menu = |app: &mut App, buffers| {
+            app.state.settings.buffers = buffers;
+            app.audio_menu(BUFFER_LENGTH, 0.0, 0.0);
+            app.state.playlist.popup.take().expect("buffer menu").items.into_iter().map(|i| i.label.to_string()).collect::<Vec<_>>()
+        };
+        let limited = menu(&mut app, Some((64, 1024)));
+        assert!(limited.iter().any(|l| l.starts_with("64 frames")) && !limited.iter().any(|l| l.starts_with("32 frames")) && !limited.iter().any(|l| l.starts_with("16 frames")), "{limited:?}");
+        let short = menu(&mut app, Some((16, 4096)));
+        assert!(short.iter().any(|l| l.starts_with("16 frames")) && short.iter().any(|l| l.starts_with("32 frames")), "{short:?}");
+        assert!(app.state.settings.latency_presets().contains(&("Low latency", Some(128))));
+        let mid = menu(&mut app, Some((32, 512)));
+        assert!(!mid.iter().any(|l| l.starts_with("16 frames")) && mid.iter().any(|l| l.starts_with("32 frames")), "{mid:?}");
+        assert!(app.state.settings.latency_presets().contains(&("Low latency", Some(128))));
     }
 
     /// A fixed ASIO buffer uses the panel; a driver with a range also has a buffer menu.

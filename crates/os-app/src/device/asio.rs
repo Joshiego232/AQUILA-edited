@@ -282,9 +282,8 @@ fn sizes(r: &sys::BufferSizeRange) -> Vec<u32> {
         sys::BufferPreference::Stepped { step, .. } if (max - min) / step.max(1) <= 64 => {
             (min..=max).step_by(step.max(1) as usize).collect()
         }
-        // The generic device list starts at 64. Include shorter ASIO periods
-        // only when the driver reports a compatible range and granularity.
-        _ => [16, 32].into_iter().chain(crate::audio_cfg::BUFFERS)
+        // Include shorter ASIO periods (16, 32) only when the driver reports a compatible range and granularity.
+        _ => crate::audio_cfg::BUFFERS.into_iter()
             .filter(|&b| accepts_override(r, b)).collect(),
     }
 }
