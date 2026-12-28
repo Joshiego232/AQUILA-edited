@@ -9,6 +9,22 @@ use std::path::{Path, PathBuf};
 
 pub const AUDIO_EXTS: [&str; 7] = ["wav", "aif", "aiff", "flac", "mp3", "ogg", "m4a"];
 pub const LYRIC_EXTS: [&str; 2] = ["lrc", "txt"];
+pub const VOCAL_WORDS: [&str; 8] = ["vocals", "vocal", "voice", "vox", "voce", "voci", "lead", "acapella"];
+
+/// Whether `path`'s filename stem contains one of the vocal stem keywords as a word.
+pub fn is_vocal_stem(path: &Path) -> bool {
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { return false };
+    let lower = stem.to_lowercase();
+    lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .any(|w| VOCAL_WORDS.contains(&w))
+}
+
+/// Indices of stems in `paths` whose names look like a lead vocal track.
+pub fn vocal_stem_indices(paths: &[PathBuf]) -> Vec<usize> {
+    paths.iter().enumerate().filter(|(_, p)| is_vocal_stem(p)).map(|(i, _)| i).collect()
+}
 
 fn ext_lower(path: &Path) -> String {
     path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase()
@@ -179,5 +195,19 @@ mod tests {
         let delay = mp3_leading_delay_frames(&bytes);
         // 1152 info frame + 576 LAME encoder delay.
         assert_eq!(delay, 1728);
+    }
+
+    #[test]
+    fn recognizes_vocal_stem_names_and_ambiguity() {
+        let paths: Vec<PathBuf> = ["Bass.wav", "Drums.wav", "Guitar.wav", "Lead Vox.wav"].into_iter().map(PathBuf::from).collect();
+        assert_eq!(vocal_stem_indices(&paths), [3]);
+        for name in ["vocals.wav", "vocal.flac", "voice.mp3", "01_vox.wav", "Voce principale.wav", "voci.aif", "Lead.wav", "acapella.mp3"] {
+            assert!(is_vocal_stem(Path::new(name)), "{name}");
+        }
+        for name in ["Drums.wav", "Bass.wav", "Guitar.wav", "Piano.wav", "Backing.wav"] {
+            assert!(!is_vocal_stem(Path::new(name)), "{name}");
+        }
+        let multi: Vec<PathBuf> = ["Lead Vocal.wav", "Backing Vocals.wav", "Drums.wav"].into_iter().map(PathBuf::from).collect();
+        assert_eq!(vocal_stem_indices(&multi), [0, 1]);
     }
 }

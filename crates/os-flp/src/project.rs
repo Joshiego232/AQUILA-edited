@@ -979,6 +979,7 @@ fn load_current(file: &FlpFile) -> Result<Project, ProjectError> {
     read_rack_strips(file,&mut p);
     read_hardware_outputs(file, &mut p);
     read_pre_sends(file, &mut p);
+    read_karaoke_vocal(file, &mut p);
     read_input_delays(file, &mut p);
     read_analog_console(file, &mut p);
     read_console_captures(file, &mut p);
@@ -3889,6 +3890,7 @@ pub fn apply(project: &Project, file: &mut FlpFile) -> Result<(), ProjectError> 
     write_rack_strips(project,file);
     write_hardware_outputs(project, file);
     write_pre_sends(project, file);
+    write_karaoke_vocal(project, file);
     write_input_delays(project, file);
     write_analog_console(project, file);
     write_console_captures(project, file);
@@ -4486,6 +4488,7 @@ pub fn create(project: &Project) -> Result<FlpFile, ProjectError> {
     write_rack_strips(project,&mut file);
     write_hardware_outputs(project, &mut file);
     write_pre_sends(project, &mut file);
+    write_karaoke_vocal(project, &mut file);
     write_input_delays(project, &mut file);
     write_analog_console(project, &mut file);
     write_console_captures(project, &mut file);
@@ -8713,6 +8716,73 @@ fn write_pre_sends(project: &Project, file: &mut FlpFile) {
         }
     }
     if data.len() > 1 { file.chunks.push(Chunk { tag: PRE_SEND_TAG, body: ChunkBody::Raw(data) }); }
+}
+
+/// Karaoke singer stem selection and cached melody notes/phrases (`Project::karaoke_vocal`).
+const KARAOKE_VOCAL_TAG: Tag = Tag(*b"LMKV");
+
+fn read_karaoke_vocal(file: &FlpFile, project: &mut Project) {
+    let Some(chunk) = file.chunks.iter().rev().find(|chunk| chunk.tag == KARAOKE_VOCAL_TAG) else { return };
+    let ChunkBody::Raw(mut data) = chunk.body.clone() else { return };
+    let mut take = |n: usize| -> Option<Vec<u8>> {
+        if data.len() < n { return None; }
+        let rest = data.split_off(n);
+        Some(std::mem::replace(&mut data, rest))
+    };
+    let take_u8 = |b: &[u8]| b[0];
+    let take_u16 = |b: &[u8]| u16::from_le_bytes([b[0], b[1]]);
+    let take_u32 = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    let take_u64 = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap());
+    let take_f32 = |b: &[u8]| f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    let take_f64 = |b: &[u8]| f64::from_le_bytes(b.try_into().unwrap());
+    if take(1).map(|b| take_u8(&b)) != Some(1) { return; }
+    let Some(ch_flag) = take(1).map(|b| take_u8(&b)) else { return };
+    let Some(ch_val) = take(2).map(|b| take_u16(&b)) else { return };
+    let channel = (ch_flag != 0).then_some(ch_val);
+    let Some(sig_flag) = take(1).map(|b| take_u8(&b)) else { return };
+    let Some(sig_len) = take(8).map(|b| take_u64(&b)) else { return };
+    let Some(sig_mtime) = take(8).map(|b| take_u64(&b)) else { return };
+    let file_sig = (sig_flag != 0).then_some((sig_len, sig_mtime));
+    let Some(note_count) = take(4).map(|b| take_u32(&b) as usize) else { return };
+    let mut notes = Vec::with_capacity(note_count.min(100_000));
+    for _ in 0..note_count.min(100_000) {
+        let Some(row) = take(20) else { return };
+        notes.push((take_f64(&row[0..8]), take_f64(&row[8..16]), take_f32(&row[16..20])));
+    }
+    let Some(phrase_count) = take(4).map(|b| take_u32(&b) as usize) else { return };
+    let mut phrases = Vec::with_capacity(phrase_count.min(50_000));
+    for _ in 0..phrase_count.min(50_000) {
+        let Some(row) = take(16) else { return };
+        phrases.push((take_f64(&row[0..8]), take_f64(&row[8..16])));
+    }
+    project.karaoke_vocal = Some(os_model::KaraokeVocal { channel, file_sig, notes, phrases });
+}
+
+fn write_karaoke_vocal(project: &Project, file: &mut FlpFile) {
+    file.chunks.retain(|chunk| chunk.tag != KARAOKE_VOCAL_TAG);
+    let Some(kv) = &project.karaoke_vocal else { return };
+    let mut data = Vec::with_capacity(29 + kv.notes.len() * 20 + kv.phrases.len() * 16);
+    data.push(1);
+    match kv.channel {
+        Some(ch) => { data.push(1); data.extend(ch.to_le_bytes()); }
+        None => { data.push(0); data.extend(0u16.to_le_bytes()); }
+    }
+    match kv.file_sig {
+        Some((len, mtime)) => { data.push(1); data.extend(len.to_le_bytes()); data.extend(mtime.to_le_bytes()); }
+        None => { data.push(0); data.extend(0u64.to_le_bytes()); data.extend(0u64.to_le_bytes()); }
+    }
+    data.extend((kv.notes.len() as u32).to_le_bytes());
+    for &(start, end, pitch) in &kv.notes {
+        data.extend(start.to_le_bytes());
+        data.extend(end.to_le_bytes());
+        data.extend(pitch.to_le_bytes());
+    }
+    data.extend((kv.phrases.len() as u32).to_le_bytes());
+    for &(start, end) in &kv.phrases {
+        data.extend(start.to_le_bytes());
+        data.extend(end.to_le_bytes());
+    }
+    file.chunks.push(Chunk { tag: KARAOKE_VOCAL_TAG, body: ChunkBody::Raw(data) });
 }
 
 const INPUT_DELAY_TAG: Tag = Tag(*b"LMID");

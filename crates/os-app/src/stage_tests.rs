@@ -663,3 +663,38 @@ fn own_files_backing_and_lrc_never_split_or_transcribe() {
     take_words(&mut app, "Untimed one\nUntimed two");
     assert!(app.state.message.as_deref().is_some_and(|m| m.contains("Time them by hand")));
 }
+
+#[test]
+fn lead_vox_stem_is_recognized_cached_and_ambiguous_stems_ask_once() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, _) = studio();
+    let dir = tempfile::tempdir().unwrap();
+    let bass = dir.path().join("Bass.wav");
+    let drums = dir.path().join("Drums.wav");
+    let lead = dir.path().join("Lead Vox.wav");
+    for p in [&bass, &drums, &lead] { singer_in(p); }
+    app.act(Action::Stage(Act::Open));
+    own_files(&mut app, &[bass, drums, lead.clone()]);
+    until(&mut app, |app| !app.state.stage.as_ref().unwrap().notes.is_empty());
+    let saved = app.state.project.karaoke_vocal.clone().expect("cached vocal notes in project");
+    assert!(saved.channel.is_some() && !saved.notes.is_empty() && saved.file_sig.is_some());
+    // Reopening stage reuses cached notes synchronously without spawning a listening thread.
+    app.act(Action::Stage(Act::Open));
+    tick(&mut app);
+    app.act(Action::Stage(Act::Open));
+    let stage = app.state.stage.as_ref().unwrap();
+    assert!(stage.listening.is_none() && !stage.notes.is_empty());
+    // Ambiguous stems (two vocal-named files) ask once with None in the choices.
+    let (mut app2, _) = studio();
+    let v1 = dir.path().join("Lead Vocal.wav");
+    let v2 = dir.path().join("Backing Vocals.wav");
+    for p in [&v1, &v2] { singer_in(p); }
+    app2.act(Action::Stage(Act::Open));
+    own_files(&mut app2, &[v1, v2]);
+    let popup = app2.state.playlist.popup.take().expect("asks which stem is the singer");
+    assert!(popup.items.iter().any(|i| i.label.as_ref() == "None"));
+    assert!(app2.state.stage.as_ref().unwrap().original.is_none());
+    app2.act(Action::Stage(Act::PickSinger(None)));
+    assert_eq!(app2.state.project.karaoke_vocal.as_ref().and_then(|kv| kv.channel), None);
+    assert!(app2.state.stage.as_ref().unwrap().original.is_none());
+}

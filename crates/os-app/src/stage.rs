@@ -32,6 +32,8 @@ pub enum Act {
     Song,
     /// Picks one or more own audio/lyrics files (or a folder) without running heavy models.
     OwnFiles,
+    /// Chooses which stem is the original singer (`None`: no singer stem).
+    PickSinger(Option<u16>),
     /// Sings without one: the music comes from another device.
     Alone,
     /// Starts to sing, or stops.
@@ -101,8 +103,10 @@ pub(crate) struct Stage {
     ears: u8,
     /// The clip of the song's own singer, and what was heard in it.
     original: Option<(u16, Clip)>,
-    listening: Option<mpsc::Receiver<Heard>>,
+    listening: Option<mpsc::Receiver<(u16, Option<(u64, u64)>, Heard)>>,
     heard: Heard,
+    /// Pending lyrics file waiting for the user to choose which stem is the singer.
+    pending_lyrics: Option<PathBuf>,
     /// The words are being written by ear; `wanted`: as soon as it is known where the singer sings, in this language.
     writing: Option<heard_words::Job>,
     wanted: Option<u8>,
@@ -215,6 +219,12 @@ pub(crate) fn act(app: &mut App, act: Act) {
                 .filter("Audio and words", &["wav", "aif", "aiff", "flac", "mp3", "ogg", "m4a", "lrc", "txt"])
                 .multi();
             app.file_dialog(dialog);
+        }
+        Act::PickSinger(ch) => {
+            app.state.project.karaoke_vocal = Some(os_model::KaraokeVocal { channel: ch, ..Default::default() });
+            let lyrics = stage(app).and_then(|stage| stage.pending_lyrics.take());
+            arrive(app);
+            if let Some(path) = lyrics { words_file(app, &path); }
         }
         Act::Alone => alone(app),
         Act::Keys => {
@@ -401,11 +411,31 @@ pub(crate) fn own_files(app: &mut App, paths: &[PathBuf]) {
     let lyrics = match classified {
         OwnFiles::Backing { audio, lyrics } => {
             if crate::new_tracks::import_song(app, &audio).is_none() { return; }
+            app.state.project.karaoke_vocal = Some(os_model::KaraokeVocal { channel: None, ..Default::default() });
             lyrics
         }
         OwnFiles::Stems { audio, lyrics } => {
-            if crate::new_tracks::import_own_stems(app, &audio).is_empty() { return; }
-            lyrics
+            let imported = crate::new_tracks::import_own_stems(app, &audio);
+            if imported.is_empty() { return; }
+            let vocal_hits = os_live::karaoke::vocal_stem_indices(&audio);
+            if vocal_hits.len() == 1 {
+                let ch = imported.get(vocal_hits[0]).map(|(ch, _)| *ch);
+                app.state.project.karaoke_vocal = Some(os_model::KaraokeVocal { channel: ch, ..Default::default() });
+                lyrics
+            } else {
+                // None or more than one stem looks like the singer: ask once, with None among the choices.
+                if let Some(stage) = stage(app) { stage.pending_lyrics = lyrics; }
+                let (w, h) = (720.0, 420.0);
+                let mut items: Vec<PItem> = imported.iter().map(|(ch, path)| {
+                    let label = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                    PItem::new(label, Cmd::Press(Box::new(Action::Stage(Act::PickSinger(Some(*ch))))))
+                }).collect();
+                items.push(PItem::sep());
+                items.push(PItem::new("None", Cmd::Press(Box::new(Action::Stage(Act::PickSinger(None))))));
+                app.state.playlist.popup = Some(Popup { x: w * 0.5 - 90.0, y: h * 0.35, items, sub: None, scroll: [0; 2], cascade: Vec::new() });
+                say(app, "Which stem is the singer?");
+                return app.invalidate();
+            }
         }
         OwnFiles::Empty => return,
     };
@@ -415,8 +445,23 @@ pub(crate) fn own_files(app: &mut App, paths: &[PathBuf]) {
     app.invalidate();
 }
 
-/// The clip of the song's own singer: the longest whose sample is a separated voice.
+/// File signature `(size_bytes, mtime_secs)` used to detect when a vocal stem changed on disk.
+fn vocal_sig(path: &std::path::Path) -> Option<(u64, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    Some((meta.len(), mtime))
+}
+
+/// The clip of the song's own singer: remembers the explicit choice saved in `project.karaoke_vocal`,
+/// and keeps recognizing an exact `vocals` filename for older projects.
 fn original(s: &State) -> Option<(u16, Clip)> {
+    if let Some(kv) = &s.project.karaoke_vocal {
+        let wanted = kv.channel?;
+        return pl::clips(s).iter().filter(|clip| !clip.muted).find_map(|clip| {
+            let ClipSource::Channel(index) = clip.source else { return None };
+            (index == wanted).then(|| (index, clip.clone()))
+        });
+    }
     pl::clips(s).iter().filter(|clip| !clip.muted).filter_map(|clip| {
         let ClipSource::Channel(index) = clip.source else { return None };
         let path = s.project.channel(index)?.sample_path.as_deref()?;
@@ -424,21 +469,35 @@ fn original(s: &State) -> Option<(u16, Clip)> {
     }).max_by_key(|(_, clip)| clip.length)
 }
 
-/// There is a song: its singer is listened to, and the microphone opened.
+/// There is a song: its singer is listened to (or restored from the saved project cache), and the microphone opened.
 fn arrive(app: &mut App) {
     let found = original(&app.state);
+    if let Some(stage) = stage(app) { stage.original = found.clone(); }
     if let Some((index, _)) = found
         && let Some(path) = app.state.project.channel(index).and_then(|channel| channel.sample_path.clone())
     {
         let path = PathBuf::from(crate::plugins::resolve_sample(&path));
+        let sig = vocal_sig(&path);
+        let cached = app.state.project.karaoke_vocal.as_ref().filter(|kv| {
+            kv.channel == Some(index) && sig.is_some() && kv.file_sig == sig && !kv.notes.is_empty()
+        }).cloned();
+        if let Some(kv) = cached {
+            let heard = Heard {
+                notes: kv.notes,
+                phrases: kv.phrases.into_iter().map(|(start, end)| Phrase { start, end }).collect(),
+            };
+            listened(app, index, sig, heard);
+            singer(app);
+            open_voice(app);
+            return;
+        }
         let (tell, heard) = mpsc::channel();
         std::thread::spawn(move || {
             let Ok(sample) = os_engine::sample::load_shared(&path) else { return };
-            let _ = tell.send(hear(&sample.left, &sample.right, sample.rate));
+            let _ = tell.send((index, sig, hear(&sample.left, &sample.right, sample.rate)));
         });
         if let Some(stage) = stage(app) { stage.listening = Some(heard); }
     }
-    if let Some(stage) = stage(app) { stage.original = found; }
     singer(app);
     open_voice(app);
 }
@@ -984,7 +1043,7 @@ pub(crate) fn tick(app: &mut App) {
         app.invalidate();
     }
     let heard = app.state.stage.as_ref().and_then(|stage| stage.listening.as_ref()).and_then(|heard| heard.try_recv().ok());
-    if let Some(heard) = heard { listened(app, heard); }
+    if let Some((index, sig, heard)) = heard { listened(app, index, sig, heard); }
     written(app);
     // Headphones were plugged in, or pulled out.
     let now = output(app);
@@ -1077,8 +1136,14 @@ pub(crate) fn tick(app: &mut App) {
     if shown || stopped || expired || finished_probe || raised.is_some() { app.invalidate(); }
 }
 
-fn listened(app: &mut App, heard: Heard) {
+fn listened(app: &mut App, index: u16, sig: Option<(u64, u64)>, heard: Heard) {
     let Some((_, clip)) = app.state.stage.as_ref().and_then(|stage| stage.original.clone()) else { return };
+    app.state.project.karaoke_vocal = Some(os_model::KaraokeVocal {
+        channel: Some(index),
+        file_sig: sig,
+        notes: heard.notes.clone(),
+        phrases: heard.phrases.iter().map(|phrase| (phrase.start, phrase.end)).collect(),
+    });
     let notes: Vec<Note> = heard.notes.iter().map(|(start, end, pitch)| Note { start: tick_of(&app.state, &clip, *start), end: tick_of(&app.state, &clip, *end), pitch: *pitch, met: 0.0 }).collect();
     let Some(stage) = stage(app) else { return };
     let mut pitches: Vec<f32> = notes.iter().map(|note| note.pitch).collect();

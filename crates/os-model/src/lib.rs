@@ -77,6 +77,19 @@ impl Rgb {
 #[derive(Debug,Clone,PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AudioWarp {pub source:String,pub rendered:String,pub points:Vec<(f64,f64)>}
 
+/// Karaoke singer stem selection and cached melody notes/phrases so reopening skips re-listening.
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub struct KaraokeVocal {
+    /// Channel index of the original singer (`None`: explicitly no singer stem).
+    pub channel: Option<u16>,
+    /// File signature `(size_bytes, mtime_secs)` of the vocal file when `notes`/`phrases` were heard.
+    pub file_sig: Option<(u64, u64)>,
+    /// Heard melody notes: `(start_s, end_s, pitch_midi)`.
+    pub notes: Vec<(f64, f64, f32)>,
+    /// Heard vocal phrases: `(start_s, end_s)`.
+    pub phrases: Vec<(f64, f64)>,
+}
+
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Project {
     #[serde(default, skip_serializing_if="Vec::is_empty")]
@@ -99,6 +112,9 @@ pub struct Project {
     pub peak_links: Vec<PeakLink>,
     /// Native piano harmony key, scale entry and editor/input flags.
     pub harmony: Option<(u8,u8,u8)>,
+    /// Karaoke singer stem selection and cached vocal notes/phrases.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub karaoke_vocal: Option<KaraokeVocal>,
     /// Lemon instrument recording assignments: (channel id, arrangement, playlist row, pattern).
     pub instrument_lanes: Vec<(u16,u16,u16,u16)>,
     /// Version string of the program that saved the file, e.g. `26.1.7.5653`.
