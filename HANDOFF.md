@@ -1989,3 +1989,16 @@ Riletto da chi non l'aveva scritto. Le prove nuove cadevano prima delle correzio
 - **Buffer:** se si alza da solo, vince anche su uno più corto scelto in Settings (`audio_cfg::while_singing`).
 - **Scaletta lunga:** si scorre con la rotella. "Ace of Base" non è una base.
 - **Dal duetto, passo 1 (`52808303`):** note basse fino a 82 Hz e fischio riconosciuto anche a 96 kHz. Il resto del duetto non è qui.
+
+## 72. Karaoke: duetto su due canali dello stesso dispositivo (ramo `lavoro/karaoke-duetto`)
+
+Nato da `0c429ee1` (`lavoro/karaoke-scaletta`).
+
+- **Correzioni (`52808303`):** `Howl::tone` parte dal bin `max(2)` (a ≥92 kHz `from` era 1 e `top - 2` andava in underflow); esposto `voice == 2` (`VoiceType::instrument`, 65–1600 Hz) in `os-dsp/vendor/snaptune/bridge.cpp` e `os-dsp/src/snaptune.rs` così `LiveVoice` copre 82–880 Hz senza perdere né i bassi né gli acuti (con `0` = `lowMale` l'A5 a 863 Hz cadeva un'ottava sotto).
+- **Due voci in `LiveVoice` (`321a3c91`):** `start_duet` aggiunge `ring2` e un secondo `Chain` opzionale sotto lo stesso unico lucchetto (`Chains`), presi dallo stesso blocco in `push`; nessun secondo lock, nessuna allocazione sul thread audio, nessuna latenza aggiuntiva. Con un solo microfono l'uscita è identica bit-per-bit; buchi e margine contano entrambi; la misura del ritardo usa solo il primo; `told()` resta del primo e `told_second()` espone il secondo. Consumo CPU misurato a 96 kHz / 64 campioni: **24,43–32,59%** del blocco (sotto il 40%).
+- **Second microphone (`c0f4bcfb`):** voce nel menu microfono sotto il primo (`None` + altri canali mono dello stesso dispositivo, salvata in `karaoke_second_microphone`); altri dispositivi mai offerti; `Autotune`, `Echo`, `Key` e `Next` valgono per entrambi.
+- **Una voce per lato (`134c8c29`):** campo `Sound::split` e spunta `One voice per side` (`karaoke_voice_split`) nel sottomenu `Voice output` solo quando la voce ha un'uscita sua; voce 1 solo a sinistra e voce 2 solo a destra (ciascuna con eco e riverbero completi in mono sul proprio lato, rientro zero). Con `With the song` la spunta non compare e tutto resta al centro.
+- **Rientro tra microfoni (`4c90961a`):** `Chain` divisa in `analyze_block` (senza attenuazione, così il pitch detector non oscilla) e `finish_block`; quando un microfono è almeno 10 dB sotto l'altro sulla stessa nota si abbassa di 20 dB prima di compressore ed eco, e risale in 2 ms appena il suo cantante attacca.
+- **Feedback con due microfoni (`bb15576e`):** con `Speakers` e `With the song`, `Room` misura per ciascun microfono ma il limite (`most_shared`) usa la somma dei due percorsi acustici e la potenza vocale combinata.
+- **Palco e registrazioni (`5bf80f88`):** due linee (`WARM` e `SKY`), due punteggi affiancati a fine brano, due tracce registrate a secco (`Karaoke voice` e `Karaoke voice 2`, monitoraggio `Off`). Con un solo microfono non cambia nulla. Traduzioni aggiunte in `language_production.tsv` e `language_russian.tsv`.
+- **Unione (ramo `lavoro/31-duetto`):** Next azzera anche il secondo cantante; il secondo microfono non si cambia a metà registrazione; senza la prima traccia la seconda non apre un flusso in più.

@@ -34,12 +34,14 @@ pub struct Sound {
     pub echo: f32,
     /// The loudspeaker stands in the room, where the microphone hears it too.
     pub open: bool,
+    /// On an output of its own with two microphones, put voice 1 on left and voice 2 on right.
+    pub split: bool,
     /// A quarter note, in seconds.
     pub beat: f32,
 }
 
 impl Default for Sound {
-    fn default() -> Self { Sound { tune: 1.0, key: 0, scale: 0, heard: true, level: 0.8, echo: 0.3, open: false, beat: 0.5 } }
+    fn default() -> Self { Sound { tune: 1.0, key: 0, scale: 0, heard: true, level: 0.8, echo: 0.3, open: false, split: false, beat: 0.5 } }
 }
 
 /// What the voice is doing now, for the screen.
@@ -57,6 +59,16 @@ pub struct Told {
 #[derive(Default)]
 struct Shown { sung: AtomicU32, tuned: AtomicU32, level: AtomicU32, delay: AtomicU32, howls: AtomicU32, holes: std::sync::atomic::AtomicU64, margin: AtomicU32 }
 
+#[derive(Default)]
+struct Shown2 { sung: AtomicU32, tuned: AtomicU32, level: AtomicU32 }
+
+const NO_SECOND: u32 = u32::MAX;
+
+struct Chains {
+    first: Chain,
+    second: Option<Chain>,
+}
+
 pub struct LiveVoice {
     on: AtomicBool,
     /// It has an output of its own (`add_aside`) and is not in the song's.
@@ -65,17 +77,20 @@ pub struct LiveVoice {
     probe_active: AtomicBool,
     asio: AtomicBool,
     first: AtomicU32,
+    second: AtomicU32,
     rate: AtomicU32,
     out_rate: AtomicU32,
     software_frames: AtomicU32,
     measured: AtomicU32,
     ring: Ring,
+    ring2: Ring,
     /// How many frames had come in when this block did, and when its first was in the air.
     clock: Mutex<Option<(u64, Instant)>>,
     come: std::sync::atomic::AtomicU64,
     sound: Mutex<Sound>,
     shown: Shown,
-    chain: Mutex<Option<Box<Chain>>>,
+    shown2: Shown2,
+    chain: Mutex<Option<Box<Chains>>>,
     probe: Arc<Mutex<Option<crate::delay_probe::ProbeIo>>>,
 }
 
@@ -89,37 +104,50 @@ impl LiveVoice {
     fn new() -> LiveVoice {
         LiveVoice {
             on: AtomicBool::new(false), aside: AtomicBool::new(false), probe_active: AtomicBool::new(false),
-            asio: AtomicBool::new(false), first: AtomicU32::new(0), rate: AtomicU32::new(0), out_rate: AtomicU32::new(48_000),
-            software_frames: AtomicU32::new(0), measured: AtomicU32::new(0), ring: Ring::new(1 << 16),
-            clock: Mutex::new(None), come: Default::default(), sound: Mutex::new(Sound::default()), shown: Shown::default(),
+            asio: AtomicBool::new(false), first: AtomicU32::new(0), second: AtomicU32::new(NO_SECOND), rate: AtomicU32::new(0), out_rate: AtomicU32::new(48_000),
+            software_frames: AtomicU32::new(0), measured: AtomicU32::new(0), ring: Ring::new(1 << 16), ring2: Ring::new(1 << 16),
+            clock: Mutex::new(None), come: Default::default(), sound: Mutex::new(Sound::default()), shown: Shown::default(), shown2: Shown2::default(),
             chain: Mutex::new(None), probe: Arc::new(Mutex::new(None)),
         }
     }
 
     pub fn on(&self) -> bool { self.on.load(Acquire) }
 
+    pub fn has_second(&self) -> bool { self.second.load(Acquire) != NO_SECOND }
+
     /// From here on `input` is heard, on an output that runs at `rate`.
     pub fn start(&self, input: &Input, rate: u32, sound: Sound) {
+        self.start_duet(input, None, rate, sound);
+    }
+
+    /// From here on `input` (and optionally a second channel on the same device) is heard, on an output at `rate`.
+    pub fn start_duet(&self, input: &Input, second: Option<u16>, rate: u32, sound: Sound) {
         self.on.store(false, Release);
         self.probe_active.store(false, Release);
         *self.probe.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.set(sound);
+        let second = second.filter(|&ch| ch != input.first);
         // The interface may wait for the callbacks; they never wait for it.
         let mut chain = self.chain.lock().unwrap_or_else(|e| e.into_inner());
         self.ring.clear();
+        self.ring2.clear();
         *self.clock.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.asio.store(input.asio, Relaxed);
         self.first.store(input.first.into(), Relaxed);
+        self.second.store(second.map_or(NO_SECOND, u32::from), Relaxed);
         self.rate.store(0, Relaxed);
         self.out_rate.store(rate.max(8_000), Relaxed);
         self.measured.store(0, Relaxed);
         self.come.store(0, Relaxed);
         for shown in [&self.shown.sung, &self.shown.tuned, &self.shown.level, &self.shown.delay, &self.shown.howls] { shown.store(0, Relaxed); }
+        for shown in [&self.shown2.sung, &self.shown2.tuned, &self.shown2.level] { shown.store(0, Relaxed); }
         self.shown.holes.store(0, Relaxed);
-        let built = Chain::new(rate.max(8_000), sound);
-        self.shown.margin.store(built.read.margin as u32, Relaxed);
-        self.software_frames.store(built.tune.latency() + built.read.margin as u32, Relaxed);
-        *chain = Some(Box::new(built));
+        let rate = rate.max(8_000);
+        let first = Chain::new(rate, sound);
+        let second = second.map(|_| Chain::new(rate, sound));
+        self.shown.margin.store(first.read.margin as u32, Relaxed);
+        self.software_frames.store(first.tune.latency() + first.read.margin as u32, Relaxed);
+        *chain = Some(Box::new(Chains { first, second }));
         self.on.store(true, Release);
     }
 
@@ -129,8 +157,10 @@ impl LiveVoice {
     pub fn stop(&self) {
         self.on.store(false, Release);
         self.probe_active.store(false, Release);
+        self.second.store(NO_SECOND, Release);
         *self.probe.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.measured.store(0, Relaxed);
+        for shown in [&self.shown2.sung, &self.shown2.tuned, &self.shown2.level] { shown.store(0, Relaxed); }
         self.aside(false);
         *self.chain.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
@@ -191,6 +221,11 @@ impl LiveVoice {
         Told { sung: of(&self.shown.sung), tuned: of(&self.shown.tuned), level: of(&self.shown.level), delay: of(&self.shown.delay) }
     }
 
+    pub fn told_second(&self) -> Told {
+        let of = |shown: &AtomicU32| f32::from_bits(shown.load(Relaxed));
+        Told { sung: of(&self.shown2.sung), tuned: of(&self.shown2.tuned), level: of(&self.shown2.level), delay: of(&self.shown.delay) }
+    }
+
     /// How many howls were cut since it began.
     pub fn howls(&self) -> u32 { self.shown.howls.load(Relaxed) }
 
@@ -223,6 +258,11 @@ impl LiveVoice {
             return;
         }
         let put = self.ring.push_with(2 * frames, |k| { let v = at(first, k / 2); if v.is_finite() { v } else { 0.0 } }) / 2;
+        let second = self.second.load(Relaxed);
+        if second != NO_SECOND {
+            let sec = second as usize;
+            let _ = self.ring2.push_with(2 * frames, |k| { let v = at(sec, k / 2); if v.is_finite() { v } else { 0.0 } });
+        }
         let before = self.come.fetch_add(put as u64, Relaxed);
         if let (Some(heard_at), Ok(mut clock)) = (heard_at, self.clock.try_lock()) { *clock = Some((before, heard_at)); }
     }
@@ -251,30 +291,92 @@ impl LiveVoice {
             }
             return;
         }
-        let Ok(mut chain) = self.chain.try_lock() else { return };
-        let Some(chain) = chain.as_mut() else { return };
-        if let Ok(sound) = self.sound.try_lock() { chain.sound = *sound; }
+        let Ok(mut chains) = self.chain.try_lock() else { return };
+        let Some(chains) = chains.as_mut() else { return };
+        if let Ok(sound) = self.sound.try_lock() {
+            chains.first.sound = *sound;
+            if let Some(sec) = chains.second.as_mut() { sec.sound = *sound; }
+        }
         // `Room` weighs what the microphone hears against all that is sent. On an output of its own the song is not in that:
         // it took the music in the room for the voice coming back, and took the voice away. There the desk says how loud it is.
-        chain.sound.open &= !self.aside.load(Relaxed);
+        let aside = self.aside.load(Relaxed);
+        let split = aside && chains.first.sound.split;
+        chains.first.sound.open &= !aside;
+        if let Some(sec) = chains.second.as_mut() { sec.sound.open &= !aside; }
         let from = self.rate.load(Relaxed);
         if from == 0 { return; }
         let mut holes = 0u64;
-        for part in stereo.chunks_mut(2 * MOST) { holes += chain.play(part, &self.ring, from); }
+        for part in stereo.chunks_mut(2 * MOST) {
+            let frames = part.len() / 2;
+            let h1 = chains.first.analyze_block(frames, &self.ring, from);
+            if let Some(sec) = chains.second.as_mut() {
+                let h2 = sec.analyze_block(frames, &self.ring2, from);
+                let duck = bleed_targets(&chains.first, sec);
+                let shared_room = chains.first.sound.open.then(|| {
+                    (
+                        chains.first.room.share + sec.room.share,
+                        chains.first.room.cap.min(sec.room.cap),
+                        chains.first.room.asks > 0 || sec.room.asks > 0,
+                    )
+                });
+                let own1 = chains.first.finish_block(frames, duck[0], shared_room);
+                let own2 = sec.finish_block(frames, duck[1], shared_room);
+                if split {
+                    for ((out, v1), v2) in part.chunks_exact_mut(2)
+                        .zip(chains.first.pair[..2 * frames].chunks_exact(2))
+                        .zip(sec.pair[..2 * frames].chunks_exact(2))
+                    {
+                        out[0] = soft(out[0] + 0.5 * (v1[0] + v1[1]));
+                        out[1] = soft(out[1] + 0.5 * (v2[0] + v2[1]));
+                    }
+                } else {
+                    for ((out, v1), v2) in part.chunks_exact_mut(2)
+                        .zip(chains.first.pair[..2 * frames].chunks_exact(2))
+                        .zip(sec.pair[..2 * frames].chunks_exact(2))
+                    {
+                        for k in 0..2 { out[k] = soft(out[k] + v1[k] + v2[k]); }
+                    }
+                }
+                if chains.first.sound.open {
+                    let own_all = own1 + own2;
+                    chains.first.room.send(part, own_all);
+                    sec.room.send(part, own_all);
+                }
+                holes += h1 + h2;
+            } else {
+                let own1 = chains.first.finish_block(frames, 1.0, None);
+                for (out, v1) in part.chunks_exact_mut(2).zip(chains.first.pair[..2 * frames].chunks_exact(2)) {
+                    for k in 0..2 { out[k] = soft(out[k] + v1[k]); }
+                }
+                if chains.first.sound.open { chains.first.room.send(part, own1); }
+                holes += h1;
+            }
+        }
         if holes > 0 { self.shown.holes.fetch_add(holes, Relaxed); }
-        self.shown.margin.store(chain.read.margin as u32, Relaxed);
-        self.software_frames.store(chain.tune.latency() + chain.read.margin as u32, Relaxed);
+        let max_margin = chains.first.read.margin.max(chains.second.as_ref().map_or(0, |s| s.read.margin));
+        self.shown.margin.store(max_margin as u32, Relaxed);
+        self.software_frames.store(chains.first.tune.latency() + chains.first.read.margin as u32, Relaxed);
         let show = |shown: &AtomicU32, v: f32| shown.store(v.to_bits(), Relaxed);
-        show(&self.shown.sung, chain.pitch[0]);
-        show(&self.shown.tuned, chain.pitch[1]);
-        show(&self.shown.level, chain.peak);
-        self.shown.howls.store(chain.howl.count, Relaxed);
+        show(&self.shown.sung, chains.first.pitch[0]);
+        show(&self.shown.tuned, chains.first.pitch[1]);
+        show(&self.shown.level, chains.first.peak);
+        if let Some(sec) = chains.second.as_ref() {
+            show(&self.shown2.sung, sec.pitch[0]);
+            show(&self.shown2.tuned, sec.pitch[1]);
+            show(&self.shown2.level, sec.peak);
+            self.shown.howls.store(chains.first.howl.count + sec.howl.count, Relaxed);
+        } else {
+            show(&self.shown2.sung, 0.0);
+            show(&self.shown2.tuned, 0.0);
+            show(&self.shown2.level, 0.0);
+            self.shown.howls.store(chains.first.howl.count, Relaxed);
+        }
         if let (Some(plays_at), Ok(clock)) = (plays_at, self.clock.try_lock()) && let Some((index, heard_at)) = *clock {
             // The frame that this block began with, by its place in all that has come.
-            let left = self.ring.waiting_frames() as f64 + (stereo.len() / 2) as f64 * f64::from(from) / f64::from(chain.rate);
+            let left = self.ring.waiting_frames() as f64 + (stereo.len() / 2) as f64 * f64::from(from) / f64::from(chains.first.rate);
             let place = self.come.load(Relaxed) as f64 - left - index as f64;
             let heard = place / f64::from(from);
-            let gap = plays_at.saturating_duration_since(heard_at).as_secs_f64() - heard + f64::from(chain.tune.latency()) / f64::from(chain.rate);
+            let gap = plays_at.saturating_duration_since(heard_at).as_secs_f64() - heard + f64::from(chains.first.tune.latency()) / f64::from(chains.first.rate);
             if (0.0..1.0).contains(&gap) {
                 let old = f64::from(f32::from_bits(self.shown.delay.load(Relaxed)));
                 show(&self.shown.delay, if old == 0.0 { gap } else { old + (gap - old) * 0.05 } as f32);
@@ -306,6 +408,9 @@ struct Chain {
     pitch: [f32; 2],
     unvoiced: u32,
     peak: f32,
+    env: f32,
+    block_rms: f32,
+    duck: f32,
 }
 
 impl Chain {
@@ -318,16 +423,25 @@ impl Chain {
             rate: hz, sound, read: Reader::default(), low: Svf::default(), low_cut: Tuning::flat(85.0, f64::from(rate)), clean, howl: Howl::new(hz),
             tune: SnapTune::new(rate, [u16::MAX, sound.key.into(), sound.scale.into(), 2], 1), squeeze: Squeeze::default(), space: Space::new(hz), room: Room::new(hz),
             gain: [0.0; 2], mono: vec![0.0; MOST], other: vec![0.0; MOST], pair: vec![0.0; 2 * MOST], pitch: [0.0; 2], unvoiced: 0, peak: 0.0,
+            env: 0.0, block_rms: 0.0, duck: 1.0,
         }
     }
 
-    fn play(&mut self, stereo: &mut [f32], ring: &Ring, from: u32) -> u64 {
-        let frames = stereo.len() / 2;
+    fn analyze_block(&mut self, frames: usize, ring: &Ring, from: u32) -> u64 {
         let mono = &mut self.mono[..frames];
         let hole = u64::from(self.read.take(mono, ring, f64::from(from) / f64::from(self.rate)));
         if self.sound.open { self.room.hear(mono); }
         self.peak = mono.iter().fold(self.peak * (-(frames as f32) / (0.15 * self.rate)).exp(), |peak, x| peak.max(x.abs()));
-        for x in mono.iter_mut() { *x = self.low.high(&self.low_cut, f64::from(*x)) as f32; }
+        let mut sq = 0.0f32;
+        for x in mono.iter_mut() {
+            let hp = self.low.high(&self.low_cut, f64::from(*x)) as f32;
+            *x = hp;
+            sq += hp * hp;
+        }
+        self.block_rms = (sq / frames.max(1) as f32).sqrt();
+        let dt = frames as f32 / self.rate;
+        let coeff = if self.block_rms > self.env { (dt / 0.005).min(1.0) } else { (dt / 0.04).min(1.0) };
+        self.env += (self.block_rms - self.env) * coeff;
         let other = &mut self.other[..frames];
         other.fill(0.0);
         self.clean.process(mono, other, None, None);
@@ -342,22 +456,57 @@ impl Chain {
             None => {}
         }
         if self.unvoiced as f32 > 0.05 * self.rate { self.pitch = [0.0; 2]; }
+        hole
+    }
+
+    fn finish_block(&mut self, frames: usize, duck_target: f32, shared_room: Option<(f32, f32, bool)>) -> f32 {
         let level = self.sound.level * self.sound.level * 1.6;
-        let most = if self.sound.open { self.room.most(level * LIFT) } else { 1.0 };
+        let most = if self.sound.open {
+            match shared_room {
+                Some((share, cap, asking)) => self.room.most_shared(level * LIFT, share, cap, asking),
+                None => self.room.most(level * LIFT),
+            }
+        } else {
+            1.0
+        };
         let wanted = if self.sound.heard { [level * most, self.sound.echo * self.sound.echo] } else { [0.0; 2] };
         let glide = 1.0 / (0.02 * self.rate);
+        let duck_down = 1.0 / (0.015 * self.rate);
+        let duck_up = 1.0 / (0.002 * self.rate);
         self.space.beat(self.sound.beat);
         let mut own = 0.0;
-        for (out, two) in stereo.chunks_exact_mut(2).zip(pair.chunks_exact(2)) {
+        for two in self.pair[..2 * frames].chunks_exact_mut(2) {
             for (gain, wanted) in self.gain.iter_mut().zip(wanted) { *gain += (wanted - *gain).clamp(-glide, glide); }
-            let dry = self.squeeze.even(two[0], self.rate) * self.gain[0];
+            if duck_target < self.duck {
+                self.duck = (self.duck - duck_down).max(duck_target);
+            } else if duck_target > self.duck {
+                self.duck = (self.duck + duck_up).min(duck_target);
+            }
+            let input = if self.duck == 1.0 { two[0] } else { two[0] * self.duck };
+            let dry = self.squeeze.even(input, self.rate) * self.gain[0];
             let wet = self.space.around(dry);
             let voice = wet.map(|wet| dry + wet * self.gain[1]);
             own += (voice[0] * voice[0] + voice[1] * voice[1]) * 0.5;
-            for k in 0..2 { out[k] = soft(out[k] + voice[k]); }
+            two[0] = voice[0];
+            two[1] = voice[1];
         }
-        if self.sound.open { self.room.send(stereo, own); }
-        hole
+        own
+    }
+}
+
+/// Ducks a microphone that sits at least 10 dB below the other while following the same note (bleed).
+/// Releases immediately once its singer attacks (consonant or different pitch).
+fn bleed_targets(a: &Chain, b: &Chain) -> [f32; 2] {
+    const TEN_DB: f32 = 0.316_227_77;
+    const MIN_SINGING: f32 = 0.005;
+    let same_pitch = a.pitch[0] > 0.0 && b.pitch[0] > 0.0 && (a.pitch[0] - b.pitch[0]).abs() < 0.85;
+    if !same_pitch { return [1.0, 1.0]; }
+    if a.env > MIN_SINGING && b.block_rms <= a.env * TEN_DB && b.env <= a.env * TEN_DB {
+        [1.0, 0.1]
+    } else if b.env > MIN_SINGING && a.block_rms <= b.env * TEN_DB && a.env <= b.env * TEN_DB {
+        [0.1, 1.0]
+    } else {
+        [1.0, 1.0]
     }
 }
 
@@ -573,10 +722,15 @@ impl Room {
 
     /// How much of the voice may go back, if it goes back with `gain`.
     fn most(&mut self, gain: f32) -> f32 {
+        self.most_shared(gain, self.share, self.cap, self.asks > 0)
+    }
+
+    /// With two open mics feeding one loudspeaker, `share` is the sum of both room paths.
+    fn most_shared(&mut self, gain: f32, share: f32, cap: f32, asking: bool) -> f32 {
         // One frequency always comes back stronger than the whole: 12 dB are left for it.
-        let wanted = (1.0 / (4.0 * self.share * gain).max(1.0)).min(self.cap);
+        let wanted = (1.0 / (4.0 * share * gain).max(1.0)).min(cap);
         self.most = if wanted < self.most { wanted } else { (self.most * 1.004).min(wanted) };
-        if self.asks > 0 { self.most * 0.25 } else { self.most }
+        if asking { self.most * 0.25 } else { self.most }
     }
 }
 
@@ -958,5 +1112,294 @@ mod tests {
             }
         }
         assert!(errs.is_empty(), "{}", errs.join("\n"));
+    }
+
+    fn goertzel_power(buf: &[f32], rate: f64, hz: f64) -> f64 {
+        let w = std::f64::consts::TAU * hz / rate;
+        let coeff = 2.0 * w.cos();
+        let (mut q1, mut q2) = (0.0f64, 0.0f64);
+        for &x in buf {
+            let q0 = coeff * q1 - q2 + f64::from(x);
+            q2 = q1;
+            q1 = q0;
+        }
+        q1 * q1 + q2 * q2 - q1 * q2 * coeff
+    }
+
+    #[test]
+    fn two_voices_tune_independently_without_extra_latency() {
+        let sung_at = |n: usize, hz: f64| {
+            let t = n as f64 / f64::from(RATE);
+            let depth = 0.004 * hz / (5.5 * std::f64::consts::TAU);
+            let turn = hz * t + depth * (5.5 * std::f64::consts::TAU * t).sin();
+            ((1..6).map(|k| (std::f64::consts::TAU * turn * f64::from(k)).sin() / f64::from(k * k).powf(0.7)).sum::<f64>() * 0.12) as f32
+        };
+        let flat_a = 220.0 * 2f64.powf(-0.33 / 12.0); // A3 flat -> 220 Hz (MIDI 57)
+        let flat_e = 329.6276 * 2f64.powf(0.33 / 12.0); // E4 sharp -> 329.63 Hz (MIDI 64)
+        let voice = LiveVoice::new();
+        voice.start_duet(&input(), Some(1), RATE, Sound { tune: 1.0, echo: 0.0, level: 0.8, ..Sound::default() });
+        let mut out = Vec::with_capacity(RATE as usize);
+        let start = Instant::now();
+        let at = |n: usize| start + std::time::Duration::from_secs_f64(n as f64 / f64::from(RATE));
+        for from in (0..RATE as usize).step_by(128) {
+            voice.push(false, RATE, 128, Some(at(from)), |ch, k| {
+                let n = from + k;
+                if ch == 0 { sung_at(n, flat_a) } else { sung_at(n, flat_e) }
+            });
+            let mut stereo = [0.0f32; 256];
+            voice.add(&mut stereo, Some(at(from + 256)));
+            out.extend(stereo.chunks_exact(2).map(|two| two[0]));
+        }
+        let tail = &out[RATE as usize / 2..];
+        let p_a = goertzel_power(tail, f64::from(RATE), 220.0);
+        let p_a_flat = goertzel_power(tail, f64::from(RATE), flat_a);
+        let p_e = goertzel_power(tail, f64::from(RATE), 329.6276);
+        let p_e_sharp = goertzel_power(tail, f64::from(RATE), flat_e);
+        assert!(p_a > p_a_flat * 4.0, "mic 1 not tuned to A3: {p_a} vs {p_a_flat}");
+        assert!(p_e > p_e_sharp * 4.0, "mic 2 not tuned to E4: {p_e} vs {p_e_sharp}");
+        let t1 = voice.told();
+        let t2 = voice.told_second();
+        assert!((t1.tuned - 57.0).abs() < 0.1, "t1={t1:?}");
+        assert!((t2.tuned - 64.0).abs() < 0.1, "t2={t2:?}");
+        assert_eq!(voice.holes(), 0);
+
+        // Latency with 1 and 2 voices on the exact same click must match.
+        let click_at = |second: Option<u16>| {
+            let v = LiveVoice::new();
+            v.start_duet(&input(), second, RATE, Sound { tune: 0.0, echo: 0.0, level: 0.8, ..Sound::default() });
+            let mut out = Vec::new();
+            for from in (0..RATE as usize).step_by(64) {
+                v.push(false, RATE, 64, Some(at(from)), |ch, k| {
+                    if ch == 0 && (24_000..24_020).contains(&(from + k)) { 0.5 } else { 0.0 }
+                });
+                let mut stereo = [0.0f32; 128];
+                v.add(&mut stereo, Some(at(from + 128)));
+                out.extend(stereo.chunks_exact(2).map(|two| two[0]));
+            }
+            (out.iter().skip(24_000).position(|x| x.abs() > 0.05).unwrap(), v.told().delay)
+        };
+        let (c1, d1) = click_at(None);
+        let (c2, d2) = click_at(Some(1));
+        assert_eq!(c1, c2, "click arrival grew with 2 voices: {c1} vs {c2}");
+        assert!((d1 - d2).abs() < 1e-5, "delay grew with 2 voices: {d1} vs {d2}");
+
+        // Holes on the second mic are counted and raise margin too.
+        let v = LiveVoice::new();
+        v.start_duet(&input(), Some(1), RATE, Sound { tune: 0.0, echo: 0.0, ..Sound::default() });
+        let initial_margin = v.margin();
+        let mut stereo = [0.0f32; 64];
+        v.push(false, RATE, 256, None, |_, _| 0.1);
+        v.add(&mut stereo, None);
+        for _ in 0..16 {
+            v.push(false, RATE, 32, None, |ch, _| if ch == 0 { 0.1 } else { 0.0 });
+            v.add(&mut stereo, None);
+        }
+        assert_eq!(v.holes(), 0, "both rings fed continuously");
+        v.ring2.clear();
+        v.add(&mut stereo, None);
+        assert!(v.holes() >= 1, "starving ring2 must count a hole");
+        assert!(v.margin() > initial_margin, "starving ring2 must grow margin");
+
+        // Delay probe reads only mic 1 even when a second channel is enabled.
+        let mut io = crate::delay_probe::ProbeIo::new(RATE, 154, None);
+        io.begin_ambient(RATE);
+        *v.probe.lock().unwrap() = Some(io);
+        v.probe_active.store(true, Release);
+        for _ in 0..20 {
+            v.push(false, RATE, 128, None, |ch, _| if ch == 0 { 0.0 } else { 0.9 });
+            let mut out = [0.0f32; 256];
+            v.add(&mut out, None);
+        }
+        let rms = v.probe.lock().unwrap().as_ref().unwrap().ambient_rms();
+        assert!(rms < 1e-5, "delay probe must ignore mic 2, got ambient rms {rms}");
+        v.stop();
+    }
+
+    #[test]
+    fn single_mic_output_matches_start_duet_none_bit_for_bit() {
+        let run = |duet: bool| {
+            let v = LiveVoice::new();
+            if duet {
+                v.start_duet(&input(), None, RATE, Sound { tune: 1.0, echo: 0.3, ..Sound::default() });
+            } else {
+                v.start(&input(), RATE, Sound { tune: 1.0, echo: 0.3, ..Sound::default() });
+            }
+            let mut seed = 42;
+            let mut out = Vec::new();
+            for from in (0..24_000).step_by(128) {
+                let block: Vec<f32> = (from..from + 128).map(|n| sung(n, 233.0) + 0.0003 * noise(&mut seed)).collect();
+                v.push(false, RATE, 128, None, |_, k| block[k]);
+                let mut stereo = [0.0f32; 256];
+                v.add(&mut stereo, None);
+                out.extend_from_slice(&stereo);
+            }
+            out
+        };
+        let a = run(false);
+        let b = run(true);
+        assert!(a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits()));
+    }
+
+    #[test]
+    fn two_voices_at_96_khz_64_frames_stay_under_40_percent_cpu() {
+        let rate = 96_000u32;
+        let block = 64usize;
+        let voice = LiveVoice::new();
+        voice.start_duet(&input(), Some(1), rate, Sound { tune: 1.0, echo: 0.3, level: 0.8, ..Sound::default() });
+        // Warm up buffers and filters.
+        for from in (0..rate as usize / 2).step_by(block) {
+            voice.push(false, rate, block, None, |ch, k| {
+                let hz = if ch == 0 { 220.0 } else { 330.0 };
+                (std::f64::consts::TAU * hz * (from + k) as f64 / f64::from(rate)).sin() as f32 * 0.2
+            });
+            let mut stereo = [0.0f32; 128];
+            voice.add(&mut stereo, None);
+        }
+        let windows = 5usize;
+        let blocks = 300usize; // 5 windows of 200 ms each (1 s total at 96 kHz / 64 frames)
+        let budget = (blocks * block) as f64 / f64::from(rate);
+        let mut best_pct = f64::INFINITY;
+        let mut best_us = 0.0f64;
+        for w in 0..windows {
+            let start = Instant::now();
+            for i in 0..blocks {
+                let from = (w * blocks + i) * block;
+                voice.push(false, rate, block, None, |ch, k| {
+                    let hz = if ch == 0 { 220.0 } else { 330.0 };
+                    (std::f64::consts::TAU * hz * (from + k) as f64 / f64::from(rate)).sin() as f32 * 0.2
+                });
+                let mut stereo = [0.0f32; 128];
+                voice.add(&mut stereo, None);
+            }
+            let elapsed = start.elapsed().as_secs_f64();
+            let pct = elapsed / budget * 100.0;
+            if pct < best_pct {
+                best_pct = pct;
+                best_us = elapsed * 1e6 / blocks as f64;
+            }
+        }
+        eprintln!("DUET 96 kHz / 64 frames CPU: {best_pct:.2}% of block ({best_us:.1} us / {:.1} us)", budget * 1e6 / blocks as f64);
+        assert!(best_pct < 40.0, "two voices at 96 kHz / 64 frames took {best_pct:.2}% of block budget");
+    }
+
+    #[test]
+    fn one_voice_per_side_does_not_bleed_and_keeps_each_echo() {
+        let run = |aside: bool, split: bool, active_ch: usize| {
+            let v = LiveVoice::new();
+            v.start_duet(&input(), Some(1), RATE, Sound { tune: 0.0, echo: 0.6, level: 0.8, split, beat: 0.4, ..Sound::default() });
+            v.aside(aside);
+            let mut left = Vec::new();
+            let mut right = Vec::new();
+            for from in (0..RATE as usize).step_by(128) {
+                v.push(false, RATE, 128, None, |ch, k| {
+                    let n = from + k;
+                    if ch == active_ch && n < RATE as usize / 3 { sung(n, 260.0) } else { 0.0 }
+                });
+                let mut stereo = [0.0f32; 256];
+                if aside { v.add_aside(&mut stereo, None); } else { v.add(&mut stereo, None); }
+                for two in stereo.chunks_exact(2) { left.push(two[0]); right.push(two[1]); }
+            }
+            (left, right)
+        };
+        let tail = RATE as usize / 2..RATE as usize * 3 / 4;
+        // Split on own output: mic 1 stays strictly on L (including echo tail), mic 2 strictly on R.
+        let (l1, r1) = run(true, true, 0);
+        assert!(rms(&l1[..RATE as usize / 3]) > 0.05 && rms(&l1[tail.clone()]) > 0.003, "voice 1 + echo on L");
+        assert_eq!(rms(&r1), 0.0, "voice 1 must not bleed into R");
+        let (l2, r2) = run(true, true, 1);
+        assert!(rms(&r2[..RATE as usize / 3]) > 0.05 && rms(&r2[tail.clone()]) > 0.003, "voice 2 + echo on R");
+        assert_eq!(rms(&l2), 0.0, "voice 2 must not bleed into L");
+        // Split off: both centered.
+        let (l_off, r_off) = run(true, false, 0);
+        assert!(rms(&l_off[..RATE as usize / 3]) > 0.05 && rms(&r_off[..RATE as usize / 3]) > 0.05);
+        // With the song (`aside == false`): split ignored, both centered.
+        let (l_song, r_song) = run(false, true, 0);
+        assert!(rms(&l_song[..RATE as usize / 3]) > 0.05 && rms(&r_song[..RATE as usize / 3]) > 0.05);
+    }
+
+    #[test]
+    fn bleeding_mic_ducks_and_restores_quickly_when_singer_enters() {
+        let v = LiveVoice::new();
+        // Split on own output lets us measure mic 2 (R) directly without mic 1 (L) masking it.
+        v.start_duet(&input(), Some(1), RATE, Sound { tune: 1.0, echo: 0.0, level: 0.8, split: true, ..Sound::default() });
+        v.aside(true);
+        let mut right = Vec::new();
+        for from in (0..RATE as usize).step_by(64) {
+            let t_mid = RATE as usize / 2;
+            v.push(false, RATE, 64, None, |ch, k| {
+                let n = from + k;
+                if ch == 0 {
+                    // Singer 1 sings continuously at 240 Hz.
+                    sung(n, 240.0)
+                } else if n < t_mid {
+                    // Before 0.5 s: mic 2 hears only Singer 1 bleeding at -14 dB (0.2x).
+                    sung(n, 240.0) * 0.2
+                } else {
+                    // At 0.5 s: Singer 2 attacks with their own full voice.
+                    sung(n, 240.0)
+                }
+            });
+            let mut stereo = [0.0f32; 128];
+            v.add_aside(&mut stereo, None);
+            for two in stereo.chunks_exact(2) { right.push(two[1]); }
+        }
+        let bleeding = rms(&right[RATE as usize / 4..RATE as usize / 2 - 400]);
+        let recovered = rms(&right[RATE as usize / 2 + 480..RATE as usize / 2 + 4_800]); // 10..100 ms after attack
+        let early = rms(&right[RATE as usize / 2 + 120..RATE as usize / 2 + 960]); // 2.5..20 ms after attack
+        assert!(recovered > bleeding * 8.0, "mic 2 must duck while bleeding and restore: bleed={bleeding}, recovered={recovered}");
+        assert!(early > recovered * 0.45, "mic 2 must recover within a few ms: early={early}, recovered={recovered}");
+
+        // Singing a different pitch at -14 dB must NOT be ducked.
+        let v_harm = LiveVoice::new();
+        v_harm.start_duet(&input(), Some(1), RATE, Sound { tune: 1.0, echo: 0.0, level: 0.8, split: true, ..Sound::default() });
+        v_harm.aside(true);
+        let mut r_harm = Vec::new();
+        for from in (0..RATE as usize / 2).step_by(64) {
+            v_harm.push(false, RATE, 64, None, |ch, k| {
+                let n = from + k;
+                if ch == 0 { sung(n, 240.0) } else { sung(n, 360.0) * 0.2 }
+            });
+            let mut stereo = [0.0f32; 128];
+            v_harm.add_aside(&mut stereo, None);
+            for two in stereo.chunks_exact(2) { r_harm.push(two[1]); }
+        }
+        let harm = rms(&r_harm[RATE as usize / 4..RATE as usize / 2 - 400]);
+        assert!(harm > bleeding * 4.0, "different pitch must not duck: harm={harm}, bleed={bleeding}");
+    }
+
+    #[test]
+    fn two_mics_and_one_loudspeaker_in_the_room_do_not_howl() {
+        // Summed room limit must be strictly lower than a single mic seeing the same room gain.
+        let (mut r1, mut r2) = (Room::new(RATE as f32), Room::new(RATE as f32));
+        (r1.share, r2.share, r1.most, r2.most) = (0.5, 0.5, 1.0, 1.0);
+        let single_cap = r1.most(1.0 * LIFT);
+        let shared_cap = r2.most_shared(1.0 * LIFT, r1.share + r2.share, r1.cap.min(r2.cap), false);
+        assert!((shared_cap - single_cap * 0.5).abs() < 1e-4, "shared={shared_cap} vs single={single_cap}");
+
+        for (block, near) in [(64, 0.75f32), (128, 0.75), (128, 0.45)] {
+            let voice = LiveVoice::new();
+            voice.start_duet(&input(), Some(1), RATE, Sound { tune: 1.0, echo: 0.2, level: 0.8, open: true, ..Sound::default() });
+            let (mut seed, mut dull1, mut dull2) = (17, 0.0f32, 0.0f32);
+            let mut out = Vec::with_capacity(RATE as usize * 5);
+            for from in (0..RATE as usize * 5).step_by(block) {
+                let mut ch0 = vec![0.0f32; block];
+                let mut ch1 = vec![0.0f32; block];
+                for i in 0..block {
+                    let n = from + i;
+                    let back = if n >= 432 { out.get(n - 432).copied().unwrap_or(0.0) } else { 0.0 };
+                    dull1 += (back * near - dull1) * 0.35;
+                    dull2 += (back * near * 0.9 - dull2) * 0.35;
+                    ch0[i] = (sung(n, 233.0) * 0.5 + dull1 + 0.0005 * noise(&mut seed)).clamp(-1.0, 1.0);
+                    ch1[i] = (sung(n, 311.0) * 0.45 + dull2 + 0.0005 * noise(&mut seed)).clamp(-1.0, 1.0);
+                }
+                voice.push(false, RATE, block, None, |ch, k| if ch == 0 { ch0[k] } else { ch1[k] });
+                let mut stereo = vec![0.0; 2 * block];
+                voice.add(&mut stereo, None);
+                out.extend(stereo.chunks_exact(2).map(|two| two[0]));
+            }
+            let (pause, sings) = (rms(&out[RATE as usize * 4 - 3_000..RATE as usize * 4 - 200]), rms(&out[RATE as usize * 3 + 8_000..RATE as usize * 3 + 30_000]));
+            assert!(pause < 0.35 * sings && pause < 0.02, "{block}, {near}: {pause} in pause, {sings} singing");
+            assert!(sings > 0.005, "{block}, {near}: only {sings} of the voices");
+        }
     }
 }

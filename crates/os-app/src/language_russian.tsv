@@ -442,6 +442,7 @@ Song set to {}	Песня: {}
 Loop fitted: {}	Луп подогнан: {}
 Karaoke with Autotune	Караоке с автотюном
 Karaoke voice	Голос караоке
+Karaoke voice 2	Голос караоке 2
 Which song do you want to sing?	Какую песню споёте?
 Choose a song	Выбрать песню
 Just sing	Просто петь
@@ -487,6 +488,8 @@ Scan for new plugins at startup	Искать новые плагины при з
 Click to write a note, then press Space	Щёлкните, чтобы написать ноту, затем нажмите Пробел
 Click the squares to make a rhythm, then press Space	Щёлкайте по клеткам, чтобы сделать ритм, затем нажмите Пробел
 Voice output	Выход голоса
+Second microphone	Второй микрофон
+One voice per side	По одному голосу на канал
 With the song	Вместе с песней
 Super low latency	Сверхнизкая задержка
 Measure the delay	Измерить задержку

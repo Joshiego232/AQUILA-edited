@@ -52,11 +52,14 @@ pub enum Act {
     Key(i8),
     /// The key to stay in without a song: the list of them.
     Keys,
-    /// Which microphone: the list, and one of it.
+    /// Which microphone: the list, one of it, and the optional second channel on the same device.
     Microphone,
     Input(u8),
+    SecondInput(u8),
     /// Where the voice comes out: with the song (0), or on one of `voice_out::places`.
     Out(u8),
+    /// Toggles splitting voice 1 left and voice 2 right on a dedicated voice output.
+    Split,
     /// Toggles the 32-frame karaoke buffer target.
     LowLatency,
     /// Measures the round-trip delay with a quiet sweep.
@@ -92,9 +95,12 @@ type MeasureKey = (String, Option<voice_out::Place>, String, u32);
 
 #[derive(Default)]
 pub(crate) struct Stage {
-    /// The mixer insert of whoever sings here.
+    /// The mixer insert of whoever sings here, and the optional second singer's insert.
     insert: Option<u16>,
+    insert2: Option<u16>,
     microphone: Option<crate::capture::Input>,
+    /// Optional second microphone channel on the same device.
+    second_microphone: Option<crate::capture::Input>,
     /// The microphone's own stream, until a track records from it.
     stream: Option<crate::capture::InputStream>,
     /// The output that is the voice's own.
@@ -119,10 +125,13 @@ pub(crate) struct Stage {
     high: f32,
     /// The pitch that is sung: where, which, and whether it was the right one.
     trail: VecDeque<(f64, f32, bool)>,
-    /// Seconds in which there was a note, and those in which it was met.
+    trail2: VecDeque<(f64, f32, bool)>,
+    /// Seconds in which there was a note, and those in which each singer met it.
     asked: f64,
     met: f64,
+    met2: f64,
     now: Told,
+    now2: Told,
     at: Option<Instant>,
     before: f64,
     began: Option<Instant>,
@@ -142,6 +151,7 @@ pub(crate) struct Stage {
     over: bool,
     leaving: bool,
     dressed: Option<(u8, u8, i8)>,
+    dressed2: Option<(u8, u8, i8)>,
     /// The output it was opened on, and its rate: headphones that are plugged in are another one.
     output: (String, u32),
     /// How loud the song's own singer was before.
@@ -193,10 +203,17 @@ const SUPER_LOW_BLOCK: u32 = 32;
 
 /// The microphone that was picked on the stage, by name.
 const PICKED: &str = "karaoke_microphone";
+/// The optional second microphone channel on the same device, by name.
+const PICKED_SECOND: &str = "karaoke_second_microphone";
 /// The output of its own that the voice was given there, by name; none: it is with the song.
 const OUT: &str = "karaoke_voice_output";
+/// Whether voice 1 goes left and voice 2 goes right on a dedicated voice output.
+const SPLIT: &str = "karaoke_voice_split";
 /// Whether the karaoke requests 32-frame buffers.
 const LOW_LATENCY: &str = "karaoke_low_latency";
+
+fn split_pref() -> bool { crate::prefs::text(SPLIT).is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")) }
+fn set_split_pref(on: bool) { crate::prefs::set_text(SPLIT, if on { "1" } else { "0" }); }
 
 const HOLE_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
 const HOLE_LIMIT: usize = 3;
@@ -273,12 +290,38 @@ pub(crate) fn act(app: &mut App, act: Act) {
                 listen_to(app, input);
             }
         }
+        // Not in the middle of a take, like the first.
+        Act::SecondInput(_) if app.audio_rec.is_some() => {}
+        Act::SecondInput(k) => {
+            let Some(first) = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone()) else { return };
+            let insert2 = app.state.stage.as_ref().and_then(|stage| stage.insert2);
+            if k == 0 {
+                crate::prefs::set_text(PICKED_SECOND, "");
+                if let Some(stage) = stage(app) { stage.second_microphone = None; }
+                if let Some(insert2) = insert2 {
+                    let _ = app.arm_to_record(&[insert2], false);
+                    app.state.rec.armed = false;
+                }
+            } else if let Some((name, second)) = second_candidates(&inputs(), &first).into_iter().nth(usize::from(k - 1)) {
+                crate::prefs::set_text(PICKED_SECOND, &name);
+                if let Some(stage) = stage(app) { stage.second_microphone = Some(second.clone()); }
+                if let Some(insert2) = insert2 { arm(app, insert2, &second); }
+            } else {
+                return;
+            }
+            let_out(app, &first);
+            sound(app);
+        }
         Act::Out(k) => {
             let name = usize::from(k).checked_sub(1).and_then(|k| voice_out::places().into_iter().nth(k)).map(|(name, _)| name);
             crate::prefs::set_text(OUT, name.as_deref().unwrap_or_default());
             // Whoever gives his voice an output wants to hear it there.
             if let Some(stage) = stage(app) && name.is_some() && stage.ears == 2 { stage.ears = 0; }
             if let Some(input) = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone()) { let_out(app, &input); }
+            sound(app);
+        }
+        Act::Split => {
+            set_split_pref(!split_pref());
             sound(app);
         }
         Act::LowLatency => toggle_low_latency(app),
@@ -361,6 +404,10 @@ fn go(app: &mut App) {
     let Some(stage) = app.state.stage.take() else { return };
     if let Some(insert) = stage.insert {
         let _ = app.arm_to_record(&[insert], false);
+        app.state.rec.armed = false;
+    }
+    if let Some(insert2) = stage.insert2 {
+        let _ = app.arm_to_record(&[insert2], false);
         app.state.rec.armed = false;
     }
     // Nobody sang in his place: the singer of the song is back.
@@ -643,12 +690,34 @@ fn microphone(all: &[(String, crate::capture::Input)], picked: Option<&str>, bef
 fn open_voice(app: &mut App) {
     if app.state.stage.is_none() || app.audio_rec.is_some() { return; }
     let name = Language::current().text("Karaoke voice");
+    let name2 = Language::current().text("Karaoke voice 2");
     let insert = (1..=crate::mixer::inserts(&app.state)).find(|n| crate::mixer::name(&app.state, *n) == name);
-    if let Some(stage) = stage(app) { stage.insert = insert; }
+    let insert2 = (1..=crate::mixer::inserts(&app.state)).find(|n| crate::mixer::name(&app.state, *n) == name2);
+    // Without the first one's track the microphone has a stream of its own: from two places the voices would come twice.
+    let insert2 = insert.and(insert2);
+    if let Some(stage) = stage(app) { (stage.insert, stage.insert2) = (insert, insert2); }
     let before = insert.and_then(|insert| app.state.mixer.recording.inputs.get(&insert).cloned()).or_else(crate::capture::last_input);
     let picked = crate::prefs::text(PICKED);
     let Some(input) = microphone(&inputs(), picked.as_deref(), before, &over_air()) else { return say(app, "Connect a microphone to sing") };
     listen_to(app, input);
+}
+
+fn second_candidates(all: &[(String, crate::capture::Input)], first: &crate::capture::Input) -> Vec<(String, crate::capture::Input)> {
+    all.iter()
+        .filter(|(_, input)| {
+            !input.stereo
+                && input.device == first.device
+                && input.asio == first.asio
+                && input.first != first.first
+                && !(first.stereo && input.first == first.first + 1)
+        })
+        .cloned()
+        .collect()
+}
+
+fn saved_second(all: &[(String, crate::capture::Input)], first: &crate::capture::Input) -> Option<crate::capture::Input> {
+    let name = crate::prefs::text(PICKED_SECOND).filter(|name| !name.is_empty())?;
+    second_candidates(all, first).into_iter().find(|(cand, _)| *cand == name).map(|(_, input)| input)
 }
 
 fn listen_to(app: &mut App, input: crate::capture::Input) {
@@ -656,14 +725,22 @@ fn listen_to(app: &mut App, input: crate::capture::Input) {
     crate::capture::set_last_input(&input);
     app.on_stage = true;
     if shorten(app) { app.transport.reopen(); }
-    if let Some(stage) = stage(app) { (stage.microphone, stage.stream) = (Some(input.clone()), None); }
-    if let Some(insert) = app.state.stage.as_ref().and_then(|stage| stage.insert) {
+    let second = saved_second(&inputs(), &input);
+    if let Some(stage) = stage(app) { (stage.microphone, stage.second_microphone, stage.stream) = (Some(input.clone()), second.clone(), None); }
+    let (insert, insert2) = app.state.stage.as_ref().map_or((None, None), |stage| (stage.insert, stage.insert2));
+    if let Some(insert) = insert {
         arm(app, insert, &input);
     } else if !input.asio && !crate::transport::is_headless() {
         // Nothing is recorded yet, so no track is needed: the song stays as it is until somebody sings.
         match crate::capture::open_input(&input.device) {
             Ok(stream) => { if let Some(stage) = stage(app) { stage.stream = Some(stream); } }
             Err(reason) => say(app, reason),
+        }
+    }
+    if let Some(insert2) = insert2 {
+        match second {
+            Some(sec) => arm(app, insert2, &sec),
+            None => { let _ = app.arm_to_record(&[insert2], false); app.state.rec.armed = false; }
         }
     }
     let _ = app.sync_input_monitor();
@@ -683,8 +760,9 @@ fn let_out(app: &mut App, input: &crate::capture::Input) {
         out => out.and_then(Result::ok),
     };
     let now = sound_of(&app.state);
+    let second = app.state.stage.as_ref().and_then(|stage| stage.second_microphone.as_ref()).map(|m| m.first);
     live_voice::voice().aside(out.is_some());
-    live_voice::voice().start(input, out.as_ref().map_or(rate, |out| out.rate), now);
+    live_voice::voice().start_duet(input, second, out.as_ref().map_or(rate, |out| out.rate), now);
     let air = over_air();
     if let Some(stage) = stage(app) {
         stage.air = air.contains(&input.device) || air.contains(out.as_ref().map_or(&song, |out| &out.place.device));
@@ -703,13 +781,21 @@ fn arm(app: &mut App, insert: u16, input: &crate::capture::Input) {
     app.state.rec.armed = false;
 }
 
-/// The track of whoever sings here, made for the first take.
+/// The track(s) of whoever sings here, made for the first take.
 fn make_track(app: &mut App) {
-    let Some(input) = app.state.stage.as_ref().filter(|stage| stage.insert.is_none()).and_then(|stage| stage.microphone.clone()) else { return };
-    let Some(insert) = crate::new_tracks::record_track(app, Some(Language::current().text("Karaoke voice"))) else { return };
-    // Its own stream goes first: the voice would come twice.
-    if let Some(stage) = stage(app) { (stage.insert, stage.stream) = (Some(insert), None); }
-    arm(app, insert, &input);
+    if let Some(input) = app.state.stage.as_ref().filter(|stage| stage.insert.is_none()).and_then(|stage| stage.microphone.clone()) {
+        if let Some(insert) = crate::new_tracks::record_track(app, Some(Language::current().text("Karaoke voice"))) {
+            // Its own stream goes first: the voice would come twice.
+            if let Some(stage) = stage(app) { (stage.insert, stage.stream) = (Some(insert), None); }
+            arm(app, insert, &input);
+        }
+    }
+    if let Some(sec) = app.state.stage.as_ref().filter(|stage| stage.insert2.is_none()).and_then(|stage| stage.second_microphone.clone()) {
+        if let Some(insert2) = crate::new_tracks::record_track(app, Some(Language::current().text("Karaoke voice 2"))) {
+            if let Some(stage) = stage(app) { stage.insert2 = Some(insert2); }
+            arm(app, insert2, &sec);
+        }
+    }
     dress(app);
 }
 
@@ -722,6 +808,7 @@ fn sound_of(s: &State) -> Sound {
     let beat = 60.0 / (s.tempo.max(20.0) * crate::practice::speed().max(0.1));
     Sound {
         tune: TUNES[usize::from(stage.tune)], key, scale: scale as u8, heard: stage.ears != 2, open: stage.ears == 1,
+        split: stage.out.is_some() && split_pref(),
         level: 0.8, echo: ECHOES[usize::from(stage.echo)], beat: beat as f32,
     }
 }
@@ -733,14 +820,15 @@ fn sound(app: &mut App) {
     dress(app);
 }
 
-/// The effects of the recorded voice, as the live one sounds.
+/// The effects of the recorded voice(s), as the live one sounds.
 fn dress(app: &mut App) {
     use crate::plugin_picker::chains::vocals::{self, Band, Step, Time};
     let Some(stage) = app.state.stage.as_ref() else { return };
-    let Some(insert) = stage.insert else { return };
+    if app.transport.playing() || app.audio_rec.is_some() { return; }
     let wanted = (stage.tune, stage.echo, crate::practice::semitones());
-    // Not while it sings: the plug-ins would be made anew under it.
-    if stage.dressed == Some(wanted) || app.transport.playing() || app.audio_rec.is_some() { return; }
+    let need1 = stage.insert.filter(|_| stage.dressed != Some(wanted));
+    let need2 = stage.insert2.filter(|_| stage.second_microphone.is_some() && stage.dressed2 != Some(wanted));
+    if need1.is_none() && need2.is_none() { return; }
     let sound = sound_of(&app.state);
     let mut steps = vec![Step::Hush(40.0)];
     if sound.tune > 0.0 { steps.push(Step::Tune(f64::from(sound.tune) * 100.0)); }
@@ -751,9 +839,17 @@ fn dress(app: &mut App) {
         steps.push(Step::Space { kind: vocals::Room::Hall, seconds: 1.8, gap: 15.0, mix: much * 34.0 });
     }
     let key = [("Key", f64::from(sound.key)), ("Scale", f64::from(sound.scale))];
-    match crate::plugin_picker::chains::wear(app, insert, NAME, &steps, &key) {
-        Ok(()) => { if let Some(stage) = self::stage(app) { stage.dressed = Some(wanted); } }
-        Err(reason) => say(app, reason),
+    if let Some(insert) = need1 {
+        match crate::plugin_picker::chains::wear(app, insert, NAME, &steps, &key) {
+            Ok(()) => { if let Some(stage) = self::stage(app) { stage.dressed = Some(wanted); } }
+            Err(reason) => say(app, reason),
+        }
+    }
+    if let Some(insert2) = need2 {
+        match crate::plugin_picker::chains::wear(app, insert2, NAME, &steps, &key) {
+            Ok(()) => { if let Some(stage) = self::stage(app) { stage.dressed2 = Some(wanted); } }
+            Err(reason) => say(app, reason),
+        }
     }
 }
 
@@ -779,15 +875,19 @@ fn sing(app: &mut App) {
 
 /// From the top, with or without a take.
 fn begin(app: &mut App, take: bool) {
-    let insert = app.state.stage.as_ref().and_then(|stage| stage.insert);
-    if let Some(insert) = insert { let _ = app.arm_to_record(&[insert], take); }
-    app.state.rec.armed = take && insert.is_some();
+    let (insert, insert2) = app.state.stage.as_ref().map_or((None, None), |stage| (stage.insert, stage.insert2.filter(|_| stage.second_microphone.is_some())));
+    let mut armed = Vec::new();
+    if let Some(i1) = insert { armed.push(i1); }
+    if let Some(i2) = insert2 { armed.push(i2); }
+    if !armed.is_empty() { let _ = app.arm_to_record(&armed, take); }
+    app.state.rec.armed = take && !armed.is_empty();
     app.state.song_mode = true;
     app.state.playlist.pos = 0;
     if let Some(stage) = stage(app) {
         stage.trail.clear();
+        stage.trail2.clear();
         for note in &mut stage.notes { note.met = 0.0; }
-        (stage.asked, stage.met, stage.at, stage.before, stage.over, stage.sings, stage.began) = (0.0, 0.0, None, 0.0, false, take, Some(Instant::now()));
+        (stage.asked, stage.met, stage.met2, stage.at, stage.before, stage.over, stage.sings, stage.began) = (0.0, 0.0, 0.0, None, 0.0, false, take, Some(Instant::now()));
     }
     app.act(Action::Play);
 }
@@ -795,10 +895,12 @@ fn begin(app: &mut App, take: bool) {
 fn again(app: &mut App) {
     if busy(app) { return; }
     if app.transport.state() != Moves::Stopped { app.act(Action::Stop); }
-    let row = app.state.stage.as_ref().and_then(|stage| stage.insert).and_then(|insert| crate::attached_mixer::lane(&app.state, insert));
-    if let Some(row) = row && pl::clips(&app.state).iter().any(|clip| clip.track == row) {
+    let rows: Vec<u16> = app.state.stage.as_ref().map(|stage| {
+        [stage.insert, stage.insert2].into_iter().flatten().filter_map(|insert| crate::attached_mixer::lane(&app.state, insert)).collect()
+    }).unwrap_or_default();
+    if !rows.is_empty() && pl::clips(&app.state).iter().any(|clip| rows.contains(&clip.track)) {
         pl::snapshot_as(&mut app.state, "Sing again");
-        pl::arr_mut(&mut app.state).clips.retain(|clip| clip.track != row);
+        pl::arr_mut(&mut app.state).clips.retain(|clip| !rows.contains(&clip.track));
         app.state.playlist.sel.clear();
         app.state.piano.dirty = true;
     }
@@ -810,19 +912,44 @@ fn listen(app: &mut App) {
     if !busy(app) { begin(app, false); if let Some(stage) = stage(app) { stage.over = true; } }
 }
 
+fn voice_output_items(places: Vec<(String, voice_out::Place)>, own: Option<&voice_out::Place>, split: bool) -> Vec<PItem> {
+    let place = |name: String, k: u8, on: bool| PItem::new(name, Cmd::Press(Box::new(Action::Stage(Act::Out(k))))).mark(crate::playlist::Mark::Radio(on));
+    let mut outs = vec![place("With the song".into(), 0, own.is_none())];
+    outs.extend((1u8..).zip(places).map(|(k, (name, at))| place(name, k, own == Some(&at))));
+    if own.is_some() {
+        outs.push(PItem::sep());
+        outs.push(PItem::new("One voice per side", Cmd::Press(Box::new(Action::Stage(Act::Split)))).mark(crate::playlist::Mark::Check(split)));
+    }
+    outs
+}
+
 fn microphones(app: &mut App) {
     let at = app.hits.iter().rev().find(|hit| hit.action == Action::Stage(Act::Microphone)).map_or((0.0, 0.0), |hit| (hit.rect.x, hit.rect.bottom() + 6.0));
     let now = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone());
-    let mut items: Vec<PItem> = (0u8..).zip(inputs()).map(|(k, (name, input))| {
+    let all_inputs = inputs();
+    let mut items: Vec<PItem> = (0u8..).zip(all_inputs.iter().cloned()).map(|(k, (name, input))| {
         PItem::new(name, Cmd::Press(Box::new(Action::Stage(Act::Input(k))))).mark(crate::playlist::Mark::Radio(now.as_ref() == Some(&input)))
     }).collect();
     if items.is_empty() { return say(app, "Connect a microphone to sing"); }
+    if let Some(first) = now.as_ref() {
+        let seconds = second_candidates(&all_inputs, first);
+        if !seconds.is_empty() {
+            let cur2 = app.state.stage.as_ref().and_then(|stage| stage.second_microphone.clone());
+            let mut sub = vec![
+                PItem::new("None", Cmd::Press(Box::new(Action::Stage(Act::SecondInput(0)))))
+                    .mark(crate::playlist::Mark::Radio(cur2.is_none())),
+            ];
+            sub.extend((1u8..).zip(seconds).map(|(k, (_, input))| {
+                PItem::new(input.label(), Cmd::Press(Box::new(Action::Stage(Act::SecondInput(k)))))
+                    .mark(crate::playlist::Mark::Radio(cur2.as_ref() == Some(&input)))
+            }));
+            items.push(PItem::sub("Second microphone", sub));
+        }
+    }
     let places = voice_out::places();
     if places.len() > 1 {
         let own = app.state.stage.as_ref().and_then(|stage| stage.out.as_ref()).map(|out| out.place.clone());
-        let place = |name: String, k: u8, on: bool| PItem::new(name, Cmd::Press(Box::new(Action::Stage(Act::Out(k))))).mark(crate::playlist::Mark::Radio(on));
-        let mut outs = vec![place("With the song".into(), 0, own.is_none())];
-        outs.extend((1u8..).zip(places).map(|(k, (name, at))| place(name, k, own.as_ref() == Some(&at))));
+        let outs = voice_output_items(places, own.as_ref(), split_pref());
         items.extend([PItem::sep(), PItem::sub("Voice output", outs)]);
     } else {
         items.push(PItem::sep());
@@ -1156,33 +1283,40 @@ pub(crate) fn tick(app: &mut App) {
         say(app, text);
     }
     let playing = app.transport.state() == Moves::Playing;
-    let (at, told) = (app.transport.tick(), live_voice::voice().told());
+    let (at, told, told2) = (app.transport.tick(), live_voice::voice().told(), live_voice::voice().told_second());
     let end = f64::from(pl::clips(&app.state).iter().filter(|clip| !clip.muted).map(|clip| clip.end()).max().unwrap_or(0) + app.state.project.beat_ticks());
     let shown_delay = app.state.stage.as_ref().and_then(|stage| stage.measured.as_ref().map(|(_, s)| *s)).unwrap_or(told.delay);
     // What is heard now was sung a moment ago, and its pitch took another to be found.
     let late = f64::from(shown_delay.max(0.0)) * 0.5 + 0.03;
     let sung = (at - late * app.state.tempo / 60.0 * f64::from(app.state.project.ppq)).max(0.0);
     let Some(stage) = stage(app) else { return };
-    let shown = stage.now != told || playing;
+    let duet = stage.second_microphone.is_some();
+    let shown = stage.now != told || (duet && stage.now2 != told2) || playing;
     stage.now = told;
-    if playing && stage.sings { stage.follow(sung, told, Instant::now()); }
+    stage.now2 = told2;
+    if playing && stage.sings { stage.follow_pair(sung, told, duet.then_some(told2), Instant::now()); }
     let stopped = !playing && stage.sings;
     if stopped {
         let long = stage.began.is_some_and(|began| began.elapsed().as_secs() > 2);
         (stage.sings, stage.over, stage.kept) = (false, long, stage.kept || long);
     }
     if told.sung > 0.0 { stage.note = Some((if told.tuned > 0.0 { told.tuned } else { told.sung }).round() as i32); }
-    let (insert, endless, sounds) = (stage.insert, stage.alone && stage.sings, stage.sounds);
+    let (insert, insert2, endless, sounds) = (stage.insert, stage.insert2.filter(|_| duet), stage.alone && stage.sings, stage.sounds);
     // Without a song a take ends when its singer says so.
     if playing && at >= end && end > 0.0 && !endless { app.act(Action::Stop); }
     // The song's key was changed under the voice.
     if sounds.is_some_and(|sounds| sounds != sound_of(&app.state)) { sound(app); }
     if !playing && !busy(app) {
         dress(app);
-        // After listening the microphone is open again.
-        if let Some(insert) = insert && !app.state.mixer.recording.armed.contains(&insert) && app.on_stage {
-            let _ = app.arm_to_record(&[insert], true);
-            app.state.rec.armed = false;
+        // After listening the microphone(s) are open again.
+        if app.on_stage {
+            let mut rearm = Vec::new();
+            if let Some(insert) = insert && !app.state.mixer.recording.armed.contains(&insert) { rearm.push(insert); }
+            if let Some(insert2) = insert2 && !app.state.mixer.recording.armed.contains(&insert2) { rearm.push(insert2); }
+            if !rearm.is_empty() {
+                let _ = app.arm_to_record(&rearm, true);
+                app.state.rec.armed = false;
+            }
         }
     }
     if shown || stopped || expired || finished_probe || raised.is_some() { app.invalidate(); }
@@ -1221,6 +1355,10 @@ impl Stage {
 
     /// What is sung now against what is to be sung.
     fn follow(&mut self, at: f64, told: Told, now: Instant) {
+        self.follow_pair(at, told, None, now);
+    }
+
+    fn follow_pair(&mut self, at: f64, told: Told, told2: Option<Told>, now: Instant) {
         let passed = self.at.replace(now).map_or(0.0, |before| now.saturating_duration_since(before).as_secs_f64()).min(0.1);
         let wide = (at - std::mem::replace(&mut self.before, at)).clamp(0.0, passed * 2000.0);
         let k = self.notes.partition_point(|note| note.end < at);
@@ -1236,10 +1374,21 @@ impl Stage {
             if self.trail.len() == 1024 { self.trail.pop_front(); }
             self.trail.push_back((at, sung, right));
         }
+        if let Some(told2) = told2 {
+            let aim2 = note.unwrap_or(self.trail2.back().map_or((self.low + self.high) / 2.0, |last| last.1));
+            let sung2 = (told2.sung > 0.0).then(|| Stage::folded(told2.sung, aim2));
+            let right2 = note.zip(sung2).is_some_and(|(note, sung)| (note - sung).abs() < 0.75);
+            if note.is_some() && right2 { self.met2 += passed; }
+            if let Some(sung2) = sung2 {
+                if self.trail2.len() == 1024 { self.trail2.pop_front(); }
+                self.trail2.push_back((at, sung2, right2));
+            }
+        }
     }
 
     /// Out of a hundred. Nobody meets every start of every note: nine tenths are all of it.
     fn points(&self) -> Option<u32> { (self.asked > 2.0).then(|| (self.met / self.asked / 0.9 * 100.0).round().clamp(0.0, 100.0) as u32) }
+    fn points2(&self) -> Option<u32> { (self.asked > 2.0).then(|| (self.met2 / self.asked / 0.9 * 100.0).round().clamp(0.0, 100.0) as u32) }
 
     /// Counts holes (and any silent growth of `Reader::margin`). Three within 10 seconds raise the karaoke buffer
     /// from 32 to 64, then to 128, and never back down during the evening.
@@ -1271,6 +1420,7 @@ const DEEP: [Color; 2] = [Color::rgb(0x35265f), Color::rgb(0x0b0b14)];
 const LIGHT: Color = Color::rgb(0xffffff);
 const WARM: Color = Color::rgb(0xffc15e);
 const MINT: Color = Color::rgb(0x6fe3b4);
+const SKY: Color = Color::rgb(0x63c5ff);
 const PINK: Color = Color::rgb(0xff6fae);
 const RED: Color = Color::rgb(0xff5a50);
 
@@ -1328,11 +1478,13 @@ pub(crate) fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) {
 fn clear(stage: &mut Stage) {
     (stage.insert, stage.was, stage.original, stage.listening, stage.writing, stage.wanted) = (None, None, None, None, None, None);
     (stage.pending_lyrics, stage.taps, stage.dressed, stage.at) = (None, None, None, None);
+    (stage.insert2, stage.dressed2, stage.met2) = (None, None, 0.0);
     (stage.splitting, stage.alone, stage.own, stage.sings, stage.over, stage.kept) = (false, false, true, false, false, false);
     (stage.asked, stage.met, stage.before) = (0.0, 0.0, 0.0);
     stage.heard = Heard::default();
     stage.notes.clear();
     stage.trail.clear();
+    stage.trail2.clear();
     stage.setlist.samples.clear();
 }
 
@@ -1553,6 +1705,7 @@ fn head(ui: &mut Ui, s: &State, stage: &Stage, w: f32) {
     let late = measured.unwrap_or(stage.now.delay) * 1000.0;
     let slow = stage.air || late > 35.0 && stage.ears != 2;
     let mut text = input.device.clone();
+    if let Some(sec) = &stage.second_microphone { text = format!("{text}  ·  {} + {}", input.label(), sec.label()); }
     if let Some(out) = &stage.out { text = format!("{text}  →  {}", out.name); }
     if late > 0.0 && (stage.ears != 2 && !stage.air || measured.is_some()) { text = format!("{text}  ·  {late:.0} ms"); }
     let font = Font::new(14);
@@ -1603,23 +1756,27 @@ fn notes(ui: &mut Ui, s: &State, stage: &Stage, lane: Rect, at: f64) {
     ui.c.fill_rect(Rect::new(now - 1.0, lane.y, 2.0, lane.h), LIGHT.with_alpha(46));
     // Pieces without a jump: over a breath nothing is drawn.
     let gap = wide * 0.03;
-    let mut piece: Vec<(f32, f32)> = Vec::new();
-    let mut last: Option<(f64, f32)> = None;
-    for &(tick, pitch, _) in stage.trail.iter().filter(|(tick, ..)| x(*tick) > lane.x - 20.0) {
-        if last.is_some_and(|last| tick - last.0 > gap || (pitch - last.1).abs() > 3.0) {
-            if piece.len() > 1 { ui.c.rounded_polyline(&piece, 3.0, WARM); }
-            piece.clear();
+    let draw_trail = |ui: &mut Ui, trail: &VecDeque<(f64, f32, bool)>, sung_pitch: f32, color: Color| {
+        let mut piece: Vec<(f32, f32)> = Vec::new();
+        let mut last: Option<(f64, f32)> = None;
+        for &(tick, pitch, _) in trail.iter().filter(|(tick, ..)| x(*tick) > lane.x - 20.0) {
+            if last.is_some_and(|last| tick - last.0 > gap || (pitch - last.1).abs() > 3.0) {
+                if piece.len() > 1 { ui.c.rounded_polyline(&piece, 3.0, color); }
+                piece.clear();
+            }
+            piece.push((x(tick), y(pitch.clamp(stage.low, stage.high))));
+            last = Some((tick, pitch));
         }
-        piece.push((x(tick), y(pitch.clamp(stage.low, stage.high))));
-        last = Some((tick, pitch));
-    }
-    if piece.len() > 1 { ui.c.rounded_polyline(&piece, 3.0, WARM); }
-    if stage.now.sung > 0.0 {
-        let near = stage.trail.back().map_or((stage.low + stage.high) / 2.0, |last| last.1);
-        let place = y(Stage::folded(stage.now.sung, near).clamp(stage.low, stage.high));
-        ui.c.fill_circle(now, place, 11.0, WARM.with_alpha(60));
-        ui.c.fill_circle(now, place, 6.0, WARM);
-    }
+        if piece.len() > 1 { ui.c.rounded_polyline(&piece, 3.0, color); }
+        if sung_pitch > 0.0 {
+            let near = trail.back().map_or((stage.low + stage.high) / 2.0, |last| last.1);
+            let place = y(Stage::folded(sung_pitch, near).clamp(stage.low, stage.high));
+            ui.c.fill_circle(now, place, 11.0, color.with_alpha(60));
+            ui.c.fill_circle(now, place, 6.0, color);
+        }
+    };
+    draw_trail(ui, &stage.trail, stage.now.sung, WARM);
+    if stage.second_microphone.is_some() { draw_trail(ui, &stage.trail2, stage.now2.sung, SKY); }
     ui.c.pop_clip();
 }
 
@@ -1778,7 +1935,19 @@ fn lines(ui: &mut Ui, s: &State, stage: &Stage, place: Rect, at: f64, playing: b
 fn ended(ui: &mut Ui, stage: &Stage, place: Rect) {
     let language = Language::current();
     let mut y = place.y + place.h * 0.5 - 26.0;
-    if let Some(points) = stage.points() {
+    if stage.second_microphone.is_some() {
+        if let (Some(p1), Some(p2)) = (stage.points(), stage.points2()) {
+            y = place.y + place.h * 0.5 + 40.0;
+            for (dx, pts, color) in [(-150.0, p1, WARM), (150.0, p2, SKY)] {
+                let cx = place.cx() + dx;
+                ui.c.text_center(Font::new(96).bold(), Rect::new(cx - 120.0, y - 168.0, 240.0, 108.0), color, &pts.to_string());
+                for k in 0..5 {
+                    let (sx, on) = (cx + (k as f32 - 2.0) * 32.0, pts as usize >= 18 + 17 * k);
+                    star(ui, sx, y - 38.0, 12.0, if on { color } else { LIGHT.with_alpha(40) });
+                }
+            }
+        }
+    } else if let Some(points) = stage.points() {
         y = place.y + place.h * 0.5 + 40.0;
         ui.c.text_center(Font::new(112).bold(), Rect::new(place.x, y - 178.0, place.w, 116.0), WARM, &points.to_string());
         for k in 0..5 {
