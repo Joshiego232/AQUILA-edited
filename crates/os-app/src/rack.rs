@@ -1970,11 +1970,20 @@ pub fn ask_purge(s: &mut State) -> Option<String> {
 
 /// `delete_rows` as one undo step (their hosted instruments come back with an undo, `control::host`).
 pub fn delete_step(app: &mut App, rows: &[usize]) {
-    crate::control::edit_app(app, crate::history::DELETE_CHANNEL, crate::control::command::Region::Project, |app| delete_rows(app, rows));
+    crate::control::edit_app(app, crate::history::DELETE_CHANNEL, crate::control::command::Region::Project, |app| delete_rows_mode(app, rows, false));
+}
+
+/// Like [`delete_step`], but leaves linked Mixer inserts untouched (used when attached track mirroring is off).
+pub(crate) fn delete_step_keeping_inserts(app: &mut App, rows: &[usize]) {
+    crate::control::edit_app(app, crate::history::DELETE_CHANNEL, crate::control::command::Region::Project, |app| delete_rows_mode(app, rows, true));
 }
 
 /// Delete rows now: the channels, their notes and clips go.
 pub fn delete_rows(app: &mut App, rows: &[usize]) {
+    delete_rows_mode(app, rows, false);
+}
+
+fn delete_rows_mode(app: &mut App, rows: &[usize], keep_inserts: bool) {
     let n = app.state.project.channels.len();
     let mut gone: Vec<usize> = rows.iter().copied().filter(|&r| r < n).collect();
     gone.sort_unstable();
@@ -1992,7 +2001,7 @@ pub fn delete_rows(app: &mut App, rows: &[usize]) {
     let order: Vec<_> = (0..n).filter(|r| gone.binary_search(r).is_err()).collect();
     // The mixer inserts only these instruments used go with them (`delete_step` brings all of it back in one undo).
     let mut inserts = Vec::new();
-    if app.audio_rec.is_none() && !app.state.rec.recording() && app.state.mixer.recording.live.is_empty() {
+    if !keep_inserts && app.audio_rec.is_none() && !app.state.rec.recording() && app.state.mixer.recording.live.is_empty() {
         for &row in &gone {
             let channel = &app.state.project.channels[row];
             let track = channel.mixer_track;

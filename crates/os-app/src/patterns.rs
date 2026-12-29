@@ -772,6 +772,47 @@ pub(crate) fn delete_picker_patterns(s: &mut State, sorted: &[u16]) {
     s.pattern = (s.pattern - sorted.partition_point(|&n| n < s.pattern) as u16).max(1);
 }
 
+/// Clears patterns removed with their Playlist tracks without renumbering later patterns.
+/// Keeps empty slots so saving clears their blocks in FLP files.
+pub(crate) fn clear_unused(s: &mut State, sorted: &[u16]) {
+    use crate::history::Snap;
+
+    if sorted.is_empty() {
+        return;
+    }
+    let undo = Snap::Several(vec![
+        Snap::Patterns { patterns: s.project.patterns.clone(), current: s.pattern },
+        Snap::PatternArrangements(s.project.arrangements.clone()),
+        Snap::ClipPickerOrder(s.project.clip_picker_order.clone()),
+    ]);
+    crate::history::record(s, "Delete unused patterns", undo);
+    for p in &mut s.project.patterns {
+        if sorted.binary_search(&p.number).is_ok() {
+            *p = Pattern { number: p.number, ..Pattern::default() };
+        }
+    }
+    s.project.clip_picker_order.retain(|source| match source {
+        ClipSource::Pattern(id) => sorted.binary_search(id).is_err(),
+        ClipSource::Channel(_) => true,
+    });
+    s.playlist.picker_ui.selected.retain(|source| match source {
+        ClipSource::Pattern(id) => sorted.binary_search(id).is_err(),
+        ClipSource::Channel(_) => true,
+    });
+    s.playlist.picker_ui.stop_previews();
+    if matches!(s.playlist.source, Some(ClipSource::Pattern(n)) if sorted.binary_search(&n).is_ok()) {
+        s.playlist.source = None;
+    }
+    if matches!(s.playlist.brush.as_ref().map(|c| c.source), Some(ClipSource::Pattern(n)) if sorted.binary_search(&n).is_ok()) {
+        s.playlist.brush = None;
+    }
+    if sorted.binary_search(&s.pattern).is_ok() {
+        s.pattern = listed(s).into_iter().next().unwrap_or(1);
+    }
+    s.piano.clear_selection();
+    s.piano.dirty = true;
+}
+
 /// Accept the name box.
 pub fn accept(s: &mut State) {
     let Some(b) = s.pat_ui.name_box.as_ref() else { return };
