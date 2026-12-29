@@ -1988,3 +1988,4 @@ Riletto da chi non l'aveva scritto. Le prove nuove cadevano prima delle correzio
 - **Righe spostate o tolte** durante Prepare: la coda le segue.
 - **Buffer:** se si alza da solo, vince anche su uno più corto scelto in Settings (`audio_cfg::while_singing`).
 - **Scaletta lunga:** si scorre con la rotella. "Ace of Base" non è una base.
+- **Dal duetto, passo 1 (`52808303`):** note basse fino a 82 Hz e fischio riconosciuto anche a 96 kHz. Il resto del duetto non è qui.
