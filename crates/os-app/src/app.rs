@@ -52941,7 +52941,8 @@ MLStudioColor.detail_edge=#778899");
         let combo = |app: &App, label| app.hits.iter().find_map(|h| {
             matches!(h.action, Action::Settings(SAct::Combo(l, ..)) if l == label).then_some(h.rect)
         });
-        assert!(combo(&app, SAMPLE_RATE).is_none());
+        assert!(combo(&app, SAMPLE_RATE).is_some(), "Sample rate should be visible in Normal audio settings");
+        assert!(combo(&app, BUFFER_LENGTH).is_some(), "Buffer length should be visible in Normal audio settings");
         let latency = combo(&app, LATENCY_PRESET).expect("normal latency menu");
         click(&mut app, &mut canvas, latency);
         let popup = app.state.playlist.popup.as_ref().expect("preset menu");
@@ -52960,7 +52961,8 @@ MLStudioColor.detail_edge=#778899");
         app.invalidate();
         frame(&mut app, &mut canvas, None);
         assert!(combo(&app, LATENCY_PRESET).is_some());
-        assert!(combo(&app, BUFFER_LENGTH).is_none());
+        assert!(combo(&app, BUFFER_LENGTH).is_some(), "Buffer length stays visible when Advanced is hidden");
+        assert!(combo(&app, SAMPLE_RATE).is_some(), "Sample rate stays visible when Advanced is hidden");
         assert_eq!(AudioCfg::current().buffer, Some(128));
         crate::workspace_visibility::toggle(views::settings::AUDIO_ADVANCED_VISIBILITY);
         app.settings_act(SAct::AudioView(false));

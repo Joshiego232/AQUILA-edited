@@ -898,28 +898,6 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
                 (st.audio.asio_driver().is_some() && crate::workspace_visibility::shown(ASIO_CALLBACK_MIX_VISIBILITY))
                     .then_some(Check(ASIO_CALLBACK_MIX.label, ASIO_CALLBACK_MIX.default))
             };
-            if !audio_advanced() {
-                let presets = st.latency_presets();
-                let preset = presets.iter().find(|(_, b)| *b == st.audio.buffer).map_or("Custom", |(label, _)| *label);
-                let mut rows = vec![combo(&st.device, 360.0, OUTPUT_DEVICE)];
-                if presets.len() > 1 {
-                    rows.push(combo(preset, 190.0, LATENCY_PRESET));
-                    rows.push(txt("Shorter buffers respond faster. Larger buffers help with clicks during playback."));
-                }
-                if st.asio_open && let Some(actual) = st.driver.as_ref().and_then(|d| d.fixed) {
-                    rows.push(Text(format!("Your driver is using {actual} frames."), true));
-                }
-                if st.audio.asio_driver().is_some() {
-                    rows.extend(callback_mix());
-                    rows.push(Buttons(vec![(SHOW_ASIO_PANEL, 136.0)]));
-                    rows.push(txt("Adjust latency in your audio driver's panel."));
-                }
-                if cfg!(windows) {
-                    rows.push(Row::AsioLogo);
-                }
-                rows.extend(st.instead.iter().map(|i| Text(i.clone(), true)));
-                return vec![g("Audio setup", rows)];
-            }
             let rate = st.rate.unwrap_or(44100);
             let asio = st.audio.asio_driver().is_some();
             let rate_text = match st.audio.rate {
@@ -948,6 +926,37 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
                     None => "Device default".into(),
                 },
             };
+            let rate_and_buffer = || vec![
+                combo(&rate_text, 120.0, SAMPLE_RATE),
+                if asio && st.asio_sizes().is_empty() {
+                    Text(st.driver.as_ref().and_then(|d| d.fixed.map(|b| format!("Buffer: {} - set in ASIO panel", buffer_text(b, d.rate)))).unwrap_or_else(|| "Buffer: controlled by ASIO panel".into()), true)
+                } else { combo(&buffer, 190.0, BUFFER_LENGTH) },
+            ];
+            if !audio_advanced() {
+                let presets = st.latency_presets();
+                let preset = presets.iter().find(|(_, b)| *b == st.audio.buffer).map_or("Custom", |(label, _)| *label);
+                let mut rows = vec![combo(&st.device, 360.0, OUTPUT_DEVICE)];
+                if presets.len() > 1 {
+                    rows.push(combo(preset, 190.0, LATENCY_PRESET));
+                }
+                rows.extend(rate_and_buffer());
+                if presets.len() > 1 {
+                    rows.push(txt("Shorter buffers respond faster. Larger buffers help with clicks during playback."));
+                }
+                if st.asio_open && let Some(actual) = st.driver.as_ref().and_then(|d| d.fixed) {
+                    rows.push(Text(format!("Your driver is using {actual} frames."), true));
+                }
+                if asio {
+                    rows.extend(callback_mix());
+                    rows.push(Buttons(vec![(SHOW_ASIO_PANEL, 136.0)]));
+                    rows.push(txt("Adjust latency in your audio driver's panel."));
+                }
+                if cfg!(windows) {
+                    rows.push(Row::AsioLogo);
+                }
+                rows.extend(st.instead.iter().map(|i| Text(i.clone(), true)));
+                return vec![g("Audio setup", rows)];
+            }
             let listed = st.devices.iter().cloned().chain(st.asio_drivers.iter().map(|d| format!("{d} (ASIO)")));
             vec![
                 g("Input / output", [
@@ -974,13 +983,11 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
                     } else {
                         Vec::new()
                     },
-                    vec![
-                        combo(&rate_text, 120.0, SAMPLE_RATE),
-                        if asio && st.asio_sizes().is_empty() {
-                            Text(st.driver.as_ref().and_then(|d| d.fixed.map(|b| format!("Buffer: {} - set in ASIO panel", buffer_text(b, d.rate)))).unwrap_or_else(|| "Buffer: controlled by ASIO panel".into()), true)
-                        } else { combo(&buffer, 190.0, BUFFER_LENGTH) },
-                        Check("Auto close", false),
-                    ],
+                    {
+                        let mut row = rate_and_buffer();
+                        row.push(Check("Auto close", false));
+                        row
+                    },
                     callback_mix().into_iter().collect(),
                     st.instead.iter().map(|i| Text(i.clone(), true)).collect(),
                     vec![Text(st.status[0].clone(), true), Text(st.status[1].clone(), true), Buttons(vec![(RESET_UNDERRUNS, 136.0)])],
