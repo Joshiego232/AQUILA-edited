@@ -6,7 +6,7 @@
       "date": "2026-12-29",
       "title": "AQUILA · cleaner deleting, clip edges, and short docked Mixer",
       "changes": [
-        "Deleting Playlist tracks also removes their linked instrument and Mixer insert when no other clip, pattern, track, route, or automation uses them; anything still used stays, and one Undo brings it all back.",
+        "Deleting Playlist tracks also removes patterns, audio clip sources, linked instruments, and Mixer inserts used only by those tracks (audio files on disk are never deleted); unplaced patterns, shared patterns, and anything still used stay, and one Undo brings it all back.",
         "You can delete the last remaining automation clip in the Clip Picker, and pressing Delete there removes the selected source (asking for confirmation only if it is used in the song). Pressing Delete on a single selected Playlist track header now deletes that track too.",
         "Deleting a single Playlist clip selects the next clip on the same track, or the previous one when there is no next clip. Deleting multiple clips together selects nothing.",
         "In Studio skin, the Select tool shows the resize cursor over unlocked clip edges, and a short docked Studio Mixer drops controls cleanly instead of overlapping faders, buttons, or track names."
