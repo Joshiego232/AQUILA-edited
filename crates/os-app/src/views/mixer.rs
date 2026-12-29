@@ -1695,7 +1695,7 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
     };
     let logic_pan_y = logic_mid_top + 15.;
     let logic_boxes_y = logic_pan_y + 17.;
-    let logic_fader_top = logic_boxes_y + 16.;
+    let logic_fader_top = logic_boxes_y + 17.;
     let (mx,sx)=if logic {(kx+2.,kx-30.)}else if vertical {(kx+3.,(kx-if comfortable {35.}else{29.}).max(left+17.))}else if full {(kx+10.,kx-27.)}else{(kx+10.,kx-10.)};
 
 
@@ -2238,14 +2238,26 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
             }
         }
     } else if !console { fader_marks(ui, mx, track_y1, ly); }
+    let logic_cap_half = if ui.c.ml_clear || ui.c.ml_smooth || polished { 7.0 }
+        else if ui.c.fl_aero { 8.0 }
+        else if ui.c.graphite { 6.0 }
+        else if ui.mixer_finish == Finish::Analog { 17.0 }
+        else if ui.mixer_finish == Finish::Original { 14.0 }
+        else if ui.mixer_finish == Finish::CleanModern && !ui.mixer_skin.uses(crate::mixer_skin::Part::Fader) { 16.0 }
+        else { 13.0 };
     let v = s.displayed_volume(n) as f32;
     // max/min, not clamp: a very short window gives track_y1 < top.
     let position = |value: f32| if attached {
         top + 10. + (1.-value.clamp(0.,1.))*attached_travel
-    } else if vertical || vintage_full || logic_compact {
+    } else if logic_compact {
+        let lo = top + logic_cap_half;
+        let hi = (track_y1 - logic_cap_half).max(lo);
+        lo + (1.0 - value.clamp(0.0, 1.0)) * (hi - lo)
+    } else if vertical || vintage_full {
         top + (1.0 - value.clamp(0.0, 1.0)) * (track_y1 - top).max(1.0)
     } else {
-        low(HANDLE_0DB + (0.8 - value) * 274.0).min(track_y1 - 5.0).max(top + 5.0)
+        let pad = if logic { logic_cap_half } else { 5.0 };
+        low(HANDLE_0DB + (0.8 - value) * 274.0).min(track_y1 - pad).max(top + pad)
     };
     let hy = position(v);
     if vintage_full {
@@ -4478,4 +4490,50 @@ pub(crate) fn mixer_height_for_editor(height:f32)->f32{FIXED_H+(height+23.)*(REF
 // Native channel-strip and full-mixer controls share the selected finish.
 fn console_knob(ui: &mut Ui, id: KnobId, x:f32, y:f32, r:f32, value:f32, color:Color, hover:bool) {
     console_skin::knob(ui,id,x,y,r,value,color,hover);
+}
+
+#[cfg(test)]
+mod short_docked_tests {
+    use super::*;
+    use crate::app::App;
+
+    #[test]
+    fn short_docked_mixer_fader_clears_readout_box() {
+        let mut app = App::new(None);
+        app.set_design(os_theme::Design::Lemon, false);
+        app.state.startup_layout_pending = false;
+        if !app.state.shown(Win::Mixer) {
+            app.act(Action::ToggleWin(Win::Mixer));
+        }
+        // Paint the Studio Mixer directly at the exact heights from risultati/mixer-14/.
+        app.state.native_view = Some(Win::Mixer);
+        for scale in [1.0_f32, 1.2, 1.5] {
+            for mixer_h in [240.0_f32, 283.0, 340.0, 420.0, 560.0] {
+                let mut c = os_ui::Canvas::new((1100.0 * scale) as u32, (mixer_h * scale) as u32, scale).unwrap();
+                for vol in [0.8_f64, 1.0, 0.0] {
+                    app.state.project.mixer[1].volume = Some(vol);
+                    app.paint(&mut c, None);
+                    let Some(fader_hit) = app.hits.iter().rev().find(|hit| hit.action == Action::Fader(1)).map(|hit| hit.rect) else {
+                        continue;
+                    };
+                    let gap_y = (fader_hit.y * scale).round() as u32;
+                    let x0 = ((fader_hit.cx() - 8.0) * scale).round() as u32;
+                    let x1 = ((fader_hit.cx() + 8.0) * scale).round() as u32;
+                    let bright = (x0..x1).filter(|&x| {
+                        let p = c.pixmap.pixel(x, gap_y).unwrap();
+                        p.red() > 150 && p.green() > 150 && p.blue() > 150
+                    }).count();
+                    assert_eq!(bright, 0, "scale={scale} mixer_h={mixer_h} vol={vol}: fader cap touches/overlaps the \"0.0\" box (bright={bright} px at y={gap_y}, hit={fader_hit:?})");
+                    if vol == 0.0 {
+                        let below_y = ((fader_hit.bottom() + 2.0) * scale).round() as u32;
+                        let bright_lo = (x0..x1).filter(|&x| {
+                            let p = c.pixmap.pixel(x, below_y).unwrap();
+                            p.red() > 150 && p.green() > 150 && p.blue() > 150
+                        }).count();
+                        assert_eq!(bright_lo, 0, "scale={scale} mixer_h={mixer_h} vol=0.0: fader cap intrudes below track (bright_lo={bright_lo} px at y={below_y}, hit={fader_hit:?})");
+                    }
+                }
+            }
+        }
+    }
 }
