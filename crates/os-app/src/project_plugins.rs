@@ -281,12 +281,24 @@ pub(crate) fn slot_identity(slot: &SlotPlugin) -> Option<PluginRef> {
 
 // A negative port in this linked plugin's wrapper opts back into automatic routing.
 // Older projects without an auxiliary input record also use Automatic.
-const AUTOMATIC_KEY_PORT: i32 = -1;
+pub(crate) const AUTOMATIC_KEY_PORT: i32 = -1;
 
 /// AQUILA's effects that another track can drive: name and CLAP id.
 const KEYED: [(&str, &str); 3] = [(ml_spacer::NAME, ml_spacer::ID), ("ML Gate", "com.aquila.studio.ml-gate"), ("ML Bus Comp", "com.aquila.studio.ml-bus-comp")];
 
+fn is_keyed_id_or_name(id: Option<&str>, name: Option<&str>) -> bool {
+    KEYED.iter().any(|(wanted_name, wanted_id)| match id {
+        Some(found) => found.strip_prefix("clap:").unwrap_or(found) == *wanted_id,
+        None => name == Some(*wanted_name),
+    })
+}
+
 pub(crate) fn finds_its_key(slot: &SlotPlugin) -> bool {
+    if slot.name == crate::container::CONTAINER {
+        return crate::container::decode(&slot.state)
+            .and_then(|list| list.into_iter().find(|m| !m.instrument))
+            .is_some_and(|m| is_keyed_id_or_name(Some(m.uid.as_str()).filter(|u| !u.is_empty()), Some(m.name.as_str())));
+    }
     KEYED.iter().any(|(name, id)| slot.name == *name || slot.name == WRAPPER && match wrapper::clap_id(&slot.state) {
         Some(found) => found == *id,
         // Songs saved without a window held no id at first: the name inside says which effect it is.
@@ -295,6 +307,10 @@ pub(crate) fn finds_its_key(slot: &SlotPlugin) -> bool {
 }
 
 pub(crate) fn key_is_automatic(slot: &SlotPlugin) -> bool {
+    if slot.name == crate::container::CONTAINER {
+        return finds_its_key(slot)
+            && crate::container::sidechain_port(&slot.state).is_none_or(|port| port == AUTOMATIC_KEY_PORT);
+    }
     finds_its_key(slot) && (slot.name != WRAPPER ||
         wrapper::input_ports(&slot.state).get(1).is_none_or(|&port| port == AUTOMATIC_KEY_PORT))
 }
@@ -316,6 +332,8 @@ pub(crate) fn automatic_key_input(project: &Project, track: u16) -> usize {
 pub(crate) fn hosted_input_ports(project: &Project, track: u16, slot: &SlotPlugin) -> Vec<usize> {
     let mut ports: Vec<_> = if slot.name == WRAPPER {
         wrapper::input_ports(&slot.state).into_iter().map(|p| p.max(0) as usize).collect()
+    } else if slot.name == crate::container::CONTAINER {
+        crate::container::sidechain_port(&slot.state).filter(|&p| p >= 0).map(|p| vec![0, p as usize]).unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -367,6 +385,12 @@ pub(crate) fn set_sidechain_selection(proj: &mut Project, plugins: &Plugins, tra
         if !plugins.set_state(key, &lemon_parametric_eq_2::params::plugin_state_from_fl(&state)) {
             return false;
         }
+        s.state = state;
+        return true;
+    }
+    if s.name == crate::container::CONTAINER {
+        let port = port.map_or(AUTOMATIC_KEY_PORT, |port| i32::try_from(port).unwrap_or(0));
+        let Some(state) = crate::container::set_sidechain_port(&s.state, port) else { return false };
         s.state = state;
         return true;
     }

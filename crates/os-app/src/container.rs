@@ -44,9 +44,10 @@ use crate::plugins::{fx_key, fx_of, Hosted, Plugins, FX_KEY, MEMBER_KEY};
 pub const CONTAINER: &str = "Lemon Container";
 
 /// The state's first bytes and version (1: without the members' ids; 2: without their kinds; 3: without their CPU
-/// switches, names, colours and icons).
+/// switches, names, colours and icons; 4: without the slot's sidechain input port).
 const MAGIC: &[u8; 4] = b"LCNT";
 const VERSION: u32 = 4;
+const VERSION_SIDECHAIN: u32 = 5;
 
 /// A member's kind in the state (version 3): bit 0 set for an instrument.
 const INSTRUMENT: u32 = 1;
@@ -132,8 +133,33 @@ fn icon_named(name: &str) -> Option<crate::icons::Icon> {
     crate::playlist::ICONS.iter().find(|(n, _)| *n == name).map(|(_, i)| *i)
 }
 
+/// The state of a container slot: the members in order, keeping an explicit sidechain port when given (`VERSION_SIDECHAIN`).
+pub fn encode_with_sidechain(members: &[Member], sidechain: Option<i32>) -> Vec<u8> {
+    let mut b = encode(members);
+    if let Some(port) = sidechain {
+        b[4..8].copy_from_slice(&VERSION_SIDECHAIN.to_le_bytes());
+        b.extend(port.to_le_bytes());
+    }
+    b
+}
+
 /// The members a container slot's state lists; `None` for bytes that are not one.
 pub fn decode(b: &[u8]) -> Option<Vec<Member>> {
+    decode_all(b).map(|(v, _)| v)
+}
+
+/// The explicit sidechain port saved in a container slot (`-1` = automatic for keyed effects, `0` = none), if any.
+pub fn sidechain_port(b: &[u8]) -> Option<i32> {
+    decode_all(b).and_then(|(_, sc)| sc)
+}
+
+/// Writes `port` as the container slot's sidechain input port, keeping its members.
+pub fn set_sidechain_port(b: &[u8], port: i32) -> Option<Vec<u8>> {
+    let (members, _) = decode_all(b)?;
+    Some(encode_with_sidechain(&members, Some(port)))
+}
+
+fn decode_all(b: &[u8]) -> Option<(Vec<Member>, Option<i32>)> {
     if b.get(..4)? != MAGIC {
         return None;
     }
@@ -150,7 +176,7 @@ pub fn decode(b: &[u8]) -> Option<Vec<Member>> {
         Some(s)
     };
     let version = word(&mut at)?;
-    if !(1..=VERSION).contains(&version) {
+    if !(1..=VERSION_SIDECHAIN).contains(&version) {
         return None;
     }
     let count = word(&mut at)?;
@@ -174,7 +200,8 @@ pub fn decode(b: &[u8]) -> Option<Vec<Member>> {
         }
         v.push(m);
     }
-    Some(v)
+    let sidechain = (version >= VERSION_SIDECHAIN).then(|| word(&mut at).map(|w| w as i32)).flatten();
+    Some((v, sidechain))
 }
 
 /// Whether channel `ch` is a container (its instrument a chain).
@@ -217,7 +244,7 @@ pub fn members(s: &State, t: u16, k: u8) -> Option<Vec<Member>> {
 pub fn member_count(s: &State, t: u16, k: u8) -> Option<usize> {
     let b = state_in(&s.project, t, k)?;
     let word = |at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?));
-    (b.get(..4)? == MAGIC && (1..=VERSION).contains(&word(4)?)).then(|| word(8).map(|n| n as usize)).flatten()
+    (b.get(..4)? == MAGIC && (1..=VERSION_SIDECHAIN).contains(&word(4)?)).then(|| word(8).map(|n| n as usize)).flatten()
 }
 
 /// A level knob's hint: "Lemon Limiter wet: 60%".
@@ -228,7 +255,8 @@ pub fn level_text(name: &str, wet: bool, v: f32) -> String {
 /// Writes `list` as the state of the container at place (`t`, `k`).
 fn set_members(s: &mut State, t: u16, k: u8, list: &[Member]) {
     if let Some(b) = state_in_mut(&mut s.project, t, k) {
-        *b = encode(list);
+        let sc = sidechain_port(b);
+        *b = encode_with_sidechain(list, sc);
     }
 }
 
@@ -507,7 +535,8 @@ pub fn each_member_cpu(p: &mut Project, mut f: impl FnMut(&mut os_model::PluginC
         let before = list.clone();
         list.iter_mut().for_each(|m| f(&mut m.cpu));
         if list != before {
-            *b = encode(&list);
+            let sc = sidechain_port(b);
+            *b = encode_with_sidechain(&list, sc);
         }
     }
 }
@@ -651,7 +680,8 @@ pub fn store_members(proj: &mut Project, plugins: &Plugins) {
             }
         }
         if changed {
-            *p = encode(&list);
+            let sc = sidechain_port(p);
+            *p = encode_with_sidechain(&list, sc);
         }
     }
 }
@@ -1009,16 +1039,28 @@ impl App {
             m.id = i as u32 + 1;
         }
         let n = list.len();
-        // The slot's name, colour and icon go with the container (`clear_slot` forgets them).
+        // The slot's name, colour, icon and sidechain input go with the container (`clear_slot` forgets them).
         let name = crate::edit::mixer::slot_label(&self.state.session, t, slot);
         let color = crate::edit::mixer::slot_color(&self.state.session, t, slot);
         let icon = crate::playlist::icon_of(&self.state.session.project, crate::playlist::IconOwner::Slot(t, slot));
+        let sidechain = crate::mixer::track(&self.state, t)
+            .and_then(|m| m.slots.get(usize::from(slot))?.as_ref())
+            .and_then(|s| {
+                if s.name == CONTAINER {
+                    sidechain_port(&s.state)
+                } else if crate::project_plugins::key_is_automatic(s) {
+                    Some(crate::project_plugins::AUTOMATIC_KEY_PORT)
+                } else {
+                    let (_, aux) = crate::project_plugins::slot_ports(&self.state.project, usize::from(t), usize::from(slot));
+                    (aux > 0).then_some(aux as i32)
+                }
+            });
         for &k in &taken {
             // The hosted instances go with an undo kept (`FxReq::Delete`), the slots' names, colours and icons too.
             crate::mixer::clear_slot(&mut self.state, t, k);
         }
         if let Some(m) = crate::mixer::track_mut(&mut self.state, t) {
-            m.slots[usize::from(slot)] = Some(SlotPlugin { id: Id::NONE, name: CONTAINER.into(), state: encode(&list), midi: Default::default() });
+            m.slots[usize::from(slot)] = Some(SlotPlugin { id: Id::NONE, name: CONTAINER.into(), state: encode_with_sidechain(&list, sidechain), midi: Default::default() });
             if keep_mix {
                 (m.slot_mix[usize::from(slot)], m.slot_on[usize::from(slot)]) = kept;
             }
@@ -2561,5 +2603,42 @@ mod tests {
         assert_eq!(a.state.selected_channel, rows);
         assert_eq!(crate::history::undo(&mut a.state).as_deref(), Some(crate::history::ADD_CHANNEL));
         assert_eq!(a.state.project.channels.len(), rows);
+    }
+
+    #[test]
+    fn wrapping_a_keyed_effect_keeps_its_sidechain_and_allows_changing_it() {
+        let mut a = App::new(None);
+        a.state.session.project = crate::locked::Locked::new(crate::app::test_project());
+        a.reset_hosted();
+        a.plugins.effects = crate::plugins::builtin_effects();
+        // Route inserts 1 and 3 into insert 2 so insert 2 has two sidechain inputs (1 and 2).
+        for src in [1u16, 3] {
+            let m = crate::mixer::track_mut(&mut a.state, src).unwrap();
+            m.routes = vec![2];
+            m.send_levels = vec![(2, 0.0)];
+        }
+        a.state.selected_mixer = 2;
+        let idx = a.plugins.effects.iter().position(|e| e.desc.name == "ML Bus Comp").unwrap();
+        crate::mixer::run(&mut a, crate::mixer::MCmd::AddEffect(0, idx));
+        tick(&mut a);
+        assert!(a.plugins.hosted.contains_key(&fx_key(2, 0)));
+        assert!(crate::project_plugins::set_slot_sidechain(&mut a.state.session.project, &a.state.session.plugins, 2, 0, 2));
+        assert_eq!(crate::project_plugins::slot_ports(&a.state.project, 2, 0), (0, 2));
+
+        a.wrap_slot(0, false);
+        tick(&mut a);
+        assert_eq!(crate::project_plugins::slot_ports(&a.state.project, 2, 0), (0, 2));
+        assert!(crate::project_plugins::set_slot_sidechain(&mut a.state.session.project, &a.state.session.plugins, 2, 0, 1));
+        assert_eq!(crate::project_plugins::slot_ports(&a.state.project, 2, 0), (0, 1));
+        // Updating a member's CPU switch keeps the container's sidechain.
+        each_member_cpu(&mut a.state.project, |cpu| cpu.smart_disable = true);
+        assert_eq!(crate::project_plugins::slot_ports(&a.state.project, 2, 0), (0, 1));
+        // Explicit None stays off, while Automatic finds a sole sidechain send again.
+        assert!(crate::project_plugins::set_slot_sidechain(&mut a.state.session.project, &a.state.session.plugins, 2, 0, 0));
+        assert_eq!(crate::project_plugins::slot_ports(&a.state.project, 2, 0), (0, 0));
+        crate::mixer::track_mut(&mut a.state, 3).unwrap().routes.clear();
+        crate::mixer::track_mut(&mut a.state, 3).unwrap().send_levels.clear();
+        assert!(crate::project_plugins::set_sidechain_selection(&mut a.state.session.project, &a.state.session.plugins, 2, 0, None));
+        assert_eq!(crate::project_plugins::slot_ports(&a.state.project, 2, 0), (0, 1));
     }
 }
