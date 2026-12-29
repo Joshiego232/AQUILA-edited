@@ -776,3 +776,88 @@ fn setlist_adds_reorders_flags_missing_and_round_trips_to_disk() {
     assert_eq!(app.state.stage.as_ref().unwrap().setlist.list.songs.len(), 3);
     app.paint(&mut canvas, None);
 }
+
+#[test]
+fn next_keeps_voice_continuous_resets_transpose_and_switches_four_4min_stems_under_2s() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    // Helper to write a quick silent/tone WAV of `secs` seconds at 44.1 kHz.
+    let make_wav = |path: &std::path::Path, secs: usize| {
+        let rate = 44_100u32;
+        let frames = rate as usize * secs;
+        let data: Vec<f32> = (0..frames).map(|i| if i % 4410 < 200 { 0.05 } else { 0.0 }).collect();
+        let sample = tesla::sample::Sample::from_channels(rate, vec![data], tesla::sample::Format::Float32);
+        std::fs::write(path, tesla::wav::write(&sample, tesla::wav::Depth::Own)).unwrap();
+    };
+    let s1 = dir.path().join("Song1.wav");
+    make_wav(&s1, 2);
+    let stems_dir = dir.path().join("Song2");
+    std::fs::create_dir_all(&stems_dir).unwrap();
+    let stem_names = ["Bass.wav", "Drums.wav", "Other.wav", "Lead Vox.wav"];
+    for name in stem_names {
+        make_wav(&stems_dir.join(name), 240); // 4 minutes each!
+    }
+    std::fs::write(stems_dir.join("Song2.lrc"), "[00:01.00]Line one\n[00:05.00]Line two\n").unwrap();
+
+    let (mut app, mut canvas) = studio();
+    app.act(Action::Stage(Act::Open));
+    app.act(Action::Stage(Act::Alone));
+    app.act(Action::Stage(Act::Ears(0)));
+    let opens_before = crate::device::opens();
+    live_voice::voice().start(&crate::capture::Input { device: "Mic".into(), asio: false, first: 0, stereo: false }, 48_000, live_voice::Sound { tune: 0.0, echo: 0.0, heard: true, ..live_voice::Sound::default() });
+    // Feed audio blocks (audible sine wave past the 85 Hz high-pass) to ensure voice is running before Next.
+    let mut phase = 0usize;
+    for _ in 0..20 {
+        live_voice::voice().push(false, 48_000, 128, None, |_, k| ((phase + k) as f32 * 0.05).sin() * 0.3);
+        phase += 128;
+        let mut stereo = [0.0f32; 256];
+        live_voice::voice().add(&mut stereo, None);
+    }
+
+    crate::stage_setlist::add_paths(&mut app, &[s1]);
+    crate::stage_setlist::add_paths(&mut app, &[stems_dir]);
+    app.state.stage.as_mut().unwrap().setlist.list.songs[1].transpose = -1;
+    // Select song 1, transpose to +3, wait for background preload of song 2 (four 4-min stems).
+    select_setlist_song(&mut app, 0);
+    crate::practice::switch().reset();
+    crate::practice::step_key(3);
+    let wait_until = Instant::now() + std::time::Duration::from_secs(30);
+    while app.state.stage.as_ref().unwrap().setlist.prepared.is_none() {
+        tick(&mut app);
+        assert!(Instant::now() < wait_until, "preload timed out");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // Keep the live voice warm right before Next (just as real audio callbacks do).
+    live_voice::voice().start(&crate::capture::Input { device: "Mic".into(), asio: false, first: 0, stereo: false }, 48_000, live_voice::Sound { tune: 0.0, echo: 0.0, heard: true, ..live_voice::Sound::default() });
+    for _ in 0..20 {
+        live_voice::voice().push(false, 48_000, 128, None, |_, k| ((phase + k) as f32 * 0.05).sin() * 0.3);
+        phase += 128;
+        let mut stereo = [0.0f32; 256];
+        live_voice::voice().add(&mut stereo, None);
+    }
+
+    // Measure Next with live voice staying active throughout!
+    let t0 = Instant::now();
+    next_setlist_song(&mut app);
+    let elapsed = t0.elapsed();
+    eprintln!("NEXT_4x4MIN_MS={:.2}", elapsed.as_secs_f64() * 1000.0);
+
+    // Push & pull right after Next: no hole, device never reopened, voice stayed on.
+    live_voice::voice().push(false, 48_000, 128, None, |_, k| ((phase + k) as f32 * 0.05).sin() * 0.3);
+    let mut stereo = [0.0f32; 256];
+    live_voice::voice().add(&mut stereo, None);
+    let peak = stereo.iter().fold(0.0f32, |p, &x| p.max(x.abs()));
+    assert!(peak > 0.01, "voice output went silent during Next (peak={peak})");
+    assert!(live_voice::voice().on());
+    assert_eq!(live_voice::voice().holes(), 0);
+    assert_eq!(crate::device::opens(), opens_before, "Next must never reopen the audio device");
+    assert!(elapsed.as_secs_f64() < 2.0, "Next took {:.3}s (> 2s)", elapsed.as_secs_f64());
+
+    // Transpose from song 1 (+3) must NOT leak to song 2 (-1); song 1 remembered +3.
+    assert_eq!(crate::practice::semitones(), -1);
+    assert_eq!(app.state.stage.as_ref().unwrap().setlist.list.songs[0].transpose, 3);
+    assert_eq!(words(&app.state).iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["Line one", "Line two"]);
+    assert!(app.state.stage.as_ref().unwrap().setlist.prepared.is_none(), "only current + next in memory");
+    app.paint(&mut canvas, None);
+    crate::practice::switch().reset();
+}

@@ -144,7 +144,7 @@ pub(crate) fn detect_song_facts(sample: &os_engine::Sample) -> SongFacts {
     detect_song_facts_lr(&sample.left, &sample.right, sample.rate)
 }
 
-fn detect_song_facts_lr(left: &[f32], right: &[f32], rate: u32) -> SongFacts {
+pub(crate) fn detect_song_facts_lr(left: &[f32], right: &[f32], rate: u32) -> SongFacts {
     let beats = os_dsp::transients::find_beats(left, right, rate);
     let chroma = os_dsp::snaptune::chroma_profile(left, right, rate);
     SongFacts {

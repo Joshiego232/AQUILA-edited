@@ -6,8 +6,9 @@
 //! readiness badges, safe save/load (`os_live::Setlist`), and background preload for Next.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc};
 
-use os_live::karaoke::{SongStatus, song_from_paths, song_status};
+use os_live::karaoke::{SongStatus, song_from_paths, song_status, vocal_stem_indices};
 use os_live::{Setlist, Song};
 use os_ui::{Color, Font, Rect};
 
@@ -43,6 +44,24 @@ pub enum SAct {
     Prepare,
 }
 
+/// Background-preloaded data for the single next playable song (keeps memory to current + next song only).
+pub(crate) struct PreparedSong {
+    pub index: usize,
+    pub samples: Vec<(PathBuf, Arc<os_engine::Sample>)>,
+    pub project: Option<(PathBuf, os_flp::FlpFile, os_model::Project)>,
+    pub lyrics: Option<Vec<os_model::lyrics::Read>>,
+    pub bpm: Option<f64>,
+    pub key: Option<(u8, u8)>,
+    pub vocal_idx: Option<usize>,
+    pub vocal_sig: Option<(u64, u64)>,
+    pub heard: Option<crate::stage::Heard>,
+}
+
+pub(crate) struct PreloadJob {
+    pub index: usize,
+    rx: mpsc::Receiver<PreparedSong>,
+}
+
 #[derive(Default)]
 pub(crate) struct SetlistUi {
     pub open: bool,
@@ -53,6 +72,9 @@ pub(crate) struct SetlistUi {
     pub preparing: Option<usize>,
     pub prepare_dir: Option<PathBuf>,
     pub message: Option<String>,
+    /// Preloaded next song (at most one song held in memory beyond the current one).
+    pub prepared: Option<PreparedSong>,
+    pub preloading: Option<PreloadJob>,
     /// Last painted panel rect for drag hit-testing.
     panel: std::cell::Cell<Rect>,
 }
@@ -73,6 +95,8 @@ impl SetlistUi {
 
     pub fn move_song(&mut self, from: usize, to: usize) {
         if from >= self.list.songs.len() || to >= self.list.songs.len() || from == to { return; }
+        self.prepared = None;
+        self.preloading = None;
         self.list.move_song(from, to);
         self.current = self.current.map(|cur| {
             if cur == from {
@@ -89,6 +113,8 @@ impl SetlistUi {
 
     pub fn remove_song(&mut self, index: usize) {
         if index >= self.list.songs.len() { return; }
+        self.prepared = None;
+        self.preloading = None;
         self.list.songs.remove(index);
         self.current = match self.current {
             Some(cur) if cur == index => None,
@@ -123,6 +149,123 @@ impl SetlistUi {
         let idx = (idx as usize).min(self.list.songs.len().saturating_sub(1));
         Some(idx)
     }
+
+    /// Polls any background preload and starts preloading the next playable song if needed.
+    pub fn tick_preload(&mut self) {
+        if let Some(job) = &self.preloading {
+            if let Ok(done) = job.rx.try_recv() {
+                let wanted = self.next_playable();
+                self.preloading = None;
+                if wanted == Some(done.index) {
+                    self.prepared = Some(done);
+                }
+            }
+        }
+        let Some(next_idx) = self.next_playable() else {
+            self.prepared = None;
+            self.preloading = None;
+            return;
+        };
+        if self.prepared.as_ref().is_some_and(|p| p.index == next_idx)
+            || self.preloading.as_ref().is_some_and(|j| j.index == next_idx)
+        {
+            return;
+        }
+        self.prepared = None;
+        let Some(song) = self.list.songs.get(next_idx).cloned() else { return };
+        let (tx, rx) = mpsc::channel();
+        self.preloading = Some(PreloadJob { index: next_idx, rx });
+        let _ = std::thread::Builder::new().name("karaoke preload".into()).spawn(move || {
+            let _ = tx.send(preload_song(next_idx, song));
+        });
+    }
+
+    pub fn take_prepared(&mut self, index: usize) -> Option<PreparedSong> {
+        if self.prepared.as_ref().is_some_and(|p| p.index == index) {
+            self.prepared.take()
+        } else {
+            None
+        }
+    }
+}
+
+fn preload_song(index: usize, song: Song) -> PreparedSong {
+    let mut out = PreparedSong {
+        index,
+        samples: Vec::new(),
+        project: None,
+        lyrics: None,
+        bpm: None,
+        key: None,
+        vocal_idx: None,
+        vocal_sig: None,
+        heard: None,
+    };
+    if let Some(proj_path) = song.project.as_deref() {
+        let p = PathBuf::from(proj_path);
+        if let Ok((file, project, _)) = os_session::project_io::read(&p) {
+            for ch in &project.channels {
+                if let Some(sp) = &ch.sample_path {
+                    let sp_path = PathBuf::from(sp);
+                    if let Ok(sample) = os_engine::sample::load_shared(&sp_path) {
+                        out.samples.push((sp_path, sample));
+                    }
+                }
+            }
+            out.project = Some((p, file, project));
+        }
+        return out;
+    }
+    let audio_paths: Vec<PathBuf> = if let Some(b) = &song.backing_track {
+        vec![PathBuf::from(b)]
+    } else {
+        song.stems.iter().map(PathBuf::from).collect()
+    };
+    let mut mix_rate = 0u32;
+    let mut mix_l = Vec::<f32>::new();
+    let mut mix_r = Vec::<f32>::new();
+    for path in &audio_paths {
+        if let Ok(sample) = os_engine::sample::load_shared(path) {
+            let rate = sample.rate.max(1);
+            if mix_rate == 0 { mix_rate = rate; }
+            let cap = (u64::from(mix_rate) * 90) as usize;
+            let mapped = ((sample.frames() as f64 * f64::from(mix_rate) / f64::from(rate)) as usize).min(cap);
+            if mix_l.len() < mapped {
+                mix_l.resize(mapped, 0.0);
+                mix_r.resize(mapped, 0.0);
+            }
+            let ratio = f64::from(rate) / f64::from(mix_rate);
+            for i in 0..mapped {
+                let si = ((i as f64 * ratio) as usize).min(sample.frames().saturating_sub(1));
+                mix_l[i] += sample.left[si];
+                mix_r[i] += sample.right[si];
+            }
+            out.samples.push((path.clone(), sample));
+        }
+    }
+    if mix_rate > 0 && !mix_l.is_empty() {
+        let facts = crate::new_tracks::detect_song_facts_lr(&mix_l, &mix_r, mix_rate);
+        out.bpm = facts.bpm.filter(|b| b.is_finite() && (30.0..=300.0).contains(b));
+        out.key = facts.key.map(|(root, mode, _)| (root, if mode == 2 { 73u8 } else { 67u8 }));
+    }
+    if let Some(lp) = &song.lyrics_file {
+        if let Ok(bytes) = std::fs::read(lp) {
+            out.lyrics = Some(os_model::lyrics::read(&String::from_utf8_lossy(&bytes)));
+        }
+    }
+    if audio_paths.len() > 1 {
+        let hits = vocal_stem_indices(&audio_paths);
+        if hits.len() == 1 {
+            let idx = hits[0];
+            out.vocal_idx = Some(idx);
+            let vp = &audio_paths[idx];
+            out.vocal_sig = crate::stage::vocal_sig(vp);
+            if let Some((_, sample)) = out.samples.iter().find(|(p, _)| p == vp) {
+                out.heard = Some(crate::stage::hear(&sample.left, &sample.right, sample.rate));
+            }
+        }
+    }
+    out
 }
 
 pub(crate) fn act(app: &mut App, a: SAct) {
@@ -242,6 +385,8 @@ pub(crate) fn load_from(app: &mut App, path: PathBuf) {
                 stage.setlist.list = sl;
                 stage.setlist.path = Some(path);
                 stage.setlist.current = None;
+                stage.setlist.prepared = None;
+                stage.setlist.preloading = None;
                 stage.setlist.open = true;
             }
             app.state.message = Some("Setlist loaded".into());

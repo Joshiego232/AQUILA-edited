@@ -477,7 +477,7 @@ pub(crate) fn own_files(app: &mut App, paths: &[PathBuf]) {
 }
 
 /// File signature `(size_bytes, mtime_secs)` used to detect when a vocal stem changed on disk.
-fn vocal_sig(path: &std::path::Path) -> Option<(u64, u64)> {
+pub(crate) fn vocal_sig(path: &std::path::Path) -> Option<(u64, u64)> {
     let meta = std::fs::metadata(path).ok()?;
     let mtime = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
     Some((meta.len(), mtime))
@@ -1093,6 +1093,7 @@ pub(crate) fn tick(app: &mut App) {
     // The voice's own output was pulled out: it goes with the song again.
     if app.state.stage.as_ref().and_then(|stage| stage.out.as_ref()).is_some_and(voice_out::Playing::failed)
         && let Some(input) = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone()) { let_out(app, &input); }
+    if let Some(stage) = stage(app) { stage.setlist.tick_preload(); }
     let raised = if app.on_stage {
         let (holes, margin) = (live_voice::voice().holes(), live_voice::voice().margin());
         stage(app).and_then(|stage| stage.watch_holes(holes, margin, Instant::now()))
@@ -1179,7 +1180,9 @@ fn listened(app: &mut App, index: u16, sig: Option<(u64, u64)>, heard: Heard) {
     let Some(stage) = stage(app) else { return };
     let mut pitches: Vec<f32> = notes.iter().map(|note| note.pitch).collect();
     pitches.sort_by(f32::total_cmp);
-    if let (Some(low), Some(high)) = (pitches.get(pitches.len() / 40), pitches.get(pitches.len() - 1 - pitches.len() / 40)) {
+    if !pitches.is_empty()
+        && let (Some(low), Some(high)) = (pitches.get(pitches.len() / 40), pitches.get(pitches.len() - 1 - pitches.len() / 40))
+    {
         let middle = (low + high) / 2.0;
         (stage.low, stage.high) = ((low - 2.0).min(middle - 7.0), (high + 2.0).max(middle + 7.0));
     }
@@ -1301,18 +1304,190 @@ pub(crate) fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) {
     }
 }
 
-/// Placeholder hooks wired in Steps 5 and 6.
+/// Switches to setlist song `index` while staying on stage: microphone, autotune and outputs never close.
+/// Never asks to save changes and never modifies a prepared `.lmn` project on disk.
 pub(crate) fn select_setlist_song(app: &mut App, index: usize) {
-    let Some(song) = app.state.stage.as_ref().and_then(|s| s.setlist.list.songs.get(index).cloned()) else { return };
-    if let Some(stage) = stage(app) { stage.setlist.current = Some(index); }
-    let mut paths = Vec::new();
-    if let Some(p) = song.project { paths.push(PathBuf::from(p)); }
-    else if let Some(b) = song.backing_track { paths.push(PathBuf::from(b)); }
-    else { paths.extend(song.stems.into_iter().map(PathBuf::from)); }
-    if let Some(l) = song.lyrics_file { paths.push(PathBuf::from(l)); }
-    if !paths.is_empty() && paths[0].extension().is_some_and(|e| !e.eq_ignore_ascii_case("lmn")) {
-        own_files(app, &paths);
+    let (Some(song), prev_idx) = app.state.stage.as_ref()
+        .map_or((None, None), |s| (s.setlist.list.songs.get(index).cloned(), s.setlist.current))
+    else { return };
+    // Save the outgoing song's transpose so it never leaks into the next singer's song.
+    if let Some(prev) = prev_idx && prev != index {
+        let cur_tr = i32::from(crate::practice::semitones());
+        if let Some(stage) = stage(app) && let Some(s) = stage.setlist.list.songs.get_mut(prev) {
+            s.transpose = cur_tr;
+        }
     }
+    let status = app.state.stage.as_ref().map(|s| s.setlist.status(index)).unwrap_or(os_live::karaoke::SongStatus::Missing);
+    if status == os_live::karaoke::SongStatus::Missing {
+        return say(app, "A file for this song is missing");
+    }
+    if app.transport.state() != Moves::Stopped { app.act(Action::Stop); }
+    // Keep the microphone feeding `live_voice` continuously before swapping the project out from under any armed insert.
+    if app.state.stage.as_ref().is_some_and(|s| s.stream.is_none() && s.microphone.is_some())
+        && let Some(input) = app.state.stage.as_ref().and_then(|s| s.microphone.clone())
+        && !input.asio && !crate::transport::is_headless()
+    {
+        if let Ok(stream) = crate::capture::open_input(&input.device) {
+            if let Some(stage) = stage(app) { stage.stream = Some(stream); }
+        }
+    }
+    let prepared = stage(app).and_then(|s| s.setlist.take_prepared(index));
+    let target_tr = song.transpose.clamp(-12, 12) as i8;
+    // Reset per-song stage state WITHOUT closing microphone, live_voice, or audio outputs.
+    if let Some(stage) = stage(app) {
+        stage.setlist.current = Some(index);
+        stage.insert = None;
+        stage.original = None;
+        stage.listening = None;
+        stage.heard = Heard::default();
+        stage.notes.clear();
+        stage.trail.clear();
+        stage.writing = None;
+        stage.wanted = None;
+        stage.pending_lyrics = None;
+        stage.taps = None;
+        stage.splitting = false;
+        stage.alone = false;
+        stage.own = true;
+        stage.sings = false;
+        stage.over = false;
+        stage.dressed = None;
+        stage.asked = 0.0;
+        stage.met = 0.0;
+        stage.at = None;
+        stage.before = 0.0;
+        stage.kept = false;
+        stage.setlist.open = false;
+    }
+
+    if let Some(proj_path) = song.project.as_deref() {
+        let loaded = prepared.and_then(|p| p.project).or_else(|| {
+            let p = PathBuf::from(proj_path);
+            os_session::project_io::read(&p).ok().map(|(file, project, _)| (p, file, project))
+        });
+        if let Some((path, file, project)) = loaded {
+            os_session::project_io::open_in(&mut app.state.session, file, project, path);
+            app.state.tempo = app.state.project.tempo.unwrap_or(120.0);
+            app.state.song_mode = true;
+            app.state.playlist.pos = 0;
+            app.state.piano.dirty = true;
+            crate::harmony::restore(&mut app.state);
+            // Reuse cached vocal notes synchronously without spawning a listening thread.
+            let found = original(&app.state);
+            if let Some(stage) = stage(app) { stage.original = found.clone(); }
+            if let Some((idx, _)) = found
+                && let Some(path) = app.state.project.channel(idx).and_then(|ch| ch.sample_path.clone())
+            {
+                let p = PathBuf::from(crate::plugins::resolve_sample(&path));
+                let sig = vocal_sig(&p);
+                if let Some(kv) = app.state.project.karaoke_vocal.as_ref().filter(|kv| kv.channel == Some(idx) && sig.is_some() && kv.file_sig == sig && !kv.notes.is_empty()).cloned() {
+                    let heard = Heard { notes: kv.notes, phrases: kv.phrases.into_iter().map(|(s, e)| Phrase { start: s, end: e }).collect() };
+                    listened(app, idx, sig, heard);
+                }
+            }
+        }
+    } else {
+        // Clear song tracks/clips cleanly in place while leaving the live voice running.
+        os_session::project_io::leave_in(&mut app.state.session);
+        {
+            let p = app.state.session.project.get_mut();
+            p.channels.clear();
+            p.karaoke_vocal = None;
+            p.harmony = None;
+            if let Some(arr) = p.arrangements.first_mut() {
+                arr.clips.clear();
+                arr.tracks = Vec::new();
+                arr.visible_tracks = Some(0);
+                arr.timeline.lyrics.clear();
+            }
+        }
+        app.state.song_mode = true;
+        app.state.playlist.pos = 0;
+        app.state.piano.dirty = true;
+
+        let mut audio_paths: Vec<PathBuf> = if let Some(b) = &song.backing_track {
+            vec![PathBuf::from(b)]
+        } else {
+            song.stems.iter().map(PathBuf::from).collect()
+        };
+        if let Some(prep) = prepared {
+            // Keep preloaded Arc<Sample> alive across drop_audio_clip so zero disk decoding happens here.
+            let _keep_alive = &prep.samples;
+            if let Some(bpm) = prep.bpm {
+                app.state.tempo = bpm;
+                app.state.project.tempo = Some(bpm);
+            }
+            if let Some((root, scale)) = prep.key {
+                app.state.project.harmony = Some((root, scale, 0));
+                crate::harmony::restore(&mut app.state);
+            }
+            let bpm = app.state.tempo.max(20.0);
+            let ppq = f64::from(app.state.project.ppq.max(1));
+            let mut imported_ch = Vec::new();
+            for (row, path) in audio_paths.iter().enumerate() {
+                let row = row as u16;
+                let arr = pl::arr_mut(&mut app.state);
+                arr.visible_tracks = Some(arr.visible_tracks.unwrap_or(0).max(row + 1));
+                if let Ok(clip_idx) = pl::drop_audio_clip(&mut app.state, &path.to_string_lossy(), row, 0) {
+                    if let Some(ClipSource::Channel(ch)) = pl::clips(&app.state).get(clip_idx).map(|c| c.source) {
+                        imported_ch.push(ch);
+                        if let Some(stem_name) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) {
+                            if let Some(c) = app.state.project.channels.iter_mut().find(|c| c.index == ch) { c.name = Some(stem_name.clone()); }
+                            if let Some(t) = pl::arr_mut(&mut app.state).tracks.get_mut(usize::from(row)) { t.name = Some(stem_name); }
+                        }
+                        if let Some((_, sample)) = prep.samples.iter().find(|(p, _)| p == path) {
+                            let secs = sample.frames() as f64 / f64::from(sample.rate.max(1));
+                            if let Some(clip) = pl::arr_mut(&mut app.state).clips.get_mut(clip_idx) {
+                                clip.position = 0;
+                                clip.length = (secs * bpm / 60.0 * ppq).round().max(1.0) as u32;
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(v_idx) = prep.vocal_idx && let Some(&ch) = imported_ch.get(v_idx) && let Some(heard) = prep.heard {
+                app.state.project.karaoke_vocal = Some(os_model::KaraokeVocal {
+                    channel: Some(ch),
+                    file_sig: prep.vocal_sig,
+                    notes: heard.notes.clone(),
+                    phrases: heard.phrases.iter().map(|ph| (ph.start, ph.end)).collect(),
+                });
+                let found = original(&app.state);
+                if let Some(stage) = stage(app) { stage.original = found; }
+                listened(app, ch, prep.vocal_sig, heard);
+            }
+            if let Some(read) = prep.lyrics {
+                let lines = in_ticks(&app.state, &read);
+                pl::arr_mut(&mut app.state).timeline.lyrics = lines;
+            }
+        } else {
+            // Unpreloaded fallback: import files directly without calling open_voice/let_out so live_voice stays untouched.
+            if audio_paths.len() == 1 {
+                crate::new_tracks::import_song(app, &audio_paths[0]);
+            } else if !audio_paths.is_empty() {
+                let imported = crate::new_tracks::import_own_stems(app, &audio_paths);
+                let hits = os_live::karaoke::vocal_stem_indices(&audio_paths);
+                if hits.len() == 1 && let Some(&(ch, _)) = imported.get(hits[0]) {
+                    app.state.project.karaoke_vocal = Some(os_model::KaraokeVocal { channel: Some(ch), ..Default::default() });
+                }
+            }
+            if let Some(l) = song.lyrics_file.clone() {
+                words_file(app, &PathBuf::from(l));
+            }
+            let found = original(&app.state);
+            if let Some(stage) = stage(app) { stage.original = found; }
+        }
+        if status == os_live::karaoke::SongStatus::NeedsPrepare {
+            say(app, "Song not prepared yet — open Setlist and click Prepare");
+        }
+    }
+
+    // Apply this song's own transpose without restarting the live voice stream.
+    let delta = target_tr - crate::practice::semitones();
+    if delta != 0 { crate::practice::step_key(delta); }
+    sound(app);
+    if let Some(stage) = stage(app) { stage.setlist.tick_preload(); }
+    app.invalidate();
 }
 
 pub(crate) fn next_setlist_song(app: &mut App) {
@@ -1346,6 +1521,9 @@ fn head(ui: &mut Ui, s: &State, stage: &Stage, w: f32) {
         172.0
     };
     button(ui, Rect::new(setlist_x, y, 96.0, 34.0), Act::Setlist(crate::stage_setlist::SAct::Toggle), language.text("Setlist"), stage.setlist.open);
+    if stage.setlist.next_playable().is_some() {
+        button(ui, Rect::new(setlist_x + 106.0, y, 80.0, 34.0), Act::Setlist(crate::stage_setlist::SAct::Next), language.text("Next"), false);
+    }
     if empty_song { return; }
     if !stage.alone {
         let name = title(s);
