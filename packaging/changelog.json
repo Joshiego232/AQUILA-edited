@@ -4,6 +4,13 @@
   "sections": [
     {
       "date": "2026-12-29",
+      "title": "AQUILA · accurate sample drops on macOS drum pads",
+      "changes": [
+        "On macOS, dragging a sample onto ML Drums or ML 12 Bit now lands on the pad under the cursor instead of vertically flipped pads (for example, dropping on pads 1–8 no longer loads pads 9–16), both detached and docked."
+      ]
+    },
+    {
+      "date": "2026-12-29",
       "title": "AQUILA · cleaner deleting, clip edges, and short docked Mixer",
       "changes": [
         "Deleting Playlist tracks also removes patterns, audio clip sources, linked instruments, and Mixer inserts used only by those tracks (audio files on disk are never deleted); unplaced patterns, shared patterns, and anything still used stay, and one Undo brings it all back.",
