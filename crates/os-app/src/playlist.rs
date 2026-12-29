@@ -6443,6 +6443,7 @@ pub fn press_grid(app: &mut App, grid: Rect, right: bool) {
     }
     let (x, y) = app.mouse;
     app.state.playlist.rename_focus = RenameFocus::Clips;
+    app.state.playlist.picker_ui.focused = false;
     let placement_edge = if right { None } else { app.playlist_placement_edge(x) };
     let s = &mut app.state;
     s.playlist.popup = None;
@@ -8258,6 +8259,7 @@ fn header_range_band(s: &mut State, g: &PGeom, anchor: u16, target: u16) {
 
 pub fn press_header(app: &mut App, t: u16, right: bool, at: (f32, f32)) {
     app.state.playlist.rename_focus = RenameFocus::Track;
+    app.state.playlist.picker_ui.focused = false;
     let contents = !right && crate::playlist_tools::range_chord(app);
     let grid = app.pl_grid();
     let s = &mut app.state;
@@ -10567,6 +10569,7 @@ pub fn key(app: &mut App, key: &winit::keyboard::Key, ctrl: bool, alt: bool) -> 
         Key::Named(NamedKey::Delete) if ctrl => Cmd::DeleteSpace,
         // Ctrl+Alt+Ins (Slice and insert space) is Insert space here: it already slices (spec: ui/playlist-chop.md §2).
         Key::Named(NamedKey::Insert) if ctrl => Cmd::InsertSpace,
+        Key::Named(NamedKey::Delete) if !ctrl && !alt && !shift && crate::clip_picker::delete_selected_key(app) => return true,
         Key::Named(NamedKey::Delete) if app.state.playlist.header_selection.len()>1&&app.state.playlist.sel.is_empty()=>Cmd::TrackDelete(app.state.playlist.track),
         Key::Named(NamedKey::Delete) => Cmd::Delete,
         Key::Named(NamedKey::ArrowUp) if shift => Cmd::ShiftTracks(-1),

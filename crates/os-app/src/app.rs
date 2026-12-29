@@ -15455,6 +15455,7 @@ impl App {
             }
             Action::PlPickResize => {}
             Action::PlPick(src) => {
+                self.state.playlist.picker_ui.focused = true;
                 if matches!(src,os_model::ClipSource::Pattern(_)) {
                     self.state.playlist.rename_focus=crate::playlist::RenameFocus::Pattern;
                 }

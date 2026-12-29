@@ -46,6 +46,7 @@ pub struct Picker {
     expanded: HashSet<ClipSource>,
     pub destination: Option<Destination>,
     pub width: Option<f32>,
+    pub focused: bool,
     previews: Vec<(ClipSource, Arc<AtomicBool>)>,
 }
 
@@ -219,6 +220,7 @@ pub fn toggle_group(s: &mut State, source: ClipSource, view: f32) {
 
 pub fn press(app: &mut App, source: ClipSource) {
     let s = &mut app.state;
+    s.playlist.picker_ui.focused = true;
     if app.shift {
         let items = rows(s).items;
         let range = s.playlist.picker_ui.anchor.and_then(|anchor| {
@@ -308,6 +310,27 @@ pub(crate) fn use_selection_for_delete(s: &State, source: ClipSource, popup: &mu
     }
 }
 
+pub(crate) fn used_in_song(s: &State, sources: &[ClipSource]) -> bool {
+    s.project.arrangements.iter().any(|arr| {
+        arr.clips
+            .iter()
+            .chain(arr.tracks.iter().filter_map(|t| t.frozen.as_deref()).flatten())
+            .any(|clip| sources.contains(&clip.source))
+    })
+}
+
+pub(crate) fn delete_selected_key(app: &mut App) -> bool {
+    let s = &app.state;
+    if !s.playlist.picker_visible || !s.playlist.picker_ui.focused {
+        return false;
+    }
+    let Some(&source) = s.playlist.picker_ui.selected.first() else {
+        return false;
+    };
+    ask_delete_selection(app, source);
+    true
+}
+
 pub(crate) fn ask_delete_selection(app: &mut App, source: ClipSource) {
     use crate::dialog::{Answer, Kind, Msg, Then};
     use crate::messages::{self, DELETE_CHANNEL, DELETE_PATTERN};
@@ -317,9 +340,10 @@ pub(crate) fn ask_delete_selection(app: &mut App, source: ClipSource) {
         return;
     }
     let sources = picked.clone();
+    let used = used_in_song(&app.state, &sources);
     let patterns = sources.iter().filter(|item| matches!(item, ClipSource::Pattern(_))).count();
     let channels = sources.len() - patterns;
-    if (patterns > 0 && messages::on(&DELETE_PATTERN)) || (channels > 0 && messages::on(&DELETE_CHANNEL)) {
+    if used && ((patterns > 0 && messages::on(&DELETE_PATTERN)) || (channels > 0 && messages::on(&DELETE_CHANNEL))) {
         let msg = format!("Delete {} selected clip sources and their Playlist placements?", sources.len());
         let mut prompt = Msg::new(Kind::Question, "Delete selected clips", vec![(msg, false)],
             &[Answer::Yes, Answer::No], Then::DeletePickerSelection(sources));
@@ -571,5 +595,56 @@ mod tests {
         assert!(app.state.project.channels.is_empty(), "single delete msg: {:?}", app.state.message);
         assert!(app.state.project.automations.is_empty());
         crate::messages::set(&crate::messages::DELETE_CHANNEL, true);
+    }
+
+    #[test]
+    fn delete_key_removes_selected_clip_picker_source() {
+        let mut app = App::new(None);
+        *app.state.project = crate::app::test_project();
+        let auto_unused = pl::create_automation(&mut app.state, os_model::target::TEMPO, "Unused curve", 0.5);
+        let auto_used = pl::create_automation(&mut app.state, os_model::target::TEMPO, "Used curve", 0.5);
+        pl::arr_mut(&mut app.state).clips = vec![os_model::Clip::new(0, 384, 0, ClipSource::Channel(auto_used))];
+        app.state.z = vec![Win::Playlist];
+        app.state.playlist.picker_visible = true;
+        app.state.playlist.picker = PickKind::Automation;
+        let mut canvas = os_ui::Canvas::new(1600, 1000, 1.0).unwrap();
+        let click_pick = |app: &mut App, canvas: &mut os_ui::Canvas, src: ClipSource| {
+            app.paint(canvas, None);
+            let r = app.hits.iter().rev().find(|h| h.action == Action::PlPick(src)).unwrap().rect;
+            app.mouse_move(r.x + 12.0, r.cy());
+            app.mouse_down();
+            app.mouse_up();
+            app.paint(canvas, None);
+        };
+
+        // Unused source: Delete removes immediately without confirmation dialog, and Undo brings it back.
+        click_pick(&mut app, &mut canvas, ClipSource::Channel(auto_unused));
+        app.key(&winit::keyboard::Key::Named(winit::keyboard::NamedKey::Delete), false, false);
+        assert!(app.state.dialogs.is_empty(), "unused source must not ask for confirmation");
+        assert!(
+            app.state.project.channels.iter().all(|c| c.name.as_deref() != Some("Unused curve")),
+            "Delete must remove unused picker item (msg={:?})",
+            app.state.message
+        );
+        crate::history::undo(&mut app.state).unwrap();
+        assert!(
+            app.state.project.channels.iter().any(|c| c.name.as_deref() == Some("Unused curve")),
+            "Undo must restore deleted picker item"
+        );
+
+        // Used source: Delete asks for confirmation; No keeps it, Yes removes it, Undo brings it back.
+        click_pick(&mut app, &mut canvas, ClipSource::Channel(auto_used));
+        app.key(&winit::keyboard::Key::Named(winit::keyboard::NamedKey::Delete), false, false);
+        assert!(!app.state.dialogs.is_empty(), "used source must ask for confirmation");
+        app.answer(crate::dialog::Reply::Button(crate::dialog::Answer::No));
+        assert!(app.state.project.channels.iter().any(|c| c.name.as_deref() == Some("Used curve")));
+        app.key(&winit::keyboard::Key::Named(winit::keyboard::NamedKey::Delete), false, false);
+        assert!(!app.state.dialogs.is_empty());
+        app.answer(crate::dialog::Reply::Button(crate::dialog::Answer::Yes));
+        assert!(app.state.project.channels.iter().all(|c| c.name.as_deref() != Some("Used curve")));
+        assert!(pl::clips(&app.state).is_empty());
+        crate::history::undo(&mut app.state).unwrap();
+        assert!(app.state.project.channels.iter().any(|c| c.name.as_deref() == Some("Used curve")));
+        assert_eq!(pl::clips(&app.state).len(), 1);
     }
 }
