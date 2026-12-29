@@ -4151,6 +4151,17 @@ pub(crate) fn push_channel(s: &mut State, mut ch: Channel) -> u16 {
     index
 }
 
+/// The live hosted Lemon Sampler state of clip `i`, so Make Unique preserves edits made since the last save.
+fn live_sampler_state(plugins: &crate::plugins::Plugins, s: &State, i: usize) -> Option<Vec<u8>> {
+    let ClipSource::Channel(ch) = clips(s).get(i)?.source else { return None };
+    let row = s.project.channels.iter().position(|c| c.index == ch)?;
+    plugins
+        .descriptor(row)
+        .is_some_and(|d| d.name == crate::plugins::LEMON_SAMPLER)
+        .then(|| plugins.state(row))
+        .flatten()
+}
+
 /// Make unique on an audio clip: the clip gets a copy of its channel (sample and settings), named as a clone, so a
 /// change to one channel no longer reaches the other's clips. One undo step.
 pub fn make_unique_audio(s: &mut State, i: usize) -> Option<String> {
@@ -9528,8 +9539,19 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
         }
         Cmd::MakeUnique => {
             let sel = s.playlist.sel.clone();
-            snapshot_unique(s);
-            let made: Vec<u16> = sel.iter().filter_map(|&i| make_unique(s, i)).collect();
+            let lives: Vec<_> = sel.iter().map(|&i| (i, live_sampler_state(&app.state.session.plugins, &app.state, i))).collect();
+            snapshot_unique(&mut app.state);
+            let mut made = Vec::new();
+            for (i, live) in lives {
+                if let Some(new_id) = make_unique(&mut app.state, i) {
+                    if let Some(st) = live
+                        && let Some(ch) = app.state.project.channels.iter_mut().find(|c| c.index == new_id)
+                    {
+                        crate::plugins::store_sampler(ch, &st);
+                    }
+                    made.push(new_id);
+                }
+            }
             if made.is_empty() { Some("Make Unique: select an audio or pattern clip".into()) } else { None }
         }
         Cmd::InsertSpace => {
@@ -9754,7 +9776,17 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             delete(s, vec![i]);
             None
         }
-        Cmd::ClipUnique(i) if clips(s).get(i).is_some_and(|c| source_kind(s, c.source) == PickKind::Audio) => make_unique_audio(s, i),
+        Cmd::ClipUnique(i) if clips(s).get(i).is_some_and(|c| source_kind(s, c.source) == PickKind::Audio) => {
+            let live = live_sampler_state(&app.state.session.plugins, &app.state, i);
+            let msg = make_unique_audio(&mut app.state, i);
+            if let Some(st) = live
+                && let Some(ClipSource::Channel(new_id)) = clips(&app.state).get(i).map(|c| c.source)
+                && let Some(ch) = app.state.project.channels.iter_mut().find(|c| c.index == new_id)
+            {
+                crate::plugins::store_sampler(ch, &st);
+            }
+            msg
+        }
         Cmd::ClipUnique(i) => {
             snapshot_unique(s);
             make_unique(s, i).map(|_| "Made clip unique".into())
@@ -11026,6 +11058,53 @@ mod unique_audio_tests {
         assert_eq!(back.channels.len(),2);
         assert_ne!(back.arrangements[0].clips[0].source,back.arrangements[0].clips[1].source);
         assert_eq!(back.arrangements[0].clips[1].window,slice.window);
+    }
+
+    #[test]
+    fn make_unique_copies_unsaved_lemon_sampler_settings() {
+        use serde_json::json;
+        for (label, cmd) in [("ClipUnique", Cmd::ClipUnique(1)), ("MakeUnique", Cmd::MakeUnique)] {
+            let mut app = App::new(None);
+            app.state.session.project = crate::locked::Locked::new(crate::app::test_project());
+            app.state.session.plugins = crate::plugins::Plugins::default();
+            app.state.session.plugins.available = crate::plugins::builtin();
+            let mut ch = app.state.project.channels[0].clone();
+            ch.index = 0;
+            ch.kind = os_model::ChannelKind::AudioClip;
+            ch.name = Some("Vocal".into());
+            ch.sample_path = Some("vocal.wav".into());
+            app.state.project.channels = vec![ch];
+            let clip = Clip::new(0, 120, 0, ClipSource::Channel(0));
+            arr_mut(&mut app.state).clips = vec![clip.clone(), clip];
+            app.state.playlist.sel = vec![1];
+            app.sync_samplers(None);
+            assert!(app.state.session.hosted_rows.contains(&0), "{label}: sampler must be hosted");
+            let edits = [
+                ("envvol_on", json!({ "bool": true })),
+                ("envvol_att", json!({ "f32": 0.5 })),
+                ("f_cut", json!({ "f32": 0.25 })),
+                ("fx_boost", json!({ "f32": 0.5 })),
+                ("fx_start", json!({ "f32": 0.25 })),
+                ("fx_length", json!({ "f32": 0.6 })),
+                ("fx_in", json!({ "f32": 0.25 })),
+            ];
+            let st = crate::plugins::with_params(&app.state.session.plugins.state(0).unwrap(), &edits).unwrap();
+            assert!(app.state.session.plugins.set_state(0, &st));
+
+            run(&mut app, cmd);
+            let next = app.state.project.channels.last().unwrap();
+            assert_eq!(next.index, 1, "{label}");
+            assert!(next.envelopes[os_model::Envelope::VOLUME].enabled, "{label}: volume envelope lost");
+            assert_eq!(next.envelopes[os_model::Envelope::VOLUME].attack, 32768, "{label}: attack lost");
+            assert_eq!(next.sound.cutoff, 64, "{label}: filter cutoff lost");
+            assert_eq!(next.sound.fx.boost, 128, "{label}: boost lost");
+            let after = app.state.project.channels.clone();
+            assert!(!app.state.project.channels[0].envelopes[os_model::Envelope::VOLUME].enabled, "{label}: source changed");
+            crate::history::undo(&mut app.state);
+            assert_eq!(app.state.project.channels.len(), 1, "{label}: undo");
+            crate::history::redo(&mut app.state);
+            assert_eq!(app.state.project.channels, after, "{label}: redo");
+        }
     }
 
     #[test]
