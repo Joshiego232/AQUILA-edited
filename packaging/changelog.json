@@ -3,6 +3,18 @@
   "intro": "What changed in AQUILA, and the recorded history of the Michael Lane edition it builds on, from 28 October 2026. Related iterations are grouped into user-facing changes. Dates describe development; public build numbers identify published milestones. Upstream development predates this edition.",
   "sections": [
     {
+      "date": "2026-12-30",
+      "title": "AQUILA · bug-fix pass (group B: gestures, UI, and Audio settings)",
+      "changes": [
+        "Double-clicking an audio clip now opens its channel settings (ML Sampler) by default, while Alt+double-click opens the clip's own properties in the Studio inspector (existing Manage shortcuts choices are preserved).",
+        "The Delete/Erase tool button and cursor now highlight in warning red when active, and fresh profiles never start on Delete.",
+        "With Draw, Paint, or Select in the Playlist, Option/Alt+dragging a clip (or Shift+dragging a clip with Select) copies it snapped to the grid with the copy cursor, while Shift+dragging empty space still marquee-selects and Alt+double-click still opens clip shortcuts.",
+        "On short docked Studio Mixer heights, the fader cap now stays clear of the 0.0 dB readout box and the switches below across 100–150% display scales.",
+        "In Console skin, wrapped default toolbars keep trailing action icons on row 0 and align CPU/Memory right with Flex, closing the Browser library drawer removes the dark 13 px edge strip while keeping hover-to-open, Playlist headers widen to 116 px, the default Channel Rack opens clear of track headers, active buttons/arcs/routing cables use theme main blue (orange while pressed; green kept for LEDs and meters), and narrow Studio Master Assistant headers read MASTER instead of clipping.",
+        "Sample rate (Hz) and Buffer length now appear in Normal Settings > Audio as well as Advanced."
+      ]
+    },
+    {
       "date": "2026-12-29",
       "title": "AQUILA · trackpad pinch-to-zoom",
       "changes": [
