@@ -10667,7 +10667,10 @@ pub fn key(app: &mut App, key: &winit::keyboard::Key, ctrl: bool, alt: bool) -> 
         // Ctrl+Alt+Ins (Slice and insert space) is Insert space here: it already slices (spec: ui/playlist-chop.md §2).
         Key::Named(NamedKey::Insert) if ctrl => Cmd::InsertSpace,
         Key::Named(NamedKey::Delete) if !ctrl && !alt && !shift && crate::clip_picker::delete_selected_key(app) => return true,
-        Key::Named(NamedKey::Delete) if app.state.playlist.header_selection.len()>1&&app.state.playlist.sel.is_empty()=>Cmd::TrackDelete(app.state.playlist.track),
+        Key::Named(NamedKey::Delete) if app.state.playlist.sel.is_empty()
+            && (app.state.playlist.header_selection.len() > 1
+                || (app.state.playlist.rename_focus == RenameFocus::Track
+                    && app.state.playlist.header_selection.contains(&app.state.playlist.track))) => Cmd::TrackDelete(app.state.playlist.track),
         Key::Named(NamedKey::Delete) => Cmd::Delete,
         Key::Named(NamedKey::ArrowUp) if shift => Cmd::ShiftTracks(-1),
         Key::Named(NamedKey::ArrowDown) if shift => Cmd::ShiftTracks(1),
@@ -11864,5 +11867,26 @@ mod tests {
         assert!(delete_playlist_rows(&mut app, Some(1)).is_none());
         assert_eq!(app.state.project.channels.len(), before_channels, "instrument used by a pattern must stay");
         assert_eq!(app.state.project.mixer[2].name.as_deref(), Some("Shared Bus"), "mixer insert still used must stay");
+    }
+
+    #[test]
+    fn delete_key_removes_single_selected_track_header() {
+        let mut app = app();
+        let arr = arr_mut(&mut app.state);
+        arr.visible_tracks = Some(3);
+        arr.tracks[0].name = Some("Keep0".into());
+        arr.tracks[1].name = Some("Gone1".into());
+        arr.tracks[2].name = Some("Keep2".into());
+        app.state.playlist.track = 1;
+        app.state.playlist.header_selection = vec![1];
+        app.state.playlist.sel.clear();
+        app.state.playlist.rename_focus = RenameFocus::Track;
+
+        assert!(key(&mut app, &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Delete), false, false));
+        assert_eq!(track_count(&app.state), 2);
+        assert_eq!(track_info(&app.state, 1).unwrap().name.as_deref(), Some("Keep2"));
+        // Pressing Delete again without selecting another header must not delete Keep2.
+        assert!(key(&mut app, &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Delete), false, false));
+        assert_eq!(track_count(&app.state), 2);
     }
 }
