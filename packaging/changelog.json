@@ -4,6 +4,16 @@
   "sections": [
     {
       "date": "2026-12-29",
+      "title": "AQUILA · bug-fix pass (group A: data safety, routing, and declip)",
+      "changes": [
+        "Help on ML Vocoder now opens ML Vocoder's own section in the bundled guide instead of Lemon Vocoder's website page.",
+        "Wrapping a sidechained or keyed effect in a container keeps its sidechain input port and lets you change or clear it from the slot's Sidechain input menu.",
+        "Make Unique on an audio clip now copies unsaved Lemon Sampler changes (envelope, filter, boost, fades, start, and length) into the new copy without touching the original.",
+        "Tesla's declipper requires 10% flat coverage instead of 2% for wavering peaks, preventing long soft-limited songs from being mistaken for clipped audio."
+      ]
+    },
+    {
+      "date": "2026-12-29",
       "title": "AQUILA · accurate sample drops on macOS drum pads",
       "changes": [
         "On macOS, dragging a sample onto ML Drums or ML 12 Bit now lands on the pad under the cursor instead of vertically flipped pads (for example, dropping on pads 1–8 no longer loads pads 9–16), both detached and docked."
