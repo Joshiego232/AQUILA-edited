@@ -1679,23 +1679,31 @@ fn margin(block: u64, rate: u32) -> u64 {
 }
 
 fn monitor_target(block: u64, rate: u32, spare_periods: u8) -> u64 {
-    if !crate::input_monitor::monitor().full_duplex_asio() {
-        // Independently clocked input retains its existing scheduling margin.
-        return block + margin(block, rate);
+    let asio = crate::input_monitor::monitor().full_duplex_asio();
+    let ceiling = block + margin(block, rate);
+    if !asio && !low_latency_monitoring() {
+        // Independently clocked input retains its existing scheduling margin when low latency is off.
+        return ceiling;
     }
     let period = block.max(1);
     // ASIO delivers input and output in the same callback. With a period
     // of at least 1 ms, the feeder starts with one callback to render the next
     // block. Tiny periods group roughly 1 ms of Mixer work. Leave room
     // for the refill wake to land on the next four-period boundary.
+    // Independently clocked input uses the same ~1 ms start when low latency
+    // monitoring is on, and never grows past the legacy scheduling margin.
     let periods_per_ms = u64::from(rate).div_ceil(1000).div_ceil(period);
     let initial_periods = if period <= 32 {
         (periods_per_ms + 1).div_ceil(4) * 4
     } else {
         periods_per_ms.max(1)
     };
-    let safety_ceiling = 1 + margin(period, rate).div_ceil(period);
-    (initial_periods + u64::from(spare_periods)).min(safety_ceiling) * period
+    if asio {
+        let safety_ceiling = 1 + margin(period, rate).div_ceil(period);
+        (initial_periods + u64::from(spare_periods)).min(safety_ceiling) * period
+    } else {
+        ((initial_periods + u64::from(spare_periods)) * period).min(ceiling)
+    }
 }
 
 impl Feeder {
@@ -1811,7 +1819,9 @@ impl Feeder {
         let refill = self.song_refill_block(block);
         let limit = self.reserve_limit(refill);
         if self.queue.starved.swap(false, Ordering::Relaxed) && !in_callback {
-            if crate::input_monitor::monitor().full_duplex_asio() {
+            if crate::input_monitor::monitor().full_duplex_asio()
+                || (crate::input_monitor::monitor().on() && low_latency_monitoring())
+            {
                 // Give this session one more device period after a missed
                 // deadline, up to the normal safety margin. Keep the extra
                 // period until the next session to avoid changing latency
@@ -6367,6 +6377,62 @@ pub(crate) mod tests {
         assert!(song.live(1));
         assert!(song.live(2));
         assert!(!song.live(3));
+    }
+
+    #[test]
+    fn non_asio_monitor_starts_near_one_ms_and_grows_to_legacy_ceiling() {
+        let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                crate::input_monitor::stop_all();
+                set_low_latency_monitoring(true);
+            }
+        }
+        let _reset = Reset;
+        crate::input_monitor::monitor().start(1, &crate::capture::Input {
+            device: "Synthetic CoreAudio".into(), asio: false, first: 0, stereo: false,
+        });
+        assert!(!crate::input_monitor::monitor().full_duplex_asio());
+        for rate in [44_100u32, 48_000, 96_000] {
+            for block in [16u64, 32, 64, 128, 256, 512] {
+                let legacy = block + margin(block, rate);
+                set_low_latency_monitoring(false);
+                assert_eq!(monitor_target(block, rate, 0), legacy);
+                set_low_latency_monitoring(true);
+                let start = monitor_target(block, rate, 0);
+                assert!(start <= legacy, "{rate}/{block}: start {start} > legacy {legacy}");
+                assert_eq!(monitor_target(block, rate, u8::MAX), legacy, "{rate}/{block}");
+                if block >= 64 && block <= 128 {
+                    assert!(start < legacy, "{rate}/{block}: expected {start} < {legacy}");
+                }
+                let mut prev = start;
+                for spare in 1..=8u8 {
+                    let next = monitor_target(block, rate, spare);
+                    assert!(next >= prev && next <= legacy, "{rate}/{block} spare {spare}: {prev} -> {next} (legacy {legacy})");
+                    assert!(next - prev <= block);
+                    prev = next;
+                }
+            }
+        }
+        // Starving on a non-ASIO stream steps up asio_monitor_spare_periods by one block up to the legacy ceiling.
+        let mut p = Project::default();
+        p.mixer = (0..2).map(os_model::MixerTrack::new).collect();
+        let e = Engine::new(&p, &mut SampleLibrary::default(), 96_000, PlayMode::Song);
+        let (mut r, _, _) = renderer_at(e, 96_000);
+        let mut feeder = r.inline.take().unwrap();
+        feeder.queue.block.store(64, Ordering::Relaxed);
+        let start = feeder.target_frames(64);
+        assert_eq!(start, 128);
+        feeder.queue.starved.store(true, Ordering::Relaxed);
+        feeder.fill(0);
+        assert_eq!(feeder.asio_monitor_spare_periods, 1);
+        assert_eq!(feeder.target_frames(64), 192);
+        for step in 2..=6 {
+            feeder.queue.starved.store(true, Ordering::Relaxed);
+            feeder.fill(0);
+            assert_eq!(feeder.target_frames(64), (128 + step * 64).min(64 + margin(64, 96_000)));
+        }
     }
 
     #[test]
