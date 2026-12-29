@@ -1932,13 +1932,17 @@ fn clone_complete(app: &mut App, row: usize) -> Option<String> {
     Some(format!("Cloned {name} with its musical parts"))
 }
 
+pub(crate) fn all_automation(channels: &[os_model::Channel], rows: &[usize]) -> bool {
+    !rows.is_empty() && rows.iter().all(|&r| channels.get(r).is_some_and(|c| c.kind == ChannelKind::Automation))
+}
+
 /// Ask before deleting rows (§18: "The selected channel is about to be deleted.").
 pub fn ask_delete(s: &mut State, rows: Vec<usize>) {
     s.rack.purging = false;
     if rows.is_empty() {
         return;
     }
-    if rows.len() >= s.project.channels.len() {
+    if rows.len() >= s.project.channels.len() && !all_automation(&s.project.channels, &rows) {
         s.message = Some("A project keeps at least one channel".into());
         return;
     }
@@ -1978,7 +1982,7 @@ pub fn delete_rows(app: &mut App, rows: &[usize]) {
     if gone.is_empty() {
         return;
     }
-    if gone.len() == n {
+    if gone.len() == n && !all_automation(&app.state.project.channels, &gone) {
         app.state.message = Some("A project keeps at least one channel".into());
         app.invalidate();
         return;
@@ -2003,7 +2007,11 @@ pub fn delete_rows(app: &mut App, rows: &[usize]) {
     }
     let s = &mut app.state;
     let r = first.min(s.project.channels.len().saturating_sub(1));
-    s.rack.select_only(r);
+    if s.project.channels.is_empty() {
+        s.rack.sel.clear();
+    } else {
+        s.rack.select_only(r);
+    }
     s.selected_channel = r;
     s.message = Some(if count == 1 { "Deleted the channel".into() } else { format!("Deleted {count} channels") });
 }

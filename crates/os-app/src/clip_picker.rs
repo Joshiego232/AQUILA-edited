@@ -342,7 +342,10 @@ pub(crate) fn delete_selection(app: &mut App, sources: &[ClipSource]) {
         (matches!(channel.kind, os_model::ChannelKind::AudioClip | os_model::ChannelKind::Automation)
             && sources.contains(&ClipSource::Channel(channel.index))).then_some(row)
     }).collect();
-    if !rows.is_empty() && rows.len() == s.project.channels.len() {
+    if !rows.is_empty()
+        && rows.len() == s.project.channels.len()
+        && !crate::rack::all_automation(&s.project.channels, &rows)
+    {
         s.message = Some("A project keeps at least one channel".into());
         return;
     }
@@ -539,5 +542,34 @@ mod tests {
             engine.process(&mut output);
             assert!(output.iter().any(|sample| sample.abs() > 0.005), "{source:?} rendered silence");
         }
+    }
+
+    #[test]
+    fn last_automation_clip_can_be_deleted_from_picker_and_undone() {
+        let mut app = App::new(None);
+        app.start_no_tracks();
+        let ch = pl::create_automation(&mut app.state, os_model::target::TEMPO, "Only curve", 0.5);
+        assert_eq!(app.state.project.channels.len(), 1);
+        pl::arr_mut(&mut app.state).clips = vec![os_model::Clip::new(0, 384, 0, ClipSource::Channel(ch))];
+
+        delete_selection(&mut app, &[ClipSource::Channel(ch)]);
+        assert!(app.state.project.channels.is_empty(), "msg: {:?}", app.state.message);
+        assert!(app.state.project.automations.is_empty());
+        assert!(pl::clips(&app.state).is_empty());
+
+        crate::history::undo(&mut app.state).unwrap();
+        assert_eq!(app.state.project.channels.len(), 1);
+        assert_eq!(app.state.project.automations.len(), 1);
+        assert_eq!(pl::clips(&app.state).len(), 1);
+
+        // Also via single-item Clip Picker Delete (PickCmd::Delete -> rack::ask_delete -> delete_rows).
+        crate::messages::set(&crate::messages::DELETE_CHANNEL, false);
+        pl::run(&mut app, pl::Cmd::Pick(pl::PickCmd::Delete, ch));
+        if let Some(rows) = app.state.rack.delete_now.take() {
+            crate::rack::delete_step(&mut app, &rows);
+        }
+        assert!(app.state.project.channels.is_empty(), "single delete msg: {:?}", app.state.message);
+        assert!(app.state.project.automations.is_empty());
+        crate::messages::set(&crate::messages::DELETE_CHANNEL, true);
     }
 }
