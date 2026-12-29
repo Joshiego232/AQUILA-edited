@@ -4,6 +4,15 @@
   "sections": [
     {
       "date": "2026-12-29",
+      "title": "AQUILA · trackpad pinch-to-zoom",
+      "changes": [
+        "Pinching on a macOS trackpad now zooms time continuously around the pointer in the Playlist, Piano Roll, Event Editor, inline audio editors (Vocal and Audio Timing), Arranger, Tesla audio editor, and detached editor windows, with the same limits as Cmd+wheel.",
+        "Holding Option while pinching changes track/key row height smoothly (and vocal pitch span or waveform amplitude in inline audio editors) without editing note velocity, scrolling, turning knobs/faders, or leaking into docked plugins under the pointer.",
+        "Ctrl/Cmd+wheel over the Piano Roll ruler now zooms time too, keeping Windows precision-touchpad pinch consistent across rulers and grids."
+      ]
+    },
+    {
+      "date": "2026-12-29",
       "title": "AQUILA · bug-fix pass (group A: data safety, routing, and declip)",
       "changes": [
         "Help on ML Vocoder now opens ML Vocoder's own section in the bundled guide instead of Lemon Vocoder's website page.",

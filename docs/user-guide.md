@@ -415,7 +415,7 @@ Place a glide against a sounding note on a compatible instrument and adjust its 
 ### Zoom, navigate and place patterns
 Keywords: piano roll alt wheel vertical zoom place pattern playlist toolbar
 Guide: place-pattern
-Hold Alt and scroll over a note to change velocity by one unit per notch (0–128). Hover a selected note to adjust the selected notes together, or an unselected note to edit just that note. Undo restores the edit. Alt + wheel over the keys or empty note grid still changes row height. Ctrl + wheel zooms time.
+Hold Alt and scroll over a note to change velocity by one unit per notch (0–128). Hover a selected note to adjust the selected notes together, or an unselected note to edit just that note. Undo restores the edit. Alt + wheel over the keys or empty note grid still changes row height. Ctrl + wheel (Cmd + wheel on macOS) zooms time. On macOS trackpads, pinch or spread two fingers to zoom time smoothly around the pointer; hold Option and pinch to resize key rows. On Windows precision touchpads, pinching zooms through Ctrl + wheel.
 Choose Piano Roll menu > View > Keyboard width for Standard, Wide, Wider or Maximum keys. This changes the keyboard width, not note timing. The choice is saved per profile. Hide this menu in Settings > Visibility > Piano Roll > Keyboard width menu without changing the saved width. Use the horizontal overview to move through the pattern and the vertical controls to bring the notes into view.
 Use Place Pattern to Playlist in the Piano Roll toolbar to put the current pattern at the Playlist playhead. It finds the first track with space for the clip, opens the Playlist and highlights the result.
 
@@ -735,7 +735,7 @@ Guide: warp
 2. Click a detected line to create a timing marker. Drag anywhere along a movable marker line to adjust timing. Use Snap to follow the selected grid.
 3. Choose Select and drag across several points. Ctrl-drag also selects with the editing tool active. Ctrl+Shift-click or drag toggles points while preserving the selection outside the touched area. Use Quantize to move the selection toward the grid, and choose Grid and Strength before quantizing.
 4. Use Sensitivity to control transient detection. Click the value to choose 0–100%, or wheel over it for 1% adjustments. Higher values detect quieter attacks; 50% keeps the original detection threshold. Changes filter the detected markers immediately after analysis and are remembered per profile. They do not move or remove timing anchors already edited. Use Detect transients to rerun analysis, then Quantize when ready. Settings > Visibility > Playlist can hide the sensitivity control without changing its value.
-5. Use Ctrl + wheel to zoom time, Alt + wheel to scale the waveform display, and Fit to see the whole clip. Changes render automatically after you release a drag or finish a command. Close keeps completed edits; Escape during a drag cancels that gesture. Updating means the last successful audio is still playing until the new render is ready.
+5. Use Ctrl + wheel to zoom time, Alt + wheel to scale the waveform display, and Fit to see the whole clip. On macOS trackpads, pinch to zoom time at the pointer or Option-pinch to scale the waveform display; Tesla (the audio editor) also zooms smoothly on trackpad pinch. Changes render automatically after you release a drag or finish a command. Close keeps completed edits; Escape during a drag cancels that gesture. Updating means the last successful audio is still playing until the new render is ready.
 
 ### Fit a loop or use its detected tempo
 Keywords: detect sample tempo key loop bpm stretch fit make it fit project tempo harmonic camelot wheel key finder tempo finder
@@ -3559,7 +3559,7 @@ Related: Rename and color tracks and patterns
 
 ### Selecting notes and clips with the mouse
 Keywords: select selection mouse ctrl command shift click marquee rectangle piano roll playlist vocal timing points toggle notes clips zoom wheel pan
-Hold Ctrl (Command on macOS) to select with an editing tool. Ctrl+Shift-click a selected note, clip or timing point to remove it while keeping the rest. Drag a rectangle to toggle everything it touches against the selection you started with. Moving the rectangle back restores items that leave it. In vocal tuning and audio timing, Ctrl/Cmd+wheel zooms time at the pointer, Shift+wheel scrolls through time, and middle-drag pans the Playlist. Alt+wheel zooms pitch or waveform amplitude.
+Hold Ctrl (Command on macOS) to select with an editing tool. Ctrl+Shift-click a selected note, clip or timing point to remove it while keeping the rest. Drag a rectangle to toggle everything it touches against the selection you started with. Moving the rectangle back restores items that leave it. In vocal tuning and audio timing, Ctrl/Cmd+wheel zooms time at the pointer, Shift+wheel scrolls through time, and middle-drag pans the Playlist. Alt+wheel zooms pitch or waveform amplitude. On macOS trackpads, pinch to zoom time at the pointer across the Playlist, Piano Roll, Event Editor, inline audio editors, and detached editor windows; hold Option and pinch to change track/key row height, vocal pitch span, or waveform amplitude.
 
 ### Mixer and effect slot menus
 Keywords: mixer options track insert slot FX presets spare state scaling PDC dock to routing layout inspector delete remove all tracks Master only

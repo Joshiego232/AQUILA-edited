@@ -1110,6 +1110,22 @@ impl Logic {
         vec![Act::Repaint]
     }
 
+    /// Continuous trackpad pinch magnification around `(x, y)` (`scale > 1` zooms in).
+    pub fn magnify(&mut self, x: f32, y: f32, scale: f64) -> Vec<Act> {
+        if !scale.is_finite() || scale <= 0.0 || scale == 1.0 || self.view.amp.is_some() {
+            return vec![];
+        }
+        match self.at(x, y) {
+            Some(Target::Wave | Target::Flag(_) | Target::LoopFlag | Target::Scroll) => {
+                let at = self.doc(|d| self.frame_at(d, x));
+                let at = if self.at(x, y) == Some(Target::Scroll) { None } else { Some(at) };
+                self.zoom(1.0 / scale, at);
+                vec![Act::Repaint]
+            }
+            _ => vec![],
+        }
+    }
+
     pub fn wheel(&mut self, x: f32, y: f32, notches: f32, m: Mods) -> Vec<Act> {
         match self.at(x, y) {
             Some(Target::Repair(f)) => self.repair_wheel(f, notches),
@@ -3364,7 +3380,7 @@ mod gui {
 
     impl Ed {
         fn run(mut self) {
-            while let Some(input) = self.win.next() {
+            while let Some(input) = self.next_input() {
                 match input {
                     Input::Expose => self.dirty = true,
                     Input::Tick => self.poll(),
@@ -3404,6 +3420,27 @@ mod gui {
                 }
                 if self.dirty && self.win.idle() {
                     self.paint();
+                }
+            }
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        fn next_input(&mut self) -> Option<Input> {
+            self.win.next()
+        }
+
+        #[cfg(target_os = "macos")]
+        fn next_input(&mut self) -> Option<Input> {
+            loop {
+                match self.win.next_with_magnification()? {
+                    px::GestureInput::Standard(input) => return Some(input),
+                    px::GestureInput::Magnify { x, y, scale } => {
+                        let acts = self.logic.magnify(x / self.scale, y / self.scale, scale);
+                        self.act(acts);
+                        if self.dirty && self.win.idle() {
+                            self.paint();
+                        }
+                    }
                 }
             }
         }
@@ -3661,6 +3698,36 @@ mod tests {
         l.doc(|d| d.select(1000, 1999));
         l.key(Key::End, Mods::default());
         assert_eq!(l.doc(|d| (d.view.start, d.view.len)), (1000.0, 1000.0));
+    }
+
+    #[test]
+    fn pinch_zooms_wave_continuously_keeps_frame_reversible_and_ignores_invalid() {
+        let mut l = logic();
+        load(&mut l, sine(100_000));
+        let lane = l.layout().lane();
+        let x = lane.x + lane.w * 0.35;
+        let y = lane.cy();
+        l.zoom(0.5, Some(50_000.0));
+        let (s0, len0) = l.doc(|d| (d.view.start, d.view.len));
+        let at0 = l.doc(|d| l.frame_at(d, x));
+
+        let acts = l.magnify(x, y, 0.1_f64.exp());
+        assert!(!acts.is_empty(), "magnify over wave must repaint");
+        let (s1, len1) = l.doc(|d| (d.view.start, d.view.len));
+        assert!((len1 - len0 / 0.1_f64.exp()).abs() < 1.0, "expected continuous zoom, got {len1}");
+        let at1 = l.doc(|d| l.frame_at(d, x));
+        assert!((at1 - at0).abs() < 1.0, "frame under pointer drifted: {at1} vs {at0}");
+
+        l.magnify(x, y, (-0.1_f64).exp());
+        let (s2, len2) = l.doc(|d| (d.view.start, d.view.len));
+        assert!((len2 - len0).abs() < 1.0 && (s2 - s0).abs() < 1.0, "round trip: ({s2}, {len2}) vs ({s0}, {len0})");
+
+        let keep = l.doc(|d| (d.view.start, d.view.len));
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -1.0, 1.0] {
+            assert!(l.magnify(x, y, bad).is_empty());
+            assert_eq!(l.doc(|d| (d.view.start, d.view.len)), keep);
+        }
+        assert!(s1 != s0 || len1 != len0);
     }
 
     #[test]

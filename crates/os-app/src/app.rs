@@ -2138,6 +2138,7 @@ pub struct App {
     pub hold: Option<crate::hold::Hold>,
     /// Views easing to where the wheel sent them (General ▸ Display ▸ Smoothing, `crate::smooth`).
     pub(crate) smooth: crate::smooth::Eases,
+    pub(crate) pinch: crate::pinch::State,
     elastic: crate::elastic_scroll::Elastic,
     /// Where the shell should move the cursor to (a wheel step in a menu, `menu_wheel`).
     pub warp: Option<(f32, f32)>,
@@ -2611,6 +2612,7 @@ impl App {
             input_bindings: Default::default(),
             hold: None,
             smooth: Default::default(),
+            pinch: Default::default(),
             elastic: Default::default(),
             warp: None,
             audio_rec: None,
@@ -13789,12 +13791,13 @@ impl App {
             self.set_rows(Scroll::PianoY, row);
             return Some(Win::PianoRoll);
         }
-        // The ruler uses Alt+wheel for time zoom. Over the note grid and keys, Alt+wheel resizes rows.
+        // The ruler uses Ctrl/Cmd+wheel or Alt+wheel for time zoom. Over the note grid and keys, Alt+wheel resizes rows.
         // A time zoom by the wheel eases (`crate::smooth`): a notch during its ease zooms on from where it is going.
-        if matches!(area, Some(Action::PianoRuler)) && self.alt {
+        if matches!(area, Some(Action::PianoRuler)) && (ctrl || self.alt) {
             let Some(g) = self.piano_geom() else { return None };
             let from = self.zoom_from(crate::smooth::TimeZoom::Piano);
             piano::zoom_time(&mut self.state, &g, x, from, dy + dx);
+            piano::clamp_scroll(&mut self.state, g.grid.h);
             return Some(Win::PianoRoll);
         }
         if matches!(area, Some(Action::PianoGrid | Action::PianoNote(_) | Action::PianoKeys | Action::PianoVelocity)) {

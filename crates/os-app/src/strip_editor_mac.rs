@@ -76,6 +76,7 @@ define_class!(
         #[unsafe(method(mouseDragged:))] fn dragged(&self,e:&NSEvent){self.forward(e,PointerAction::Drag);}
         #[unsafe(method(rightMouseDragged:))] fn right_dragged(&self,e:&NSEvent){self.forward(e,PointerAction::RightDrag);}
         #[unsafe(method(scrollWheel:))] fn wheel(&self,e:&NSEvent){self.forward(e,PointerAction::Scroll);}
+        #[unsafe(method(magnifyWithEvent:))] fn magnify(&self,_e:&NSEvent){}
         #[unsafe(method(otherMouseDown:))] fn other_down(&self,e:&NSEvent){self.forward(e,PointerAction::OtherDown);}
         #[unsafe(method(otherMouseUp:))] fn other_up(&self,e:&NSEvent){self.forward(e,PointerAction::OtherUp);}
         #[unsafe(method(otherMouseDragged:))] fn other_dragged(&self,e:&NSEvent){self.forward(e,PointerAction::OtherDrag);}

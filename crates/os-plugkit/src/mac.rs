@@ -524,9 +524,12 @@ extern "C-unwind" fn magnify(v: &NSView, _: Sel, e: Option<&NSEvent>) {
         let _: () = unsafe { msg_send![super(v, NSView::class()), magnifyWithEvent: e] };
         return;
     };
-    let factor = 1.0 + e.magnification();
-    if factor.is_finite() && factor > 0.0 && factor != 1.0 {
-        shared.push(Raw { surface: id, ev: Ev::Magnify { at: at(v, e, scale), scale: factor }, mods: mods_of(e.modifierFlags()) });
+    let d = e.magnification();
+    if d.is_finite() && d != 0.0 {
+        let factor = d.exp();
+        if factor.is_finite() && factor > 0.0 && factor != 1.0 {
+            shared.push(Raw { surface: id, ev: Ev::Magnify { at: at(v, e, scale), scale: factor }, mods: mods_of(e.modifierFlags()) });
+        }
     }
 }
 

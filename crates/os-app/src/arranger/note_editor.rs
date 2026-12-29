@@ -1039,6 +1039,54 @@ pub(crate) fn wheel(app: &mut App, dx: f32, dy: f32, shift: bool, ctrl: bool) ->
     true
 }
 
+pub(crate) fn pinch(app: &mut App, delta: f64, alt: bool) -> bool {
+    let at = app.mouse;
+    let area = app.top_hit(at.0, at.1).and_then(|h| match h.action {
+        Action::Dlg(DHit::Arranger(ArrangerHit::Notes(hit))) => Some(hit),
+        _ => None,
+    });
+    let grid = app.hits.iter().rev().find_map(|h| match h.action {
+        Action::Dlg(DHit::Arranger(ArrangerHit::Notes(Hit::Grid(_, _, first, rows))))
+            if h.rect.contains(at.0, at.1) =>
+        {
+            Some((h.rect, first, rows))
+        }
+        _ => None,
+    });
+    let Some(f) = form_mut(app) else {
+        return false;
+    };
+    if f.menu_open()
+        || !(grid.is_some()
+            || matches!(
+                area,
+                Some(Hit::Ruler(..) | Hit::Velocity(..) | Hit::VelocityLane)
+            ))
+    {
+        return false;
+    }
+    if f.notes.gesture.is_some() {
+        return true;
+    }
+    let dir = crate::pinch::take_step(&mut app.pinch.step, delta);
+    if dir == 0 {
+        return true;
+    }
+    let hit = match (alt, area, grid) {
+        (true, Some(Hit::Ruler(..)), _) | (false, _, _) => Hit::Zoom(dir),
+        (true, _, Some((rect, first, rows))) => Hit::PitchZoom(
+            dir,
+            first,
+            rows,
+            rect.h.round() as u16,
+            (((at.1 - rect.y) / rect.h).clamp(0., 1.) * 1000.).round() as u16,
+        ),
+        _ => return true,
+    };
+    super::command(app, ArrangerHit::Notes(hit));
+    true
+}
+
 pub(crate) fn cancel(app: &mut App) -> bool {
     let active = matches!(app.drag, Some(Drag::ArrangerNotes));
     let Some(f) = form_mut(app) else {

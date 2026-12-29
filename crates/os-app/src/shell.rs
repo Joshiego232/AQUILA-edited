@@ -1393,7 +1393,7 @@ impl ApplicationHandler<ShellEvent> for Shell {
         let press = match &event {
             WindowEvent::MouseInput { state, .. } => *state == ElementState::Pressed,
             WindowEvent::KeyboardInput { event, .. } => event.state == ElementState::Pressed,
-            WindowEvent::MouseWheel { .. } | WindowEvent::DroppedFile(_) => true,
+            WindowEvent::MouseWheel { .. } | WindowEvent::PinchGesture { .. } | WindowEvent::DroppedFile(_) => true,
             _ => false,
         };
         if press && self.app.loading() {
@@ -1425,7 +1425,7 @@ impl ApplicationHandler<ShellEvent> for Shell {
         // Linux: a wheel turn over a docked plugin window is the plugin window's alone; nothing behind it scrolls
         // (`plugin_window::pointer_in_docked`).
         #[cfg(target_os = "linux")]
-        if matches!(event, WindowEvent::MouseWheel { .. }) && crate::plugin_window::pointer_in_docked() {
+        if matches!(event, WindowEvent::MouseWheel { .. } | WindowEvent::PinchGesture { .. }) && crate::plugin_window::pointer_in_docked() {
             return;
         }
         // Linux and Windows: a click in the main window takes the keyboard back from a plugin editor that holds it (X11
@@ -1438,7 +1438,7 @@ impl ApplicationHandler<ShellEvent> for Shell {
         if let Some(log) = &mut self.frames {
             let input = matches!(
                 event,
-                WindowEvent::CursorMoved { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::KeyboardInput { .. }
+                WindowEvent::CursorMoved { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::PinchGesture { .. } | WindowEvent::KeyboardInput { .. }
             );
             if input && log.input.is_none() {
                 log.input = Some(Instant::now());
@@ -1648,6 +1648,10 @@ impl ApplicationHandler<ShellEvent> for Shell {
                     let at = (f64::from(x) * k + f64::from(self.inset.0), f64::from(y) * k + f64::from(self.inset.1));
                     let _ = window.set_cursor_position(winit::dpi::PhysicalPosition::new(at.0, at.1));
                 }
+                self.pending |= self.app.has_damage();
+            }
+            WindowEvent::PinchGesture { delta, phase, .. } => {
+                self.app.pinch(delta, self.mods.alt_key(), phase);
                 self.pending |= self.app.has_damage();
             }
             WindowEvent::KeyboardInput { event, is_synthetic, .. } => {

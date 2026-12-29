@@ -490,7 +490,7 @@ impl Windows {
         // Existing panes also receive queued redraw/resize events while a new project
         // loads. Do not repaint plugins or overwrite the incoming project's saved frame.
         if !app.project_windows_ready(){return;}
-        if app.loading() && matches!(event,WindowEvent::MouseInput{state:ElementState::Pressed,..}|WindowEvent::KeyboardInput{..}|WindowEvent::MouseWheel{..}|WindowEvent::DroppedFile(_)){return;}
+        if app.loading() && matches!(event,WindowEvent::MouseInput{state:ElementState::Pressed,..}|WindowEvent::KeyboardInput{..}|WindowEvent::MouseWheel{..}|WindowEvent::PinchGesture{..}|WindowEvent::DroppedFile(_)){return;}
         // Mouse input is consumed once per frame, not at the mouse polling rate.
         if let WindowEvent::CursorMoved{position,..}=&event {
             if let Some(p) = self.panes.iter_mut().find(|p| p.window.id() == id) {
@@ -525,7 +525,7 @@ impl Windows {
             }
             app.state.hide(p.kind);self.changed=true;return;
         }
-        if matches!(event,WindowEvent::Focused(true)|WindowEvent::MouseInput{state:ElementState::Pressed,..}|WindowEvent::KeyboardInput{..}|WindowEvent::MouseWheel{..}) {if app.state.native_input!=Some(p.kind){self.changed|=app.state.playlist.popup.is_some()||app.state.menu_open.is_some();app.state.playlist.popup=None;app.state.menu_open=None;}app.state.raise(p.kind);app.state.native_input=Some(p.kind);app.auto_close.main_focused=true;}
+        if matches!(event,WindowEvent::Focused(true)|WindowEvent::MouseInput{state:ElementState::Pressed,..}|WindowEvent::KeyboardInput{..}|WindowEvent::MouseWheel{..}|WindowEvent::PinchGesture{..}) {if app.state.native_input!=Some(p.kind){self.changed|=app.state.playlist.popup.is_some()||app.state.menu_open.is_some();app.state.playlist.popup=None;app.state.menu_open=None;}app.state.raise(p.kind);app.state.native_input=Some(p.kind);app.auto_close.main_focused=true;}
         let direct = p.kind == Win::Mixer && mixer_control(app);
         if matches!(event, WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) | WindowEvent::Occluded(true)) {
             app.cancel_menu_hover(Some(p.kind));
@@ -627,7 +627,7 @@ impl Windows {
             }
         }
         p.refresh_editors|=matches!(event,WindowEvent::Moved(_)|WindowEvent::ScaleFactorChanged{..});
-        self.changed|=matches!(event,WindowEvent::MouseInput{..}|WindowEvent::MouseWheel{..}|WindowEvent::KeyboardInput{..}|WindowEvent::DroppedFile(_)|WindowEvent::Focused(_));
+        self.changed|=matches!(event,WindowEvent::MouseInput{..}|WindowEvent::MouseWheel{..}|WindowEvent::PinchGesture{..}|WindowEvent::KeyboardInput{..}|WindowEvent::DroppedFile(_)|WindowEvent::Focused(_));
         let mut presented_mixer = false;
         match event {
             WindowEvent::RedrawRequested=>{
@@ -672,6 +672,7 @@ impl Windows {
                 }
             }
             WindowEvent::MouseWheel{delta,..}=>{app.state.native_input=Some(p.kind);let (x,y)=match delta{MouseScrollDelta::LineDelta(x,y)=>(x,y),MouseScrollDelta::PixelDelta(p)=>(p.x as f32/40.,p.y as f32/40.)};app.wheel(x,y,p.mods.shift_key(),crate::ctrl(p.mods));}
+            WindowEvent::PinchGesture{delta,phase,..}=>{app.state.native_input=Some(p.kind);app.pinch(delta,p.mods.alt_key(),phase);}
             WindowEvent::KeyboardInput{event,is_synthetic,..}=>{
                 app.state.native_input=Some(p.kind);
                 crate::keyboard_input(app, event, p.mods, is_synthetic);
@@ -863,7 +864,7 @@ fn set_rack_parent(app:&mut App,window:&Window){
 
 // Focus/position/monitor notifications need no hit testing or rasterization.
 fn needs_layout(event:&WindowEvent,drag:bool)->bool {
-    matches!(event,WindowEvent::RedrawRequested|WindowEvent::MouseInput{..}|WindowEvent::MouseWheel{..}|WindowEvent::KeyboardInput{..}|WindowEvent::DroppedFile(_)|WindowEvent::HoveredFile(_)|WindowEvent::HoveredFileCancelled|WindowEvent::ModifiersChanged(_))
+    matches!(event,WindowEvent::RedrawRequested|WindowEvent::MouseInput{..}|WindowEvent::MouseWheel{..}|WindowEvent::PinchGesture{..}|WindowEvent::KeyboardInput{..}|WindowEvent::DroppedFile(_)|WindowEvent::HoveredFile(_)|WindowEvent::HoveredFileCancelled|WindowEvent::ModifiersChanged(_))
         ||(drag&&matches!(event,WindowEvent::Focused(false)))
 }
 #[cfg(test)] mod monitor_tests {
@@ -1162,5 +1163,10 @@ fn needs_layout(event:&WindowEvent,drag:bool)->bool {
         }
         assert!(needs_layout(&WindowEvent::RedrawRequested,false));
         assert!(needs_layout(&WindowEvent::Focused(false),true),"finish an active drag in its own view");
+        assert!(needs_layout(&WindowEvent::PinchGesture {
+            device_id: winit::event::DeviceId::dummy(),
+            delta: 0.05,
+            phase: winit::event::TouchPhase::Moved,
+        }, false));
     }
 }

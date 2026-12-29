@@ -296,6 +296,10 @@ define_class!(
             }
         }
 
+        /// Trackpad pinches over a docked plugin stay there instead of zooming the main window behind it.
+        #[unsafe(method(magnifyWithEvent:))]
+        fn magnify_with_event(&self, _e: &NSEvent) {}
+
         /// Keys a plugin's editor leaves would go on up to the main window's view: the event monitor already gave them
         /// to the typing keyboard (`take_keys`).
         #[unsafe(method(keyDown:))]

@@ -277,6 +277,22 @@ impl Eases {
         *self = Eases::default();
     }
 
+    /// Cancels a running time-zoom ease (direct manipulation like a trackpad pinch takes over immediately).
+    pub(crate) fn stop_time_zoom(&mut self, w: TimeZoom) {
+        self.zooms.retain(|e| e.win != w);
+        if !self.running() {
+            self.at = None;
+        }
+    }
+
+    /// Cancels a running scroll ease on axis `a`.
+    pub(crate) fn stop_axis(&mut self, a: Axis) {
+        self.list.retain(|e| e.axis != a);
+        if !self.running() {
+            self.at = None;
+        }
+    }
+
     /// The ease of axis `a`, if it is easing.
     #[cfg(test)]
     pub fn of(&self, a: Axis) -> Option<&Ease> {

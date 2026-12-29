@@ -326,8 +326,13 @@ pub fn zoom(s: &mut State, factor: f32) {
 
 /// Zoom in or out about `x`: the tick there stays there.
 pub fn zoom_about(s: &mut State, factor: f32, x: f32) {
+    zoom_about_f64(s, f64::from(factor), x);
+}
+
+pub(crate) fn zoom_about_f64(s: &mut State, factor: f64, x: f32) {
     let at = crate::views::events::tick_at(s, x);
-    s.events.px_per_beat = (s.events.px_per_beat * factor).clamp(ZOOM.0, ZOOM.1);
+    s.events.px_per_beat = (f64::from(s.events.px_per_beat) * factor)
+        .clamp(f64::from(ZOOM.0), f64::from(ZOOM.1)) as f32;
     let back = crate::views::events::tick_at(s, x) - s.events.scroll;
     s.events.scroll = (at - back).max(0.0);
 }

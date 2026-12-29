@@ -350,6 +350,7 @@ mod vocal_align;
 mod vocal;
 mod audio_edits;
 mod smooth;
+mod pinch;
 mod elastic_scroll;
 mod snap;
 mod detailed_grid;
