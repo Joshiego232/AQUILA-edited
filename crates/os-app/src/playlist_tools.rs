@@ -410,7 +410,8 @@ fn default_cursor_canvas(tool: PlTool, phase: u8, scale: f32, pack: u8) -> Optio
         mask.fill_rrect(Rect::new(19.,17.,12.,13.),2.,Color::rgb(0));
         mask.fill_polygon(&[(25.,18.),(30.,23.),(27.,23.),(27.,28.),(23.,28.),(23.,23.),(20.,23.)],Color::rgb(0xffffff));
     }
-    cursor_rgba(mask, pack, None)
+    let tint = (tool == PlTool::Delete && phase < GRAB && pack != crate::vintage_cursors::PACK).then_some(DELETE_CURSOR_INK);
+    cursor_rgba(mask, pack, tint)
 }
 
 pub fn packed_cursor_canvas(tool: PlTool, phase: u8, scale: f32, pack: u8) -> Option<Canvas> {
@@ -468,8 +469,11 @@ pub fn packed_cursor_canvas(tool: PlTool, phase: u8, scale: f32, pack: u8) -> Op
         mask.fill_rrect(Rect::new(21.0, 19.0, 10.0, 11.0), 2.0, Color::rgb(0));
         draw(&mut mask, icons::artwork(Icon::Plus, pack), Rect::new(21.0, 19.0, 10.0, 11.0));
     }
-    cursor_rgba(mask, cursor_pack, None)
+    let tint = (tool == PlTool::Delete && phase < GRAB && cursor_pack != crate::vintage_cursors::PACK).then_some(DELETE_CURSOR_INK);
+    cursor_rgba(mask, cursor_pack, tint)
 }
+
+const DELETE_CURSOR_INK: Color = Color::rgb(0xff4d4d);
 
 fn cursor_rgba(mask: Canvas, pack: u8, tint_override: Option<Color>) -> Option<Canvas> {
     cursor_rgba_outlined(mask, pack, tint_override, None)
@@ -705,6 +709,49 @@ mod tests {
     }
 
     #[test]
+    fn delete_tool_button_and_cursor_stand_out_and_never_start_active() {
+        os_theme::keep_to_this_thread();
+        let mut app = App::new(None);
+        assert_ne!(app.state.playlist.tool, PlTool::Delete, "fresh profile must not start on Playlist Delete");
+        assert_ne!(app.state.piano.tool, crate::piano::Tool::Delete, "fresh profile must not start on Piano Roll Delete");
+        assert_eq!(pl::default_tool(os_theme::design::Design::Lemon), PlTool::Select);
+        assert_eq!(pl::default_tool(os_theme::design::Design::Citrus), PlTool::Paint);
+
+        // Delete cursor uses warning red ink instead of the normal blue tool ink.
+        let del = cursor_canvas(PlTool::Delete, 3, 1.0).unwrap();
+        assert!(del.pixmap.pixels().iter().any(|p| {
+            let p = p.demultiply();
+            p.alpha() > 100 && p.red() > 180 && p.blue() < 110
+        }), "Delete cursor should use distinct red warning ink");
+
+        // Studio Playlist Delete toolbar button lights up red when Delete is active.
+        app.set_design(os_theme::Design::Lemon, false);
+        app.state.startup_layout_pending = false;
+        if !app.state.shown(crate::app::Win::Playlist) {
+            app.act(Action::ToggleWin(crate::app::Win::Playlist));
+        }
+        app.state.raise(crate::app::Win::Playlist);
+        app.state.playlist.tool = PlTool::Delete;
+        let mut c = Canvas::new(1920, 1080, 1.0).unwrap();
+        app.paint(&mut c, None);
+        let btn = app.hits.iter().rev().find(|h| h.action == Action::PlTool(PlTool::Delete)).expect("Delete button").rect;
+        let p = c.pixmap.pixel((btn.x + 3.0) as u32, (btn.y + 3.0) as u32).unwrap();
+        assert!(p.red() > p.blue().saturating_add(60), "Studio Delete button face should be red when active: {p:?}");
+
+        // Console Piano Roll Delete toolbar button also lights up red when Delete is active.
+        app.set_design(os_theme::Design::Citrus, false);
+        if !app.state.shown(crate::app::Win::PianoRoll) {
+            app.act(Action::ToggleWin(crate::app::Win::PianoRoll));
+        }
+        app.state.raise(crate::app::Win::PianoRoll);
+        app.state.piano.tool = crate::piano::Tool::Delete;
+        app.paint(&mut c, None);
+        let pbtn = app.hits.iter().rev().find(|h| h.action == Action::PianoTool(crate::piano::Tool::Delete)).expect("Piano Delete button").rect;
+        let pp = c.pixmap.pixel((pbtn.x + 2.0) as u32, (pbtn.y + 2.0) as u32).unwrap();
+        assert!(pp.red() > pp.blue().saturating_add(60), "Console Piano Delete button face should be red when active: {pp:?}");
+    }
+
+    #[test]
     fn native_tool_cursors_are_transparent_and_scale_correctly() {
         // The ink follows the theme in use, which other tests change.
         os_theme::keep_to_this_thread();
@@ -714,10 +761,17 @@ mod tests {
             for scale in [0.85,1.0,1.5,2.0,4.0] {
                 for phase in [0,1,2,3,4,GRAB,GRABBING,RESIZE,COPYING,STRETCH,GAIN] {
                     let c=cursor_canvas(tool,phase,scale).unwrap();
-                    assert!(c.pixmap.pixels().iter().any(|p| {
-                        let p = p.demultiply();
-                        p.alpha() > 100 && p.blue() > 180 && p.red() < 45
-                    }), "{tool:?} phase {phase} scale {scale}: blue cursor ink");
+                    if tool == PlTool::Delete && phase < GRAB {
+                        assert!(c.pixmap.pixels().iter().any(|p| {
+                            let p = p.demultiply();
+                            p.alpha() > 100 && p.red() > 180 && p.blue() < 110
+                        }), "{tool:?} phase {phase} scale {scale}: red Delete cursor ink");
+                    } else {
+                        assert!(c.pixmap.pixels().iter().any(|p| {
+                            let p = p.demultiply();
+                            p.alpha() > 100 && p.blue() > 180 && p.red() < 45
+                        }), "{tool:?} phase {phase} scale {scale}: blue cursor ink");
+                    }
                     let opaque=c.pixmap.pixels().iter().filter(|p| p.alpha()>100).count();
                     assert!(opaque as f32>40.*scale*scale,"{tool:?} phase {phase} scale {scale}: visible tool artwork, not just a hotspot");
                     assert!(c.pixmap.pixels().iter().all(|p| p.red()<=p.alpha() && p.green()<=p.alpha() && p.blue()<=p.alpha()),"valid premultiplied pixels");

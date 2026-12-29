@@ -1041,7 +1041,12 @@ fn toolbar(ui: &mut Ui, s: &State, r: Rect) -> bool {
                 || (*action == Action::Harmony(HCmd::Menu(10)) && (s.piano.harmony.edit_snap || s.piano.harmony.midi_snap || s.piano.harmony.typing_snap));
             let hover = ui.hit(hit, action.clone(), language.text(*hint));
             let state = os_ui::kit::State::hover(hover).with_on(on);
-            let ink = if polished {
+            let danger = on && *action == Action::PianoTool(Tool::Delete);
+            let ink = if danger {
+                let fill = if hover { super::pane::DELETE_ACCENT.shade(0.08) } else { super::pane::DELETE_ACCENT };
+                ui.c.fill_rrect(hit, 3.0, fill);
+                os_theme::design::ink_on(fill)
+            } else if polished {
                 let fill = if on { t.accent } else if hover { t.button_hi } else { t.sunken };
                 preview_box(ui, hit, t.splitter_dark, fill);
                 if on { lk::ink_on_lit(t) } else { t.glyph }

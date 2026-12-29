@@ -87,6 +87,9 @@ pub(crate) struct Tool<'a> {
     pub on: bool,
 }
 
+/// Warning red fill used when the Delete / Erase tool is active so it cannot be mistaken for Select or Brush.
+pub(crate) const DELETE_ACCENT: Color = Color::rgb(0xd94848);
+
 /// Keys side by side on one face, from `x`. Returns their right end.
 pub(crate) fn tools(ui: &mut Ui, x: f32, cy: f32, keys: Vec<Tool>) -> f32 {
     const W: f32 = 28.0;
@@ -96,9 +99,16 @@ pub(crate) fn tools(ui: &mut Ui, x: f32, cy: f32, keys: Vec<Tool>) -> f32 {
     let count = keys.len();
     for (i, key) in keys.into_iter().enumerate() {
         let cell = Rect::new(r.x + W * i as f32, r.y, W, H);
+        let danger = matches!(
+            key.action,
+            Action::PlTool(crate::playlist::PlTool::Delete)
+                | Action::PianoTool(crate::piano::Tool::Delete)
+                | Action::Events(crate::events::EvAct::Tool(crate::events::Tool::Erase))
+        );
+        let active = if danger { DELETE_ACCENT } else { ui.t.main() };
         let hover = ui.hit(cell, key.action, key.hint);
         if key.on || hover {
-            let color = if key.on { ui.t.main() } else { ui.t.button_hi };
+            let color = if key.on { active } else { ui.t.button_hi };
             ui.c.push_clip(cell);
             ui.c.fill_rect_gradient(r, color.shade(0.045), color.shade(-0.035), RADIUS);
             ui.c.pop_clip();
@@ -106,7 +116,7 @@ pub(crate) fn tools(ui: &mut Ui, x: f32, cy: f32, keys: Vec<Tool>) -> f32 {
         if i + 1 < count {
             ui.c.fill_cell(Rect::new(cell.right() - 1.0 / ui.c.scale, cell.y, 1.0 / ui.c.scale, H), BLACK.with_alpha(85));
         }
-        let ink = if key.on { os_theme::design::ink_on(ui.t.main()) } else { ui.t.glyph };
+        let ink = if key.on { os_theme::design::ink_on(active) } else { ui.t.glyph };
         glyphs::draw(ui, key.icon, cell, 15.0, ink);
     }
     r.right()
