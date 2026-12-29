@@ -3570,6 +3570,7 @@ impl App {
             Then::StageSetlistAddFolder => { if let Some(path) = file { crate::stage_setlist::add_paths(self, &[path]); } }
             Then::StageSetlistOpen => { if let Some(path) = file { crate::stage_setlist::load_from(self, path); } }
             Then::StageSetlistSave => { if let Some(path) = file { crate::stage_setlist::save_to(self, path); } }
+            Then::StageSetlistPrepareDir => { if let Some(path) = file { crate::stage::prepare_setlist_in(self, path); } }
             Then::StageWords => { if let Some(path) = file { crate::stage::words_file(self, &path); } }
             Then::StageWordsSave => { if let Some(path) = file { crate::stage::save_words(self, path); } }
             Then::LoadTheme => {

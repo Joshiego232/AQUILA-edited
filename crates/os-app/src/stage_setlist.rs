@@ -5,6 +5,7 @@
 //! Karaoke setlist drawer: saved `.lmn` songs, own backing tracks/stems or folders, drag-to-reorder,
 //! readiness badges, safe save/load (`os_live::Setlist`), and background preload for Next.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
@@ -71,6 +72,8 @@ pub(crate) struct SetlistUi {
     pub drag: Option<(usize, usize)>,
     pub preparing: Option<usize>,
     pub prepare_dir: Option<PathBuf>,
+    pub prepare_queue: VecDeque<usize>,
+    pub prepare_paused: bool,
     pub message: Option<String>,
     /// Preloaded next song (at most one song held in memory beyond the current one).
     pub prepared: Option<PreparedSong>,
@@ -186,6 +189,73 @@ impl SetlistUi {
         } else {
             None
         }
+    }
+
+    /// Queues all songs that still need separation/preparation into `dir` (chosen once).
+    pub fn start_prepare(&mut self, dir: PathBuf) -> usize {
+        self.prepare_dir = Some(dir);
+        self.prepare_queue.clear();
+        self.prepare_paused = false;
+        for i in 0..self.list.songs.len() {
+            if self.status(i) == SongStatus::NeedsPrepare {
+                self.prepare_queue.push_back(i);
+            }
+        }
+        self.prepare_queue.len()
+    }
+
+    /// Returns the next song index to prepare when idle; pauses automatically while singing.
+    pub fn next_to_prepare(&mut self, singing: bool) -> Option<usize> {
+        if singing {
+            self.prepare_paused = !self.prepare_queue.is_empty() || self.preparing.is_some();
+            return None;
+        }
+        self.prepare_paused = false;
+        if self.preparing.is_some() { return None; }
+        while let Some(idx) = self.prepare_queue.pop_front() {
+            if self.status(idx) == SongStatus::NeedsPrepare {
+                self.preparing = Some(idx);
+                return Some(idx);
+            }
+        }
+        None
+    }
+
+    /// Re-queues an interrupted song at the front so preparation resumes after singing stops.
+    pub fn requeue_prepare(&mut self, index: usize) {
+        self.preparing = None;
+        if !self.prepare_queue.contains(&index) {
+            self.prepare_queue.push_front(index);
+        }
+        self.prepare_paused = true;
+    }
+
+    /// Marks `index` as prepared and links the saved `.lmn` project path.
+    pub fn finish_prepared(&mut self, index: usize, project_path: PathBuf) {
+        if let Some(song) = self.list.songs.get_mut(index) {
+            song.project = Some(project_path.to_string_lossy().into_owned());
+            song.missing_assets.clear();
+        }
+        if self.preparing == Some(index) { self.preparing = None; }
+        if self.prepared.as_ref().is_some_and(|p| p.index == index) { self.prepared = None; }
+        if self.preloading.as_ref().is_some_and(|j| j.index == index) { self.preloading = None; }
+    }
+}
+
+/// Unique `.lmn` path inside `dir` for `title` (preserves accents, strips illegal filename chars, never overwrites).
+pub(crate) fn safe_project_path(dir: &Path, title: &str) -> PathBuf {
+    let cleaned: String = title.chars()
+        .map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '-' } else { c })
+        .collect();
+    let stem = cleaned.trim().trim_end_matches(['.', ' ']);
+    let stem = if stem.is_empty() { "Song" } else { stem };
+    let first = dir.join(format!("{stem}.lmn"));
+    if !first.exists() { return first; }
+    let mut n = 2u32;
+    loop {
+        let candidate = dir.join(format!("{stem} ({n}).lmn"));
+        if !candidate.exists() { return candidate; }
+        n += 1;
     }
 }
 

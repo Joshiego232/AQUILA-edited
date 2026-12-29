@@ -163,6 +163,18 @@ pub(crate) struct Stage {
     hole_times: VecDeque<Instant>,
     /// Karaoke setlist drawer and entries.
     pub(crate) setlist: crate::stage_setlist::SetlistUi,
+    /// Current background setlist preparation stage (pauses automatically while singing).
+    prepare_step: PrepareStep,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PrepareStep {
+    #[default]
+    Idle,
+    Splitting(usize),
+    Listening(usize),
+    Transcribing(usize),
+    Saving(usize),
 }
 
 impl Drop for Stage {
@@ -1093,6 +1105,7 @@ pub(crate) fn tick(app: &mut App) {
     // The voice's own output was pulled out: it goes with the song again.
     if app.state.stage.as_ref().and_then(|stage| stage.out.as_ref()).is_some_and(voice_out::Playing::failed)
         && let Some(input) = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone()) { let_out(app, &input); }
+    tick_prepare(app);
     if let Some(stage) = stage(app) { stage.setlist.tick_preload(); }
     let raised = if app.on_stage {
         let (holes, margin) = (live_voice::voice().holes(), live_voice::voice().margin());
@@ -1500,7 +1513,116 @@ pub(crate) fn next_setlist_song(app: &mut App) {
 }
 
 pub(crate) fn prepare_setlist(app: &mut App) {
-    say(app, "Select a folder to prepare songs");
+    let dir = app.state.stage.as_ref().and_then(|s| s.setlist.prepare_dir.clone());
+    if let Some(dir) = dir {
+        prepare_setlist_in(app, dir);
+    } else {
+        use crate::filedlg::{FileDlg, Mode};
+        app.file_dialog(
+            FileDlg::new(Mode::Folder, "Choose folder for prepared songs", "karaoke-prepare", crate::dialog::Then::StageSetlistPrepareDir),
+        );
+    }
+}
+
+pub(crate) fn prepare_setlist_in(app: &mut App, dir: PathBuf) {
+    let count = stage(app).map_or(0, |s| s.setlist.start_prepare(dir));
+    if count == 0 {
+        say(app, "All songs are already ready");
+    } else {
+        say(app, format!("Preparing {count} song(s)..."));
+    }
+    tick_prepare(app);
+}
+
+fn tick_prepare(app: &mut App) {
+    let singing = app.transport.playing() || app.audio_rec.is_some() || app.state.stage.as_ref().is_some_and(|s| s.sings);
+    let step = app.state.stage.as_ref().map_or(PrepareStep::Idle, |s| s.prepare_step);
+    if singing {
+        if step != PrepareStep::Idle {
+            if app.stem_job.is_some() { crate::stem_separation::cancel(app); }
+            if let Some(idx) = match step { PrepareStep::Splitting(i) | PrepareStep::Listening(i) | PrepareStep::Transcribing(i) | PrepareStep::Saving(i) => Some(i), PrepareStep::Idle => None } {
+                if let Some(stage) = stage(app) {
+                    (stage.writing, stage.wanted, stage.prepare_step) = (None, None, PrepareStep::Idle);
+                    stage.setlist.requeue_prepare(idx);
+                }
+            }
+        } else if let Some(stage) = stage(app) {
+            let _ = stage.setlist.next_to_prepare(true);
+        }
+        return;
+    }
+    match step {
+        PrepareStep::Idle => {
+            if app.stem_job.is_some() { return; }
+            let next = stage(app).and_then(|s| s.setlist.next_to_prepare(false));
+            let Some(idx) = next else { return };
+            let Some(audio) = app.state.stage.as_ref()
+                .and_then(|s| s.setlist.list.songs.get(idx))
+                .and_then(|song| song.backing_track.clone())
+                .map(PathBuf::from)
+            else {
+                if let Some(stage) = stage(app) { stage.setlist.preparing = None; }
+                return;
+            };
+            if let Some(clip) = crate::new_tracks::import_song(app, &audio) {
+                if let Some(stage) = stage(app) {
+                    (stage.splitting, stage.alone, stage.own, stage.prepare_step) = (true, false, false, PrepareStep::Splitting(idx));
+                }
+                crate::stem_separation::selected(app, clip, crate::stem_separation::practice_options());
+            } else if let Some(stage) = stage(app) {
+                stage.setlist.preparing = None;
+            }
+        }
+        PrepareStep::Splitting(idx) => {
+            if app.stem_job.is_none() && !app.modal_open() {
+                if let Some(stage) = stage(app) {
+                    stage.splitting = false;
+                    stage.prepare_step = PrepareStep::Listening(idx);
+                }
+                arrive(app);
+            }
+        }
+        PrepareStep::Listening(idx) => {
+            let busy_listen = app.state.stage.as_ref().is_some_and(|s| s.listening.is_some());
+            if busy_listen { return; }
+            if words(&app.state).is_empty() && heard_words::installed() {
+                write(app, 0);
+                if let Some(stage) = stage(app) { stage.prepare_step = PrepareStep::Transcribing(idx); }
+            } else if let Some(stage) = stage(app) {
+                stage.prepare_step = PrepareStep::Saving(idx);
+            }
+        }
+        PrepareStep::Transcribing(idx) => {
+            let busy_write = app.state.stage.as_ref().is_some_and(|s| s.writing.is_some());
+            if !busy_write && let Some(stage) = stage(app) {
+                stage.prepare_step = PrepareStep::Saving(idx);
+            }
+        }
+        PrepareStep::Saving(idx) => {
+            let (Some(dir), Some(title)) = (
+                app.state.stage.as_ref().and_then(|s| s.setlist.prepare_dir.clone()),
+                app.state.stage.as_ref().and_then(|s| s.setlist.list.songs.get(idx).map(|song| song.title.clone())),
+            ) else {
+                if let Some(stage) = stage(app) { stage.prepare_step = PrepareStep::Idle; stage.setlist.preparing = None; }
+                return;
+            };
+            let _ = std::fs::create_dir_all(&dir);
+            let target = crate::stage_setlist::safe_project_path(&dir, &title);
+            let before = app.state.session.project.clone();
+            let (res, _) = os_session::project_io::write_in(&mut app.state.session, &target, before, Vec::new(), &mut |_| {});
+            if let Some(stage) = stage(app) {
+                stage.prepare_step = PrepareStep::Idle;
+                match res {
+                    Ok(_) => stage.setlist.finish_prepared(idx, target),
+                    Err(e) => {
+                        stage.setlist.preparing = None;
+                        app.state.message = Some(format!("Could not save prepared song: {e}"));
+                    }
+                }
+            }
+            app.invalidate();
+        }
+    }
 }
 
 fn head(ui: &mut Ui, s: &State, stage: &Stage, w: f32) {

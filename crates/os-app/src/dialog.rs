@@ -124,6 +124,7 @@ pub enum Then {
     StageSetlistAddFolder,
     StageSetlistOpen,
     StageSetlistSave,
+    StageSetlistPrepareDir,
     ExportTheme,
     ThemeWallpaper,
     MixerSkinArt(crate::mixer_skin::Part),

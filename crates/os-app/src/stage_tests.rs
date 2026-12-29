@@ -861,3 +861,50 @@ fn next_keeps_voice_continuous_resets_transpose_and_switches_four_4min_stems_und
     app.paint(&mut canvas, None);
     crate::practice::switch().reset();
 }
+
+#[test]
+fn prepare_pauses_while_singing_and_never_overwrites_saved_projects() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let out_dir = dir.path().join("prepared");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let s1 = dir.path().join("First.wav");
+    let s2 = dir.path().join("Second.wav");
+    singer_in(&s1);
+    singer_in(&s2);
+
+    // Existing saved project must never be overwritten.
+    std::fs::write(out_dir.join("Café.lmn"), b"existing").unwrap();
+    let unique = crate::stage_setlist::safe_project_path(&out_dir, "Café");
+    assert_eq!(unique.file_name().and_then(|n| n.to_str()), Some("Café (2).lmn"));
+
+    let (mut app, _) = studio();
+    app.act(Action::Stage(Act::Open));
+    crate::stage_setlist::add_paths(&mut app, &[s1]);
+    crate::stage_setlist::add_paths(&mut app, &[s2]);
+    assert_eq!(app.state.stage.as_ref().unwrap().setlist.status(0), os_live::karaoke::SongStatus::NeedsPrepare);
+    assert_eq!(app.state.stage.as_ref().unwrap().setlist.status(1), os_live::karaoke::SongStatus::NeedsPrepare);
+
+    // Selecting an unprepared song says so and never starts separation or transcription.
+    select_setlist_song(&mut app, 0);
+    assert!(app.stem_job.is_none());
+    assert!(app.state.stage.as_ref().unwrap().writing.is_none());
+    assert!(app.state.message.as_deref().is_some_and(|m| m.contains("not prepared")));
+
+    // Queuing preparation pauses automatically while singing, and resumes when idle.
+    let sl = &mut app.state.stage.as_mut().unwrap().setlist;
+    assert_eq!(sl.start_prepare(out_dir.clone()), 2);
+    assert_eq!(sl.next_to_prepare(true), None);
+    assert!(sl.prepare_paused);
+    assert_eq!(sl.next_to_prepare(false), Some(0));
+    assert!(!sl.prepare_paused && sl.preparing == Some(0));
+    // Re-queueing an interrupted song keeps it at the front.
+    sl.requeue_prepare(0);
+    assert_eq!(sl.next_to_prepare(false), Some(0));
+    // Finishing marks it Ready with a saved .lmn path.
+    let saved = out_dir.join("First.lmn");
+    std::fs::write(&saved, b"").unwrap();
+    sl.finish_prepared(0, saved);
+    assert_eq!(sl.status(0), os_live::karaoke::SongStatus::Ready);
+    assert_eq!(sl.next_to_prepare(false), Some(1));
+}
