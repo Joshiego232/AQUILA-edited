@@ -108,10 +108,12 @@ pub(crate) fn short(frames: Option<u32>, floor: u32) -> bool {
 }
 
 impl AudioCfg {
+    /// The settings as they were chosen, without what `short` asks for: these are the ones to change and keep.
+    pub(crate) fn chosen() -> AudioCfg { CURRENT.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(load).clone() }
+
     /// The settings in use: read from `audio.txt` the first time (tests always start from the defaults).
     pub fn current() -> AudioCfg {
-        let mut c = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
-        let mut cfg = c.get_or_insert_with(load).clone();
+        let mut cfg = AudioCfg::chosen();
         let short = SHORT.load(std::sync::atomic::Ordering::Relaxed);
         if short > 0 && !cfg.asio && !cfg.jack && cfg.buffer != Some(SMALLEST) { cfg.buffer = Some(while_singing(cfg.buffer, short, FLOOR.load(std::sync::atomic::Ordering::Relaxed))); }
         cfg

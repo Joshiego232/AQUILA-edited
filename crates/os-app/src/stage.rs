@@ -58,6 +58,8 @@ pub enum Act {
     SecondInput(u8),
     /// Where the voice comes out: with the song (0), or on one of `voice_out::places`.
     Out(u8),
+    /// Where the music comes out: the system's own output (0), or one of `music_outputs`.
+    Music(u8),
     /// Toggles splitting voice 1 left and voice 2 right on a dedicated voice output.
     Split,
     /// Toggles the 32-frame karaoke buffer target.
@@ -319,6 +321,13 @@ pub(crate) fn act(app: &mut App, act: Act) {
             if let Some(stage) = stage(app) && name.is_some() && stage.ears == 2 { stage.ears = 0; }
             if let Some(input) = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone()) { let_out(app, &input); }
             sound(app);
+        }
+        // The take would lose its clock.
+        Act::Music(_) if app.audio_rec.is_some() => {}
+        // Whoever sings hears of it by `tick`, as when headphones are plugged in.
+        Act::Music(k) => {
+            let device = usize::from(k).checked_sub(1).and_then(|k| music_outputs().into_iter().nth(k));
+            if k == 0 || device.is_some() { app.set_audio(crate::audio_cfg::Set::Device(device)); }
         }
         Act::Split => {
             set_split_pref(!split_pref());
@@ -912,6 +921,19 @@ fn listen(app: &mut App) {
     if !busy(app) { begin(app, false); if let Some(stage) = stage(app) { stage.over = true; } }
 }
 
+/// The devices the music can go to.
+fn music_outputs() -> Vec<String> {
+    if crate::transport::is_headless() { return Vec::new(); }
+    crate::audio_cfg::devices(&crate::audio_cfg::AudioCfg::chosen()).0
+}
+
+fn music_output_items(devices: Vec<String>, own: Option<&str>) -> Vec<PItem> {
+    let place = |name: String, k: u8, on: bool| PItem::new(name, Cmd::Press(Box::new(Action::Stage(Act::Music(k))))).mark(crate::playlist::Mark::Radio(on));
+    let mut items = vec![place("Default device".into(), 0, own.is_none())];
+    items.extend((1u8..).zip(devices).map(|(k, name)| { let on = own == Some(name.as_str()); place(name, k, on) }));
+    items
+}
+
 fn voice_output_items(places: Vec<(String, voice_out::Place)>, own: Option<&voice_out::Place>, split: bool) -> Vec<PItem> {
     let place = |name: String, k: u8, on: bool| PItem::new(name, Cmd::Press(Box::new(Action::Stage(Act::Out(k))))).mark(crate::playlist::Mark::Radio(on));
     let mut outs = vec![place("With the song".into(), 0, own.is_none())];
@@ -954,6 +976,9 @@ fn microphones(app: &mut App) {
     } else {
         items.push(PItem::sep());
     }
+    let (music, chosen) = (music_outputs(), crate::audio_cfg::AudioCfg::chosen());
+    // An ASIO driver is chosen in Settings, with its panel.
+    if music.len() > 1 && chosen.asio_driver().is_none() { items.push(PItem::sub("Music output", music_output_items(music, chosen.device.as_deref()))); }
     items.push(PItem::new("Super low latency", Cmd::Press(Box::new(Action::Stage(Act::LowLatency)))).mark(crate::playlist::Mark::Check(low_latency_pref())));
     items.push(PItem::new("Measure the delay", Cmd::Press(Box::new(Action::Stage(Act::Measure)))));
     app.state.playlist.popup = Some(Popup { x: at.0, y: at.1, items, sub: None, scroll: [0; 2], cascade: Vec::new() });

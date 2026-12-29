@@ -350,6 +350,7 @@ pub const LIVE: &[&str] = &[
     ASSOCIATE_CHECK,
     SHOW_ASIO_PANEL,
     RESET_UNDERRUNS,
+    CLEAR_SONGS,
     CHECK_UPDATES,
     WEBSITE,
     WIKI,
@@ -513,6 +514,8 @@ pub const MODE_JACK: &str = "JACK (the JACK server's rate and buffer length)";
 const MODE_ASIO: &str = "Mode: for Windows devices (an ASIO driver plays on its own terms)";
 /// Reset the visible counter without erasing lifetime diagnostic totals.
 pub const RESET_UNDERRUNS: &str = "Reset underruns";
+/// File: forgets the stems and words of every song (`crate::song_memory`).
+pub const CLEAR_SONGS: &str = "Clear song memory";
 /// With an ASIO driver: its own settings window, where its buffer length is set.
 pub const SHOW_ASIO_PANEL: &str = "Show ASIO panel";
 /// Show ASIO panel's hint while no ASIO driver is open.
@@ -1230,7 +1233,7 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
                     Buttons(vec![("Manage plugins", 124.0)]),
                     Text(crate::prefs::language::Language::current().text("{i} instruments, {e} effects").replace("{i}", &s.plugdb.lists.gens.len().to_string()).replace("{e}", &s.plugdb.lists.fx.len().to_string()), true),
                 ]),
-                g("User data folder", vec![txt(user)]),
+                g("User data folder", vec![txt(user), Buttons(vec![(CLEAR_SONGS, 144.0)])]),
                 g(crate::factory_folder::GROUP, vec![FactoryFolder]),
                 g("Browser extra search folders", vec![SearchFolders(crate::search_folders::shown_rows(s))]),
                 g("External tools", vec![

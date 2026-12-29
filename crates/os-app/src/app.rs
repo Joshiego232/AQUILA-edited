@@ -3565,6 +3565,7 @@ impl App {
             Then::SplitSongFile => {
                 if let Some(path) = file { crate::new_tracks::split_song(self, path); }
             }
+            Then::ClearSongMemory => { if reply == Reply::Button(Answer::Yes) { crate::song_memory::clear(self); } }
             Then::StageSong => { if let Some(path) = file { crate::stage::song(self, path); } }
             Then::StageOwnFiles => { if !files.is_empty() { crate::stage::own_files(self, &files); } }
             Then::StageSetlistAddProject => { if let Some(path) = file { crate::stage_setlist::add_paths(self, &[path]); } }
@@ -8349,7 +8350,8 @@ impl App {
     /// move to the new output (spec: ui/settings.md "Audio").
     pub fn set_audio(&mut self, s: crate::audio_cfg::Set) {
         let input = matches!(s, crate::audio_cfg::Set::Input(_));
-        let before = crate::audio_cfg::AudioCfg::current();
+        // Not the shorter buffer that Karaoke asks for: it would stay.
+        let before = crate::audio_cfg::AudioCfg::chosen();
         let cfg = before.clone().with(s);
         if cfg == before { return; }
         cfg.apply();
@@ -8976,6 +8978,7 @@ impl App {
             }
             SAct::Button("Load theme...") => self.theme_dialog(),
             SAct::Button(views::settings::SHOW_ASIO_PANEL) => self.transport.asio_panel(),
+            SAct::Button(views::settings::CLEAR_SONGS) => crate::song_memory::ask_clear(self),
             SAct::Button(views::settings::RESET_UNDERRUNS) => { self.transport.reset_underruns(); self.audio_status(); },
             SAct::Button(views::settings::CHECK_UPDATES) => self.check_updates_now(),
             SAct::Button(views::settings::WEBSITE) => self.open_web(crate::help_links::WEBSITE_URL),

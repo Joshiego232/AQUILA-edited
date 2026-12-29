@@ -740,3 +740,5 @@ Technical recording diagnostics — heuristic audio-quality labels only. This is
 Input clipping, excessive noise, low recording level, plosives, excessive sibilance, possible microphone handling noise and dropouts.	Клиппинг, шум, низкий уровень, взрывные согласные, сибилянты, стук микрофона и выпадения.
 Append effects to the selected mixer insert	Добавить эффекты на выбранный инсерт микшера
 Select one audio clip in the Playlist.	Выберите один аудиоклип в плейлисте.
+Clear song memory	Очистить память песен
+Music output	Выход музыки

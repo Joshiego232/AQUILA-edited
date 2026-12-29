@@ -36,6 +36,7 @@ mod visual_scenes;
 mod context;
 mod new_tracks;
 mod simple;
+mod song_memory;
 mod stage;
 mod stage_setlist;
 mod voice_out;

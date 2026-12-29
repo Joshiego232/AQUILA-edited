@@ -151,6 +151,10 @@ pub(crate) fn start(request: Request) -> Job {
 
 impl Engine {
     fn hear(&self, request: &Request, stop: &AtomicBool, go: &AtomicBool, mut tell: impl FnMut(Step)) -> Result<Vec<Read>> {
+        // The same song before, asked in the same way: nothing is heard again.
+        let memory = crate::song_memory::song(&request.song, stop);
+        let how = format!("{} {}", self.files.first().map_or("", |file| file.sha256.get(..12).unwrap_or(file.sha256)), request.language.map_or_else(|| format!("likely {}", request.likely), str::to_owned));
+        if let Some(lines) = memory.as_ref().and_then(|memory| memory.words(&how)) { return Ok(lines); }
         let all: u64 = self.files.iter().map(|file| file.size).sum();
         let mut before = 0;
         for file in self.files {
@@ -180,7 +184,9 @@ impl Engine {
         let words = ear.words(&song, stop, &mut |words, done| tell(Step::Heard(done, lines(words)))).map_err(|e| e.to_string())?;
         check(stop)?;
         let lines = lines(&words);
-        if lines.is_empty() { Err(NOTHING.into()) } else { Ok(lines) }
+        if lines.is_empty() { return Err(NOTHING.into()); }
+        if let Some(memory) = memory { memory.keep_words(&how, &lines); }
+        Ok(lines)
     }
 }
 
@@ -348,6 +354,20 @@ pub(crate) mod tests {
         std::fs::write(engine.dir.join("net.onnx"), vec![0; all.len()]).unwrap();
         assert!(engine.hear(&request(song), &stop, &go, |_| ()).unwrap_err().contains("damaged"));
         assert!(!files[0].installed(&engine.dir));
+    }
+
+    #[test]
+    fn words_heard_before_are_not_heard_again() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::song_memory::PLACE.set(Some(dir.path().join("memory")));
+        let song = tone(dir.path());
+        let (stop, go) = (AtomicBool::new(false), AtomicBool::new(true));
+        let first = echo().hear(&request(song.clone()), &stop, &go, |_| ()).unwrap();
+        let deaf = Engine { open: |_, _| panic!("it listens again"), ..echo() };
+        assert_eq!(deaf.hear(&request(song.clone()), &stop, &go, |_| ()).unwrap(), first);
+        let other = Request { language: Some("en"), ..request(song) };
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| deaf.hear(&other, &stop, &go, |_| ()))).is_err(), "another language is heard");
+        crate::song_memory::PLACE.set(None);
     }
 
     #[test]

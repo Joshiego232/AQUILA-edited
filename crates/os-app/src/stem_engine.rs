@@ -107,9 +107,20 @@ impl Engine {
         mut progress: impl FnMut(Progress),
     ) -> Result<tempfile::TempDir> {
         check(stop)?;
+        let names = stems;
         let stems = stems.iter().map(|&name| self.asset.stem(name)).collect::<Result<Vec<_>>>()?;
         let separated = self.root.join("Separated");
         io(fs::create_dir_all(&separated))?;
+        // The same song before: nothing runs, and the network need not even be here.
+        let memory = crate::song_memory::song(input, stop);
+        let model = &self.asset.model.sha256[..self.asset.model.sha256.len().min(12)];
+        if let Some(memory) = &memory {
+            let out = io(crate::job_scratch::create(&separated, "stems", &FILES))?;
+            if memory.stems(model, names, out.path()) {
+                progress(Progress::Separating(1.0));
+                return Ok(out);
+            }
+        }
         let lock = io(fs::OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -160,6 +171,8 @@ impl Engine {
         for (_, file) in &mut files {
             io(file.flush())?;
         }
+        drop(files);
+        if let Some(memory) = memory { memory.keep_stems(model, names, out.path()); }
         Ok(out)
     }
 }
@@ -333,6 +346,25 @@ mod tests {
             assert_eq!(files(&engine.root.join("models")), [""; 0]);
             assert_eq!(files(&engine.root.join("Separated")), [""; 0]);
         }
+    }
+
+    #[test]
+    fn a_song_separated_before_needs_no_network() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::song_memory::PLACE.set(Some(dir.path().join("memory")));
+        let mut engine = engine(&dir, served(FOUR.stems, PAYLOAD, PAYLOAD.len()));
+        let (song, go) = (song(&dir), AtomicBool::new(false));
+        let first = engine.separate(&song, &["vocals", "bass"], true, &go, |_| {}).unwrap();
+        fs::remove_dir_all(engine.root.join("models")).unwrap();
+        engine.open = |_, _, _| panic!("the network runs again");
+        let renamed = dir.path().join("renamed.wav");
+        fs::rename(&song, &renamed).unwrap();
+        let again = engine.separate(&renamed, &["vocals", "bass"], false, &go, |_| {}).unwrap();
+        for stem in ["vocals.wav", "bass.wav"] {
+            assert_eq!(fs::read(first.path().join(stem)).unwrap(), fs::read(again.path().join(stem)).unwrap());
+        }
+        assert!(engine.separate(&renamed, &["drums"], false, &go, |_| {}).unwrap_err().contains("missing"), "that one was never made");
+        crate::song_memory::PLACE.set(None);
     }
 
     #[test]

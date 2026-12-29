@@ -117,6 +117,7 @@ pub enum Then {
     /// The song to sing, its words, and where to put them (`crate::stage`).
     StageSong,
     StageOwnFiles,
+    ClearSongMemory,
     StageWords,
     StageWordsSave,
     StageSetlistAddProject,

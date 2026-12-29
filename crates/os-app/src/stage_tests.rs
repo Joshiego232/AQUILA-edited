@@ -1209,3 +1209,13 @@ fn the_next_song_forgets_what_the_second_singer_sang() {
     assert!(stage.insert2.is_none() && stage.dressed2.is_none() && stage.trail2.is_empty() && stage.met2 == 0.0);
     assert_eq!(stage.second_microphone, Some(microphone));
 }
+
+/// The music has a menu of outputs too, and what is chosen there is what is marked.
+#[test]
+fn the_music_goes_where_it_is_told() {
+    let devices = vec!["MacBook Air Speakers".to_owned(), "Volt 476".to_owned()];
+    let marked = |own: Option<&str>| music_output_items(devices.clone(), own).into_iter()
+        .map(|item| (item.label.to_string(), item.mark == crate::playlist::Mark::Radio(true))).filter(|(_, on)| *on).map(|(name, _)| name).collect::<Vec<_>>();
+    assert_eq!(marked(None), ["Default device"]);
+    assert_eq!(marked(Some("Volt 476")), ["Volt 476"]);
+}

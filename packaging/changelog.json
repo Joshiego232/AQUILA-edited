@@ -4,6 +4,14 @@
   "sections": [
     {
       "date": "2026-12-29",
+      "title": "AQUILA · songs are remembered",
+      "changes": [
+        "The stems and words that AQUILA's models find in a song are kept: import the same song again, in any project and under any name, and both are there at once. Settings > File > Clear song memory frees the space.",
+        "Karaoke's microphone menu chooses where the music comes out too, beside Voice output: each can go to a device of its own."
+      ]
+    },
+    {
+      "date": "2026-12-29",
       "title": "AQUILA · two-singer karaoke duets",
       "changes": [
         "Karaoke now supports duets on two channels of the same audio interface: choose the second channel under Second microphone (never from a second device). Both singers share the short path with their own autotune, echo and key, and Next keeps both microphones open.",

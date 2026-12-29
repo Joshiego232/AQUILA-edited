@@ -2002,3 +2002,9 @@ Nato da `0c429ee1` (`lavoro/karaoke-scaletta`).
 - **Feedback con due microfoni (`bb15576e`):** con `Speakers` e `With the song`, `Room` misura per ciascun microfono ma il limite (`most_shared`) usa la somma dei due percorsi acustici e la potenza vocale combinata.
 - **Palco e registrazioni (`5bf80f88`):** due linee (`WARM` e `SKY`), due punteggi affiancati a fine brano, due tracce registrate a secco (`Karaoke voice` e `Karaoke voice 2`, monitoraggio `Off`). Con un solo microfono non cambia nulla. Traduzioni aggiunte in `language_production.tsv` e `language_russian.tsv`.
 - **Unione (ramo `lavoro/31-duetto`):** Next azzera anche il secondo cantante; il secondo microfono non si cambia a metà registrazione; senza la prima traccia la seconda non apre un flusso in più.
+
+## 73. Memoria delle canzoni (ramo `lavoro/memoria-canzoni`, dopo la 31.1)
+
+`crates/os-app/src/song_memory.rs`: stem e parole trovati dai modelli restano in `Song memory` della cartella dell'utente, sotto l'impronta SHA-256 del file della canzone. Li usano `stem_engine::Engine::separate` (Karaoke, Prepare, Stem separation, Chop) e `heard_words::Engine::hear`. Un altro modello o un'altra lingua sono un'altra domanda. Le parole corrette a mano restano solo nel progetto salvato. Si svuota da Settings > File. Nelle prove la cartella c'è solo se si imposta `song_memory::PLACE`.
+
+**Music output** (stesso ramo): nel menu del microfono, `Act::Music` cambia il dispositivo della base con `App::set_audio`; `AudioCfg::chosen` evita che il buffer corto del karaoke resti in Settings.
