@@ -265,6 +265,11 @@ pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) -> usize {
     if crate::stage::shown(s) {
         crate::stage::paint(ui, s, f);
         let overlays = ui.hit_count();
+        // Settings were open there unseen too; their lists go over them.
+        if s.settings.open {
+            settings::paint(ui, s);
+            crate::synthwave::rim(ui, s, settings::rect(s).inset(1.));
+        }
         playlist::paint_overlays(ui, s);
         // What the program asks, how far a work is and what went wrong is over the stage as it is over all else: it stood
         // there unseen, and took the clicks.

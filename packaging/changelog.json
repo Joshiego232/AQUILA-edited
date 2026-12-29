@@ -7,7 +7,8 @@
       "title": "AQUILA · songs are remembered",
       "changes": [
         "The stems and words that AQUILA's models find in a song are kept: import the same song again, in any project and under any name, and both are there at once. Settings > File > Clear song memory frees the space.",
-        "Karaoke's microphone menu chooses where the music comes out too, beside Voice output: each can go to a device of its own."
+        "Karaoke's microphone menu chooses where the music comes out too, beside Voice output: each can go to a device of its own.",
+        "Settings open over Karaoke, also from its microphone menu, and Hear yourself starts on Speakers unless the output is headphones or wireless."
       ]
     },
     {

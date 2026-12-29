@@ -207,7 +207,7 @@ fn a_wireless_headset_neither_listens_nor_plays_ones_voice_unless_asked() {
     assert_eq!(chosen(Some("Unplugged"), Some("Interface")), "Interface");
     assert_eq!(microphone(&all[..1], None, None, &air).unwrap().device, "Buds", "there is no other");
     assert_eq!(microphone(&[], None, Some(input("Buds")), &air), None);
-    assert_eq!([ears("Buds", &air), ears("MacBook Air Speakers", &air), ears("Headphones", &air)], [2, 2, 0]);
+    assert_eq!([ears("Buds", &air), ears("MacBook Air Speakers", &air), ears("Headphones", &air), ears("Volt 476", &air)], [2, 1, 0, 1]);
 }
 
 #[test]
@@ -1218,4 +1218,18 @@ fn the_music_goes_where_it_is_told() {
         .map(|item| (item.label.to_string(), item.mark == crate::playlist::Mark::Radio(true))).filter(|(_, on)| *on).map(|(name, _)| name).collect::<Vec<_>>();
     assert_eq!(marked(None), ["Default device"]);
     assert_eq!(marked(Some("Volt 476")), ["Volt 476"]);
+}
+
+/// Settings opened in Karaoke are seen, take the clicks, and Esc closes them and not the stage.
+#[test]
+fn settings_open_over_the_stage() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, mut canvas) = studio();
+    app.act(Action::Stage(Act::Open));
+    app.act(Action::Stage(Act::Settings));
+    app.paint(&mut canvas, None);
+    let r = app.hits.iter().rev().find(|hit| matches!(hit.action, Action::Settings(_))).map(|hit| hit.rect).expect("the page is drawn");
+    assert!(app.top_hit(r.cx(), r.cy()).is_some_and(|hit| matches!(hit.action, Action::Settings(_))), "nothing of the stage is over it");
+    app.key(&winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape), false, false);
+    assert!(!app.state.settings.open && app.state.stage.as_ref().is_some_and(|stage| !stage.leaving), "Esc closes Settings alone");
 }

@@ -2008,3 +2008,5 @@ Nato da `0c429ee1` (`lavoro/karaoke-scaletta`).
 `crates/os-app/src/song_memory.rs`: stem e parole trovati dai modelli restano in `Song memory` della cartella dell'utente, sotto l'impronta SHA-256 del file della canzone. Li usano `stem_engine::Engine::separate` (Karaoke, Prepare, Stem separation, Chop) e `heard_words::Engine::hear`. Un altro modello o un'altra lingua sono un'altra domanda. Le parole corrette a mano restano solo nel progetto salvato. Si svuota da Settings > File. Nelle prove la cartella c'è solo se si imposta `song_memory::PLACE`.
 
 **Music output** (stesso ramo): nel menu del microfono, `Act::Music` cambia il dispositivo della base con `App::set_audio`; `AudioCfg::chosen` evita che il buffer corto del karaoke resti in Settings.
+
+**Settings sul palco** (stesso ramo): si aprivano senza essere disegnate (`views::paint` usciva prima). **Hear yourself** parte da Speakers; Headphones solo se il nome dell'uscita lo dice, Off per il Bluetooth.

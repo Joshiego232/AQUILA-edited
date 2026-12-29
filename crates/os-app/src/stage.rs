@@ -64,6 +64,8 @@ pub enum Act {
     Split,
     /// Toggles the 32-frame karaoke buffer target.
     LowLatency,
+    /// Settings > Audio, over the stage.
+    Settings,
     /// Measures the round-trip delay with a quiet sweep.
     Measure,
     /// The words: their menu, from the clipboard, from a file, into a file, gone.
@@ -318,7 +320,7 @@ pub(crate) fn act(app: &mut App, act: Act) {
             let name = usize::from(k).checked_sub(1).and_then(|k| voice_out::places().into_iter().nth(k)).map(|(name, _)| name);
             crate::prefs::set_text(OUT, name.as_deref().unwrap_or_default());
             // Whoever gives his voice an output wants to hear it there.
-            if let Some(stage) = stage(app) && name.is_some() && stage.ears == 2 { stage.ears = 0; }
+            if let Some(stage) = stage(app) && name.is_some() && stage.ears == 2 { stage.ears = 1; }
             if let Some(input) = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone()) { let_out(app, &input); }
             sound(app);
         }
@@ -334,6 +336,7 @@ pub(crate) fn act(app: &mut App, act: Act) {
             sound(app);
         }
         Act::LowLatency => toggle_low_latency(app),
+        Act::Settings => app.open_settings(crate::views::settings::AUDIO),
         Act::Measure => measure(app),
         Act::Words => words_menu(app),
         Act::Setlist(sact) => crate::stage_setlist::act(app, sact),
@@ -396,8 +399,8 @@ fn over_air() -> Vec<String> { crate::audio_cfg::wireless(&crate::audio_cfg::Aud
 fn ears(output: &str, air: &[String]) -> u8 {
     if air.iter().any(|name| name == output) { return 2; }
     let output = output.to_lowercase();
-    let names = ["speaker", "altoparlant", "lautsprecher", "haut-parleur", "altavoc", "alto-falante", "スピーカー", "扬声器", "스피커"];
-    if names.iter().any(|name| output.contains(name)) { 2 } else { 0 }
+    let names = ["headphone", "headset", "earphone", "cuffie", "kopfhörer", "casque", "écouteurs", "auriculares", "fones", "наушники", "ヘッドフォン", "耳机", "헤드폰"];
+    if names.iter().any(|name| output.contains(name)) { 0 } else { 1 }
 }
 
 fn leave(app: &mut App) {
@@ -981,6 +984,7 @@ fn microphones(app: &mut App) {
     if music.len() > 1 && chosen.asio_driver().is_none() { items.push(PItem::sub("Music output", music_output_items(music, chosen.device.as_deref()))); }
     items.push(PItem::new("Super low latency", Cmd::Press(Box::new(Action::Stage(Act::LowLatency)))).mark(crate::playlist::Mark::Check(low_latency_pref())));
     items.push(PItem::new("Measure the delay", Cmd::Press(Box::new(Action::Stage(Act::Measure)))));
+    items.push(PItem::new("Audio settings", Cmd::Press(Box::new(Action::Stage(Act::Settings)))));
     app.state.playlist.popup = Some(Popup { x: at.0, y: at.1, items, sub: None, scroll: [0; 2], cascade: Vec::new() });
 }
 
@@ -1221,7 +1225,7 @@ fn tap(app: &mut App) {
 /// Space, Enter and Escape on the stage. `false`: the key is somebody else's.
 pub(crate) fn key(app: &mut App, key: &winit::keyboard::Key) -> bool {
     use winit::keyboard::{Key, NamedKey};
-    if app.state.stage.is_none() || app.modal_open() || app.state.playlist.popup.is_some() || app.state.playlist.edit.is_some() { return false; }
+    if app.state.stage.is_none() || app.modal_open() || app.state.settings.open || app.state.playlist.popup.is_some() || app.state.playlist.edit.is_some() { return false; }
     match key {
         Key::Named(NamedKey::Escape) if app.state.stage.as_ref().is_some_and(|stage| stage.taps.is_some()) => {
             if let Some(stage) = stage(app) { stage.taps = None; }
