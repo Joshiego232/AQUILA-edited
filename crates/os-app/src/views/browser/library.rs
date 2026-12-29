@@ -1055,24 +1055,29 @@ pub fn paint(ui: &mut Ui, s: &State) {
     if s.studio { return; }
     let r = panel(s, s.browser_library.open);
     let t = ui.t;
-    if s.fl_aero && s.browser_library.open {
-        os_ui::aero::panel(ui.c,r,os_ui::aero::ICE.with_alpha(244),8.);
-    } else if !s.fl_aero { ui.c.fill_rect(r, t.browser_tabs); }
+    let strip = s.browser_library.open || content_inset(s) > 0.0;
+    if strip {
+        if s.fl_aero && s.browser_library.open {
+            os_ui::aero::panel(ui.c,r,os_ui::aero::ICE.with_alpha(244),8.);
+        } else if !s.fl_aero { ui.c.fill_rect(r, t.browser_tabs); }
+    }
     ui.hit(
         r,
         Action::BrowserLibrary(Control::Edge),
         "Hover to browse categories and collections",
     );
-    if !s.fl_aero { ui.c.fill_rect(Rect::new(r.right() - 1., r.y, 1., r.h), t.splitter); }
+    if strip && !s.fl_aero { ui.c.fill_rect(Rect::new(r.right() - 1., r.y, 1., r.h), t.splitter); }
     if !s.browser_library.open {
         let y = r.y + (r.h * 0.35).min(115.);
-        ui.c.fill_rrect(Rect::new(r.x + 3., y - 11., 2., 22.), 1., t.text_dim);
-        icons::draw(
-            ui.c,
-            Icon::ArrowRight,
-            Rect::new(r.x + 4., y - 5., 7., 10.),
-            t.text_dim,
-        );
+        ui.c.fill_rrect(Rect::new(r.x + 2., y - 10., 2., 20.), 1., t.text_dim.with_alpha(if strip { 255 } else { 95 }));
+        if strip {
+            icons::draw(
+                ui.c,
+                Icon::ArrowRight,
+                Rect::new(r.x + 4., y - 5., 7., 10.),
+                t.text_dim,
+            );
+        }
         return;
     }
     // Share the background file index with search. Counts never recursively scan on the UI thread.

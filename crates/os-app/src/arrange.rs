@@ -49,7 +49,7 @@ pub fn default_wins() -> [WinState; 5] {
 }
 
 /// Where the Channel rack first opens.
-pub const RACK_POS: (f32, f32) = (317.0, 195.0);
+pub const RACK_POS: (f32, f32) = (410.0, 124.0);
 
 /// The submenu's rows, in the original's order.
 pub fn items(_: &State) -> Vec<PItem> {

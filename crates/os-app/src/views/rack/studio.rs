@@ -144,7 +144,9 @@ fn face(ui: &mut Ui, rect: Rect, action: Action, hint: &str, active: bool) -> bo
         os_ui::kit::bordered(ui.c, rect, ui.t.style.radius_small, ui.t.button_border, face);
         return hot;
     }
-    let color = if active { ui.t.accent } else { ui.t.s(FACE) };
+    let color = if active {
+        if !ui.t.style.neon_3036 && !ui.t.style.graphite && !ui.t.style.vintage_2005 && !ui.t.style.fl_aero { ui.t.main() } else { ui.t.accent }
+    } else { ui.t.s(FACE) };
     ui.c.fill_rrect(rect, RADIUS, if hot { color.shade(0.10) } else { color });
     hot
 }
@@ -536,7 +538,10 @@ fn smooth_header(ui: &mut Ui, s: &State, r: Rect, f: &FrameInfo) {
     }
     let linked = crate::rack_controls::all_follow(s);
     face(ui, follow, Action::RackPitchFollow(usize::MAX), "Global Pitch Follow for all channels", linked);
-    ui.c.text_center(Font::new(10).bold(), follow, t.text, "G");
+    let follow_ink = if linked && !ui.t.style.neon_3036 && !ui.t.style.graphite && !ui.t.style.vintage_2005 && !ui.t.style.fl_aero {
+        ui.t.on_main()
+    } else { t.text };
+    ui.c.text_center(Font::new(10).bold(), follow, follow_ink, "G");
     ui.hit(pitch, Action::Knob(KnobId::MasterPitch), s.knob_text(KnobId::MasterPitch));
     ui.c.text_center(Font::new(10), pitch, t.text_dim, &format!("{:+} ct", s.project.main_pitch.unwrap_or(0)));
     ui.hit(length, Action::RackLen, "Pattern length: drag or right-click");
@@ -989,6 +994,9 @@ fn dial(ui: &mut Ui, s: &State, x: f32, y: f32, id: KnobId, bipolar: bool) {
     ui.c.fill_circle(x, y, 9.5, cap);
     ui.c.stroke_circle(x, y, 9.5, 1.0, ring);
     if stroke > 0.02 {
+        let arc_ink = if !ui.t.style.neon_3036 && !ui.t.style.graphite && !ui.t.style.vintage_2005 && !ui.t.style.fl_aero {
+            ui.t.main()
+        } else { ui.t.accent };
         ui.c.arc(
             x,
             y,
@@ -996,7 +1004,7 @@ fn dial(ui: &mut Ui, s: &State, x: f32, y: f32, id: KnobId, bipolar: bool) {
             start + origin.min(value) * sweep,
             stroke,
             1.8,
-            ui.t.accent,
+            arc_ink,
         );
     }
     ui.c.line(

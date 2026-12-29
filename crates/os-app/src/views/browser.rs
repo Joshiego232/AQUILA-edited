@@ -1136,7 +1136,7 @@ pub fn paint(ui: &mut Ui, s: &State, r: Rect) {
     let ih = info_h(&rows,s);
     let list = Rect::span(bx + 13.0, bx + bw - 1.0, top, r.bottom() - footer_h(s) - ih);
     if !glass_dock {
-    ui.c.fill_rect(Rect::new(bx, top, 13.0, list.h), if super::lemon(ui) { t.browser_list } else { t.browser_tabs.shade(0.02) });
+    ui.c.fill_rect(Rect::new(bx, top, 13.0, list.h), if super::lemon(ui) || (library && !s.browser_library.open && library::content_inset(s) == 0.0) { t.browser_list } else { t.browser_tabs.shade(0.02) });
     if s.fl_aero {
         ui.c.push_clip(list);
         crate::wallpaper::aero(ui);

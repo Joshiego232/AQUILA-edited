@@ -379,6 +379,30 @@ fn wrap(mut layout: crate::toolbar::Layout, width: f32, actions: f32, spacing: S
         }
         rows.push(row);
     }
+    // Keep small trailing action icons on row 0 whenever room remains, and anchor CPU/Memory
+    // cleanly at the right edge of a wrapped second row instead of leaving the right half blank.
+    if rows.len() == 2 {
+        let mut used0: f32 = rows[0].iter().map(|&p| slot(p)).sum();
+        let avail0 = width - actions;
+        let r1 = std::mem::take(&mut rows[1]);
+        let mut keep1 = Vec::with_capacity(r1.len());
+        for panel in r1 {
+            let w = slot(panel);
+            if matches!(panel, Panel::Ai | Panel::Update | Panel::Feedback) && used0 + w <= avail0 {
+                rows[0].push(panel);
+                used0 += w;
+            } else {
+                keep1.push(panel);
+            }
+        }
+        rows[1] = keep1;
+        if let Some(cpu_pos) = rows[1].iter().position(|&p| p == Panel::Cpu)
+            && !rows[1].contains(&Panel::Flex)
+        {
+            rows[1].insert(cpu_pos, Panel::Flex);
+        }
+        rows.retain(|r| !r.is_empty());
+    }
     layout.rows = rows;
     layout
 }
@@ -395,7 +419,7 @@ fn compact_scope(s: &State) -> bool {
 
 pub(super) fn placements(s: &State, width: f32) -> Vec<Placed> {
     let available=(width-s.toolbar_actions.width(s.vintage_2005)).max(0.);
-    let mut placed=place(display_layout(s),available,s.bar.editing,spacing(s));
+    let mut placed=place(display_layout(s),available,s.bar.editing,s.bar.spacing);
     if compact_scope(s) {
         let mut shift=0.;
         for p in placed.iter_mut().filter(|p| p.row==0) {
@@ -1247,10 +1271,13 @@ fn transport(ui: &mut Ui, c: &Ctx) {
             ui.c.fill_rrect(r.inset(1.5), 3.0, t.pill);
         } else if active {
             ui.c.push_clip(r);
-            ui.c.fill_rrect(capsule.inset(1.0), 14.0, t.pill);
+            ui.c.fill_rrect(capsule.inset(1.0), 14.0, t.main());
             ui.c.pop_clip();
         }
-        ui.c.text_center(mode_font, r, if active { t.pill_text } else { t.text_dim }, label);
+        let mode_ink = if active && !t.style.vintage_2005 && !s.fl_aero && !s.graphite && !lemon {
+            os_theme::design::ink_on(t.main())
+        } else if active { t.pill_text } else { t.text_dim };
+        ui.c.text_center(mode_font, r, mode_ink, label);
     }
     // Lit while playing, with a pause glyph (Play pauses); unlit with the play glyph when paused.
     let play_on = f.playing && !f.paused;
@@ -1281,14 +1308,14 @@ fn transport(ui: &mut Ui, c: &Ctx) {
         } else if on || hov {
             ui.c.push_clip(r);
             if on {
-                ui.c.fill_rect_gradient(capsule.inset(1.0), t.on_top, t.on_bottom, 14.0);
+                ui.c.fill_rrect(capsule.inset(1.0), 14.0, t.main());
             } else {
                 ui.c.fill_rrect(capsule.inset(1.0), 14.0, t.button_hi.with_alpha(110));
             }
             ui.c.pop_clip();
         }
         let g = r.inset(if s.fl_aero { 6. } else { 8. });
-        let c = if s.fl_aero { t.text } else if on { t.on_glyph } else { t.glyph };
+        let c = if s.fl_aero { t.text } else if on && !t.style.vintage_2005 && !s.graphite && !lemon { os_theme::design::ink_on(t.main()) } else if on { t.on_glyph } else { t.glyph };
         if icon == Icon::Play && s.rec.waiting {
             // Waiting for input (spec: ui/recording.md §3): three dots.
             for k in [-1.0, 0.0, 1.0] {
@@ -2430,6 +2457,14 @@ fn window_buttons(ui: &mut Ui, c: &Ctx, which: Range<usize>) -> bool {
                 studio_tile(ui, r.inset(1.0), if on { ui.t.pill } else if hov { ui.t.button_hi } else { ui.t.toolbar.mix(ui.t.button, 0.45) });
             }
             if on { ui.t.pill_text } else { ui.t.glyph }
+        } else if !c.s.vintage_2005 && !c.s.graphite && !c.s.neon_3036 && !c.s.fl_aero {
+            if on {
+                ui.c.fill_rrect(r.inset(1.5), 3.0, ui.t.main());
+                os_theme::design::ink_on(ui.t.main())
+            } else {
+                if hov { ui.c.fill_rrect(r.inset(1.5), 3.0, ui.t.button_hi); }
+                ui.t.glyph
+            }
         } else {
             super::tool_face(ui, r, if on { super::Look::On } else if hov { super::Look::Hot } else { super::Look::Off })
         };

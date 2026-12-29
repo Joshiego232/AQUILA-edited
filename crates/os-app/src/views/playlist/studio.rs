@@ -483,4 +483,108 @@ mod tests {
             save(&c, &format!("a2-studio-rack-{tag}"));
         }
     }
+
+    #[test]
+    fn b4_scale_matrix_shots() {
+        let Ok(dir) = std::env::var("AQUILA_SHOTS") else { return };
+        std::fs::create_dir_all(&dir).unwrap();
+        let save = |c: &Canvas, name: &str| {
+            c.pixmap.save_png(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
+        };
+        for (design, dname) in [(os_theme::Design::Lemon, "studio"), (os_theme::Design::Citrus, "console")] {
+            for scale in [1.0_f32, 1.2, 1.5, 2.0] {
+                let sname = (scale * 100.0).round() as u32;
+                for (w, h, size_name) in [(1440.0_f32, 900.0_f32, "wide"), (1024.0_f32, 640.0_f32, "narrow")] {
+                    let mut app = App::new(None);
+                    app.set_design(design, false);
+                    app.state.startup_layout_pending = false;
+                    app.state.show_browser = true;
+                    app.state.ui_scale = scale;
+                    app.plugins = crate::plugins::Plugins::builtins();
+                    let index = app.state.session.plugins.available.iter().position(|p| p.desc.name == crate::plugins::LEMON_SAMPLER).unwrap();
+                    crate::playlist_tracks::insert(&mut app, index, 0);
+                    app.state.session.pending_open = None;
+                    let pw = (w * scale).round() as u32;
+                    let ph = (h * scale).round() as u32;
+                    let mut c = Canvas::new(pw, ph, scale).unwrap();
+                    if !app.state.shown(Win::Mixer) { app.act(Action::ToggleWin(Win::Mixer)); }
+                    app.paint(&mut c, None);
+                    save(&c, &format!("{dname}-{size_name}-s{sname}-main"));
+
+                    // Full shots at 100% and 200% (plus 120% wide) for every main editor window.
+                    if sname == 100 || sname == 200 || (sname == 120 && size_name == "wide") {
+                        app.act(Action::ToggleWin(Win::PianoRoll));
+                        app.state.raise(Win::PianoRoll);
+                        app.paint(&mut c, None);
+                        save(&c, &format!("{dname}-{size_name}-s{sname}-piano"));
+
+                        if !app.state.shown(Win::ChannelRack) { app.act(Action::ToggleWin(Win::ChannelRack)); }
+                        app.state.raise(Win::ChannelRack);
+                        app.paint(&mut c, None);
+                        save(&c, &format!("{dname}-{size_name}-s{sname}-rack"));
+                    }
+                }
+            }
+        }
+        // Re-shoot the short docked Studio Mixer at h=283, scale=120% (B3 visual check).
+        let mut app = App::new(None);
+        app.set_design(os_theme::Design::Lemon, false);
+        app.state.startup_layout_pending = false;
+        app.state.ui_scale = 1.2;
+        if !app.state.shown(Win::Mixer) { app.act(Action::ToggleWin(Win::Mixer)); }
+        app.state.native_view = Some(Win::Mixer);
+        let mut cm = Canvas::new((1100.0 * 1.2) as u32, (283.0 * 1.2) as u32, 1.2).unwrap();
+        app.paint(&mut cm, None);
+        save(&cm, "b3-mixer-h283-s120");
+    }
+
+    #[test]
+    fn b5_console_layout_round_two() {
+        let mut app = App::new(None);
+        app.set_design(os_theme::Design::Citrus, false);
+        app.state.startup_layout_pending = false;
+        app.state.show_browser = true;
+        app.state.browser_tab = 0;
+        app.state.browser_library.open = false;
+        app.state.ui_scale = 1.0;
+        let mut c = Canvas::new(1440, 900, 1.0).unwrap();
+        if !app.state.shown(Win::Playlist) { app.act(Action::ToggleWin(Win::Playlist)); }
+        app.state.raise(Win::Playlist);
+        app.paint(&mut c, None);
+
+        // 1. Wide Console toolbar moves small trailing icons into row 0 and balances row 1 with Flex (no empty half row).
+        let dl = crate::views::toolbar::display_layout(&app.state);
+        assert!(dl.rows.first().is_some_and(|r| r.contains(&crate::toolbar::Panel::Update) && r.contains(&crate::toolbar::Panel::Feedback)),
+            "Console toolbar should move trailing icons onto row 0 when room exists: {:?}", dl.rows);
+        if dl.rows.len() == 2 {
+            assert!(dl.rows[1].contains(&crate::toolbar::Panel::Flex), "wrapped Console row 1 should anchor CPU/Memory right with Flex: {:?}", dl.rows[1]);
+        }
+
+        // 2. Closed browser library drawer leaves no dark 12 px strip over browser content (sample empty area near bottom).
+        let edge = app.hits.iter().find(|h| h.action == Action::BrowserLibrary(crate::views::browser::library::Control::Edge)).expect("edge hover hit still exists").rect;
+        let p_edge = c.pixmap.pixel((edge.x + 8.0) as u32, (edge.bottom() - 40.0) as u32).unwrap();
+        let p_body = c.pixmap.pixel((edge.right() + 8.0) as u32, (edge.bottom() - 40.0) as u32).unwrap();
+        assert_eq!(p_edge, p_body, "closed library edge should not paint a dark 12 px strip over the browser: {p_edge:?} vs {p_body:?}");
+
+        // 3. Console Playlist track headers are wide enough not to cut off short track names (when playlist_tracks is off).
+        let old_pt = crate::workspace_visibility::shown(crate::playlist_tracks::VISIBILITY);
+        if old_pt { crate::workspace_visibility::toggle(crate::playlist_tracks::VISIBILITY); }
+        app.paint(&mut c, None);
+        let head = app.hits.iter().rev().find(|h| h.action == Action::PlHeader(0)).expect("header 0").rect;
+        if old_pt { crate::workspace_visibility::toggle(crate::playlist_tracks::VISIBILITY); }
+        assert!(head.w >= 128.0, "Console Playlist header width should be >= 128 px, got {}", head.w);
+
+        // 4. Channel Rack opens clear of the Playlist headers and lower-middle arrangement.
+        assert!(crate::arrange::RACK_POS.0 >= 400.0 && crate::arrange::RACK_POS.1 <= 140.0,
+            "RACK_POS {:?} overlaps headers/center", crate::arrange::RACK_POS);
+
+        // 5. Console Channel Rack "G" button uses the same blue "on" accent as the Mixer (not green).
+        if !app.state.shown(Win::ChannelRack) { app.act(Action::ToggleWin(Win::ChannelRack)); }
+        app.state.raise(Win::ChannelRack);
+        app.state.session.project.get_mut().channels[0].misc.main_pitch = true;
+        app.paint(&mut c, None);
+        let gbtn = app.hits.iter().rev().find(|h| h.action == Action::RackPitchFollow(0)).expect("G button").rect;
+        let gp = c.pixmap.pixel((gbtn.x + 2.0) as u32, (gbtn.y + 2.0) as u32).unwrap();
+        assert!(gp.blue() > gp.green(), "Console G button should use blue main accent instead of green: {gp:?}");
+    }
 }

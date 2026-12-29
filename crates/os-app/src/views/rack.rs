@@ -682,8 +682,9 @@ pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) {
             os_ui::kit::bordered(ui.c, follow, 0.0, t.window_border, t.sunken);
             ui.c.text_center(Font::new(10), follow, if ch.misc.main_pitch { t.accent } else { t.text_dim }, "G");
         } else {
-            ui.c.fill_rrect(follow, 3.0, if ch.misc.main_pitch { t.accent } else { t.button_hi });
-            ui.c.text_center(Font::new(10), follow, if ch.misc.main_pitch { Color::rgb(0x000000) } else { Color::rgb(0xffffff) }, "G");
+            let on = ch.misc.main_pitch;
+            ui.c.fill_rrect(follow, 3.0, if on { t.main() } else { t.button_hi });
+            ui.c.text_center(Font::new(10), follow, if on { os_theme::design::ink_on(t.main()) } else { Color::rgb(0xffffff) }, "G");
         }
         if hov {ui.c.stroke_rrect(follow,3.,1.5,t.glyph);}
         }
@@ -978,8 +979,8 @@ fn title_bar(ui: &mut Ui, s: &State, win: Rect, c: Cols, f: &FrameInfo) {
     let follow=Rect::new(x+128.,y+5.,16.,20.);
     let all=crate::rack_controls::all_follow(s);
     let hov=ui.hit(follow,Action::RackPitchFollow(usize::MAX),"Global Pitch Follow for all channels: preserve current pitch");
-    ui.c.fill_rrect(follow,3.,if all {t.accent}else{t.button_hi});
-    ui.c.text_center(Font::new(10),follow,if all {Color::rgb(0)}else{Color::rgb(0xffffff)},"G");
+    ui.c.fill_rrect(follow,3.,if all {t.main()}else{t.button_hi});
+    ui.c.text_center(Font::new(10),follow,if all {os_theme::design::ink_on(t.main())}else{Color::rgb(0xffffff)},"G");
     if hov {ui.c.stroke_rrect(follow,3.,1.5,t.glyph);}
     let combo = Rect::span(x + 147.0, x + c.name_x + c.name_w, y + 4.0, y + 27.0);
     let chov = ui.hit(combo, Action::RackFilter, "Channel display filter (PgUp/PgDn)");

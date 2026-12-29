@@ -2660,6 +2660,8 @@ fn routing_ink(ui: &Ui, s: &State) -> Color {
     // Use the reference wiring color with the stock palette; retain customized accent colors.
     if hardware_finish(ui, s) && ui.t.accent == Color::rgb(0xa8e44a) {
         Color::rgb(0x219ede)
+    } else if !s.studio && !ui.t.style.neon_3036 && !ui.t.style.vintage_2005 && !ui.t.style.graphite {
+        ui.t.main()
     } else {
         ui.t.accent
     }
@@ -4440,8 +4442,12 @@ fn headphones_controls(ui:&mut Ui,s:&State,r:Rect,compact:bool){
 fn master_assistant_controls(ui:&mut Ui,s:&State,r:Rect,compact:bool) {
     let language=crate::prefs::language::Language::current();
     let on=crate::master_assistant::enabled(s);
-    let title=if compact && !ui.c.graphite { language.text("Master").to_uppercase() } else { language.text("MASTER ASSIST").to_owned() };
-    ui.c.text_center(console_font(ui,s,if compact {7}else{8}).bold(),Rect::new(r.x,r.y,r.w,11.),ui.t.text,&title);
+    let font = console_font(ui, s, if compact { 7 } else { 8 }).bold();
+    let full = language.text("MASTER ASSIST").to_owned();
+    let title = if (compact || ui.c.text_width(font, &full) > r.w - 2.0) && !ui.c.graphite {
+        language.text("Master").to_uppercase()
+    } else { full };
+    ui.c.text_center(font, Rect::new(r.x, r.y, r.w, 11.), ui.t.text, &title);
     let clean = ui.c.graphite && !compact;
     let power = Rect::new(r.x, r.y+14., if clean { (r.w-3.)/2. } else if compact {14.} else {23.}, if clean {18.} else {23.});
     let open=Rect::new(power.right()+3.,power.y,r.right()-power.right()-3.,power.h);
