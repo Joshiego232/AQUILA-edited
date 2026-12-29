@@ -3515,6 +3515,16 @@ impl Kind {
     }
 }
 
+static LOW_LATENCY_MONITORING: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn low_latency_monitoring() -> bool {
+    LOW_LATENCY_MONITORING.load(Ordering::Relaxed)
+}
+
+pub(crate) fn set_low_latency_monitoring(on: bool) {
+    LOW_LATENCY_MONITORING.store(on, Ordering::Relaxed);
+}
+
 struct DeviceInput { shared: Arc<Shared>, ctl: Arc<Ctl>, kind: Kind, owner: u64, prime_remaining: usize }
 impl os_engine::engine::MixerInput for DeviceInput {
     fn idle(&self) -> bool {
@@ -3527,6 +3537,11 @@ impl os_engine::engine::MixerInput for DeviceInput {
         }
     }
     fn monitor_external(&self,track:usize)->bool {crate::input_monitor::audible(track)}
+    fn live(&self, track: usize) -> bool {
+        self.kind.owns_input(&self.shared, &self.ctl)
+            && low_latency_monitoring()
+            && crate::input_monitor::live(track)
+    }
     fn recording_point(&self,track:usize)->Option<os_model::RecordingPoint> {
         if self.kind!=Kind::Song || self.ctl.paused.load(Ordering::Relaxed) || self.ctl.held.load(Ordering::Relaxed) {None}else{crate::recording_pickup::point(track)}
     }
@@ -6289,6 +6304,69 @@ pub(crate) mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn device_input_live_follows_switch_ownership_and_active_audible_monitor() {
+        use os_engine::engine::MixerInput;
+        let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                crate::input_monitor::stop_all();
+                set_low_latency_monitoring(true);
+            }
+        }
+        let _reset = Reset;
+        crate::input_monitor::stop_all();
+        set_low_latency_monitoring(true);
+
+        let shared = Arc::new(Shared::default());
+        let ctl = Arc::new(Ctl {
+            consumed: AtomicU64::new(0),
+            paused: AtomicBool::new(false),
+            held: AtomicBool::new(false),
+            report: AtomicBool::new(true),
+        });
+        let song = DeviceInput { shared: shared.clone(), ctl: ctl.clone(), kind: Kind::Song, owner: 1, prime_remaining: 0 };
+        let live_stream = DeviceInput { shared: shared.clone(), ctl: ctl.clone(), kind: Kind::Live, owner: 2, prime_remaining: 0 };
+
+        // No monitor anywhere: audible() is true for unmonitored tracks, live() must be false.
+        assert!(crate::input_monitor::audible(1));
+        assert!(!crate::input_monitor::live(1));
+        assert!(!live_stream.live(1));
+
+        let input = crate::capture::Input { device: "Synthetic".into(), asio: true, first: 0, stereo: false };
+        crate::input_monitor::monitor().start(1, &input);
+        assert!(crate::input_monitor::live(1));
+        assert!(!crate::input_monitor::live(2));
+        assert!(live_stream.live(1));
+        assert!(!live_stream.live(2));
+        assert!(!song.live(1), "stopped Song stream does not own input");
+
+        // While playing, only Song owns input.
+        shared.state.store(PLAYING, Ordering::Release);
+        assert!(song.live(1));
+        assert!(!live_stream.live(1));
+
+        // Muted monitoring is not heard live.
+        crate::input_monitor::monitor().audible.store(false, Ordering::Relaxed);
+        assert!(!crate::input_monitor::live(1));
+        assert!(!song.live(1));
+
+        // Switch off disables live bypass even when monitored and audible.
+        crate::input_monitor::monitor().audible.store(true, Ordering::Relaxed);
+        set_low_latency_monitoring(false);
+        assert!(crate::input_monitor::live(1));
+        assert!(!song.live(1));
+
+        // Extra monitor on track 2.
+        set_low_latency_monitoring(true);
+        let extra = crate::input_monitor::EXTRA_MONITORS[0].get_or_init(crate::input_monitor::Monitor::new);
+        extra.start(2, &crate::capture::Input { first: 1, ..input });
+        assert!(song.live(1));
+        assert!(song.live(2));
+        assert!(!song.live(3));
     }
 
     #[test]

@@ -277,6 +277,12 @@ pub fn audible(track:usize)->bool {
     std::iter::once(monitor()).chain(extra_monitors())
         .find(|m|m.on() && m.track.load(Ordering::Relaxed) as usize==track).is_none_or(|m|m.audible.load(Ordering::Relaxed))
 }
+/// Whether `track` has an external input monitored and heard right now.
+pub fn live(track: usize) -> bool {
+    std::iter::once(monitor()).chain(extra_monitors())
+        .find(|m| m.on() && m.track.load(Ordering::Relaxed) as usize == track)
+        .is_some_and(|m| m.audible.load(Ordering::Relaxed))
+}
 /// Adds every monitored input to its track's bus. `prime_remaining` counts down the frames reader `owner` still renders
 /// before its first one plays (0 for one that plays already).
 pub fn render_all(rate: u32, tracks: &mut [Vec<f32>], owner: u64, prime_remaining: &mut usize) {
