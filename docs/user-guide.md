@@ -1074,9 +1074,10 @@ Related: Make a clip independent | Edit audio timing with warp markers | Tune vo
 
 ### Set an audio clip's own gain, pitch, pan and fades
 Keywords: audio clip settings properties inspector double click gain pitch fine tune pan fade in fade out mute reverse region ML Sampler
-In the Studio skin, double-click an audio clip. Its own settings open in the inspector, under its name. Drag a bar sideways to change it, hold Shift to be precise, and double-click it to put it back. **Mute** and **Reverse** are below the bars. With several audio clips selected they all change together, and one Undo takes a drag back. Click the clip's name in the inspector to fold the settings away or to show them again.
-They belong to the clip: other clips of the same file keep theirs, and the file stays as it is.
-Hold Alt and double-click, or choose **Audio processing > Show channel settings** in the clip's menu, to open the channel that plays it, such as ML Sampler. Settings > Input > Manage shortcuts changes which double-click opens what. In a skin without the inspector a double-click opens the channel.
+Double-click an audio clip to open the channel that plays it, such as ML Sampler (mixer track, level, pan, Boost, Normalize, Reverse, fades, Trim, crossfade, stretch and pitch). These settings belong to the channel, so they affect every clip using the same file; use **Make unique** first if you want a separate copy.
+In the Studio skin, hold Alt and double-click an audio clip to open that clip's own settings in the inspector, under its name. Drag a bar sideways to change it, hold Shift to be precise, and double-click it to put it back. **Mute** and **Reverse** are below the bars. With several audio clips selected they all change together, and one Undo takes a drag back. Click the clip's name in the inspector to fold the settings away or to show them again.
+Those inspector settings belong to the clip alone: other clips of the same file keep theirs, and the file stays as it is.
+You can also choose **Audio processing > Show channel settings** in the clip's menu. **Settings > General > Input > Manage shortcuts** changes which double-click opens what. In a skin without the inspector, either double-click opens the channel.
 
 Related: Make a clip independent | Add effects to a single audio clip | Import, trim and fade audio
 

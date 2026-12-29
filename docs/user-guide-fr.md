@@ -1208,9 +1208,10 @@ Related: Make a clip independent | Edit audio timing with warp markers | Tune vo
 ### Régler le gain, la hauteur, le panoramique et les fondus d'un clip audio
 <!-- article-id: Set an audio clip's own gain, pitch, pan and fades -->
 Keywords: audio clip settings properties inspector double click gain pitch fine tune pan fade in fade out mute reverse region ML Sampler
-Dans l'apparence Studio, double-cliquez sur un clip audio. Ses propres réglages s'ouvrent dans l'inspecteur, sous son nom. Faites glisser une barre sur le côté pour la changer, maintenez Maj pour plus de précision, et double-cliquez dessus pour la remettre. **Mute** et **Reverse** sont sous les barres. Si plusieurs clips audio sont sélectionnés, ils changent tous ensemble, et une seule annulation défait un glissement. Cliquez sur le nom du clip dans l'inspecteur pour replier les réglages ou les montrer à nouveau.
-Ils appartiennent au clip : les autres clips du même fichier gardent les leurs, et le fichier reste tel quel.
-Maintenez Alt et double-cliquez, ou choisissez **Audio processing > Show channel settings** dans le menu du clip, pour ouvrir le canal qui le joue, comme ML Sampler. Settings > Input > Manage shortcuts change ce que chaque double-clic ouvre. Dans une apparence sans inspecteur, un double-clic ouvre le canal.
+Double-cliquez sur un clip audio pour ouvrir le canal qui le joue, comme ML Sampler (piste du mixeur, niveau, panoramique, Boost, Normalize, Reverse, fondus, Trim, crossfade, étirement et hauteur). Ces réglages appartiennent au canal et touchent donc tous les clips utilisant le même fichier ; utilisez d'abord **Make unique** si vous voulez une copie séparée.
+Dans l'apparence Studio, maintenez Alt et double-cliquez sur un clip audio pour ouvrir ses propres réglages dans l'inspecteur, sous son nom. Faites glisser une barre sur le côté pour la changer, maintenez Maj pour plus de précision, et double-cliquez dessus pour la remettre. **Mute** et **Reverse** sont sous les barres. Si plusieurs clips audio sont sélectionnés, ils changent tous ensemble, et une seule annulation défait un glissement. Cliquez sur le nom du clip dans l'inspecteur pour replier les réglages ou les montrer à nouveau.
+Ces réglages de l'inspecteur appartiennent au clip seul : les autres clips du même fichier gardent les leurs, et le fichier reste tel quel.
+Vous pouvez aussi choisir **Audio processing > Show channel settings** dans le menu du clip. **Settings > General > Input > Manage shortcuts** change ce que chaque double-clic ouvre. Dans une apparence sans inspecteur, un double-clic ouvre le canal.
 
 Related: Make a clip independent | Add effects to a single audio clip | Import, trim and fade audio
 

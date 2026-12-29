@@ -45986,17 +45986,17 @@ app.state.cables.borrow_mut().animate(false);
             app.alt = false;
             app.state.session.pending_open.take()
         };
-        // The defaults: no modifier is Show clip properties, Alt Show channel settings. The inspector has the clip's
+        // The defaults: no modifier is Show channel settings, Alt Show clip properties. The inspector has the clip's
         // properties; in a skin without one it is the channel all the same.
-        assert_eq!((crate::prefs::choice(&CLIP_PROPERTIES), crate::prefs::choice(&CLIP_CHANNEL)), ("(none)", "Alt"));
+        assert_eq!((crate::prefs::choice(&CLIP_PROPERTIES), crate::prefs::choice(&CLIP_CHANNEL)), ("Alt", "(none)"));
         assert_eq!(double(&mut app, &mut c, false), Some(row));
         assert_eq!(double(&mut app, &mut c, true), Some(row));
         let mut f = Form::applied();
-        // Show channel settings "(disabled)": no double-click opens it.
+        // Show channel settings "(disabled)": neither plain double-click nor the non-inspector fallback opens it.
         f.pick(8, 0);
         f.apply();
+        assert_eq!(double(&mut app, &mut c, false), None, "(disabled) never fires");
         assert_eq!(double(&mut app, &mut c, true), None, "(disabled) never fires");
-        assert_eq!(double(&mut app, &mut c, false), None);
         let _ = std::fs::remove_file(&wav);
     }
 

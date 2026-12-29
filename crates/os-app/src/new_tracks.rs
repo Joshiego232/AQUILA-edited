@@ -925,9 +925,9 @@ mod tests {
             app.alt = false;
             app.paint(c, None);
         };
-        double(&mut app, &mut c, true);
-        assert!(app.state.pending_open.take().is_some() && of(&app, Action::ClipMuted).is_none());
         double(&mut app, &mut c, false);
+        assert!(app.state.pending_open.take().is_some() && of(&app, Action::ClipMuted).is_none());
+        double(&mut app, &mut c, true);
         assert!(app.state.pending_open.is_none() && crate::inspector::shown(&app.state));
         for setting in Setting::ALL { assert!(of(&app, Action::ClipSetting(setting)).is_some(), "{setting:?}"); }
         let now = |app: &App| pl::clips(&app.state)[clip].clone();
