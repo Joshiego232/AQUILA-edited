@@ -74,7 +74,7 @@ fn silent_strip_keeps_delayed_sends_and_meter_release() {
     let mut track = MixTrack::unity();
     let mut zeros = [0.; 16];
     assert!(finish_mix_audio(&mut track, &mut zeros, 8, 48_000));
-    let mut route = Route { dest: 0, gain: 1., glide: os_dsp::glide::Glide::new(1.), pre: false, tap: os_dsp::glide::Glide::new(0.), pad: Default::default() };
+    let mut route = Route { dest: 0, gain: 1., glide: os_dsp::glide::Glide::new(1.), past: false, pre: false, tap: os_dsp::glide::Glide::new(0.), pad: Default::default() };
     route.pad.set_len(8);
     route.pad.run(&mut [0.5; 16]);
     track.routes.push(route);
@@ -95,7 +95,7 @@ fn silent_strip_keeps_delayed_sends_and_meter_release() {
 /// from one to the other nothing jumps.
 #[test]
 fn a_send_before_the_fader_does_not_follow_it() {
-    let route = |dest: usize, pre: bool| Route {
+    let route = |dest: usize, pre: bool| Route { past: false,
         dest, gain: 0.5, glide: os_dsp::glide::Glide::new(0.5), pre, tap: os_dsp::glide::Glide::new(f32::from(u8::from(pre))), pad: Default::default(),
     };
     let mut track = MixTrack::unity();

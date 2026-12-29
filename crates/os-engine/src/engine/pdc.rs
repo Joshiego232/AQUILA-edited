@@ -270,6 +270,9 @@ pub(super) struct Pdc {
     pub manual: bool,
 }
 
+/// The most that the effects of a track may hold back somebody who hears himself through them, in seconds.
+const LIVE_LATE: f64 = 0.003;
+
 impl Pdc {
     pub(super) fn sync_effect_transport(&mut self, tracks: &mut [MixTrack], song: &TransportInfo, rate: u32) {
         if self.max_effect_transport_delay == 0 {
@@ -390,7 +393,7 @@ impl Engine {
         let m = &self.tracks[t];
         let run = self.slots_run(t);
         m.effects.iter()
-            .filter(|f| f.on && (f.slot == 10 || Some(f.slot) == m.strip_slot || run))
+            .filter(|f| f.runs() && (f.slot == 10 || Some(f.slot) == m.strip_slot || run))
             .fold(0, |mask, f| mask | (1u64 << f.slot))
     }
 
@@ -438,14 +441,56 @@ impl Engine {
         }
     }
 
+    /// Tells the tracks whose input is heard live, and lets those of their effects rest that would make it late: the latest
+    /// first, until the others stay within `LIVE_LATE`.
+    fn set_live(&mut self) {
+        let most = (f64::from(self.rate) * LIVE_LATE) as u64;
+        for t in 0..self.tracks.len() {
+            let live = t != 0 && !self.exporting && self.mixer_input.as_ref().is_some_and(|input| input.live(t));
+            let run = self.slots_run(t);
+            let track = &mut self.tracks[t];
+            track.live = live;
+            for fx in &mut track.effects { fx.aside = false; }
+            if !live { continue; }
+            loop {
+                let working = |fx: &super::FxSlot| fx.runs() && (fx.slot == 10 || Some(fx.slot) == track.strip_slot || run);
+                if track.effects.iter().filter(|fx| working(fx)).map(|fx| u64::from(fx.delay)).sum::<u64>() <= most { break; }
+                let Some(latest) = (0..track.effects.len()).filter(|k| working(&track.effects[*k])).max_by_key(|k| track.effects[*k].delay) else { break };
+                track.effects[latest].aside = true;
+            }
+        }
+    }
+
+    /// Per live track, its way to the master: which route, where to, and whether something late lies there. Then it goes past.
+    fn live_routes(&self, ins: &[TrackIn], l: &Lateness) -> Vec<Option<(usize, usize, bool)>> {
+        // The way to the master itself, else the loudest.
+        let main = |t: usize| {
+            let routes = &self.tracks[t].routes;
+            routes.iter().position(|r| r.dest == 0).or_else(|| (0..routes.len()).max_by(|a, b| routes[*a].gain.total_cmp(&routes[*b].gain)))
+                .map(|k| (k, routes[k].dest))
+        };
+        (0..self.tracks.len()).map(|t| {
+            let (k, dest) = main(t).filter(|_| self.tracks[t].live)?;
+            let (mut at, mut late) = (dest, false);
+            for _ in 0..self.tracks.len() {
+                late |= ins.get(at).is_some_and(|track| track.slots > 0);
+                if at == 0 { break; }
+                // Its own bus may wait for something else there.
+                match main(at) { Some((_, next)) => { late |= next < ins.len() && l.send_pad(at, next) > 0; at = next; } None => break }
+            }
+            Some((k, dest, late))
+        }).collect()
+    }
+
     /// Works out how late each place is and sets every pad to match (spec: "How late each place is", "Pads"); a pad
     /// whose length changes starts empty. On a pass's first tick also the head of the stream to skip.
     pub(super) fn plan_delays(&mut self) {
         let n = self.tracks.len();
+        self.set_live();
         let mut ins: Vec<TrackIn> = (0..n)
             .map(|t| {
                 let m = &self.tracks[t];
-                let slots = if self.pdc.manual { 0 } else { m.effects.iter().filter(|f| f.on && (f.slot == 10 || Some(f.slot)==m.strip_slot || self.slots_run(t))).map(|f| u64::from(f.delay)).sum::<u64>() };
+                let slots = if self.pdc.manual { 0 } else { m.effects.iter().filter(|f| f.runs() && (f.slot == 10 || Some(f.slot)==m.strip_slot || self.slots_run(t))).map(|f| u64::from(f.delay)).sum::<u64>() };
                 TrackIn { out: m.latency.0, inp: m.latency.1, sends: m.routes.iter().map(|r| r.dest).collect(), chan: 0, slots: slots + u64::from(m.console_latency()) + if m.custom_strip && !m.strip_bypassed {m.tune.as_ref().map_or(0,|t|u64::from(t.latency()))}else{0} }
             })
             .collect();
@@ -464,6 +509,13 @@ impl Engine {
             }
         }
         let l = lateness(&ins, &self.order, self.rate);
+        let past = self.live_routes(&ins, &l);
+        // What a track with a live input plays from the song waits for the master before it goes in, as its input does not.
+        let wait: Vec<usize> = (0..n).map(|t| match past[t] {
+            None => 0,
+            Some((_, dest, true)) if dest < n => l.direct_pad(t),
+            Some((_, dest, _)) => l.send_pad(t, dest),
+        }).collect();
         let runs: Vec<bool> = (0..n).map(|t| self.slots_run(t) && !self.pdc.manual).collect();
         let active_slots: Vec<_> = (0..n).map(|t| self.active_slots(t)).collect();
         // An explicit chain bypass switches the wet path at this exact frame.
@@ -481,10 +533,12 @@ impl Engine {
         self.pdc.slot_late = vec![[0; 64]; n];
         for (t, m) in self.tracks.iter_mut().enumerate() {
             // What the engine plays into the track itself (sampler voices, the metronome) reports no delay.
-            configure(&mut m.pad, l.channel_pad(t, 0));
-            configure(&mut m.input_pad, l.channel_pad(t, 0));
-            for r in &mut m.routes {
-                configure(&mut r.pad, l.send_pad(t, r.dest));
+            configure(&mut m.pad, l.channel_pad(t, 0) + wait[t]);
+            configure(&mut m.input_pad, if m.live { 0 } else { l.channel_pad(t, 0) });
+            for (k, r) in m.routes.iter_mut().enumerate() {
+                let own = past[t].filter(|(at, ..)| *at == k);
+                r.past = own.is_some_and(|(.., past)| past);
+                configure(&mut r.pad, if own.is_some() { 0 } else { l.send_pad(t, r.dest) + wait.get(r.dest).copied().unwrap_or(0) });
             }
             // Delay audio output: a direct device output waits to be as late as the master's (spec: flp/layouts.md
             // flag 0x4000, "delay the output by the total mixer latency").
@@ -501,7 +555,7 @@ impl Engine {
             for k in order {
                 self.pdc.slot_late[t][k] = late;
                 if k == 10 || Some(k)==m.strip_slot || runs[t] {
-                    late += m.effects.iter().filter(|f| f.slot == k && f.on).map(|f| i64::from(f.delay)).sum::<i64>();
+                    late += m.effects.iter().filter(|f| f.slot == k && f.runs()).map(|f| i64::from(f.delay)).sum::<i64>();
                 }
             }
         }
@@ -545,11 +599,11 @@ impl Engine {
         }
         for (c, ch) in self.channels.iter().enumerate() {
             let delay = if self.pdc.manual { 0 } else { self.pdc.chan_delay.get(c).copied().unwrap_or(0) };
-            let len = if compensate && ch.instrument.0.is_some() { l.channel_pad(ch.insert, delay) } else { 0 };
+            let len = if compensate && ch.instrument.0.is_some() { l.channel_pad(ch.insert, delay) + wait.get(ch.insert).copied().unwrap_or(0) } else { 0 };
             if let Some(p) = self.pdc.chan_pad.get_mut(c) {
                 configure(p, len);
             }
-            for (port,p) in self.pdc.aux_pad[c].iter_mut().enumerate() {let t=ch.insert+port+1;configure(p, if compensate && t<n {l.channel_pad(t,self.pdc.chan_delay[c])}else{0});}
+            for (port,p) in self.pdc.aux_pad[c].iter_mut().enumerate() {let t=ch.insert+port+1;configure(p, if compensate && t<n {l.channel_pad(t,self.pdc.chan_delay[c]) + wait[t]}else{0});}
         }
         self.pdc.reach = (0..n).map(|t| l.leaving[t].max(l.arriving[t]) + l.extra[t]).max().unwrap_or(0).max(0) as u64;
         if self.pdc.fresh {
@@ -1220,6 +1274,66 @@ mod tests {
             e.set_mixer_input(Box::new(Input(calls.clone())));
             for _ in 0..8 { e.next_device_block(0, 64).unwrap(); }
             assert_eq!(*calls.lock().unwrap(), [expected]);
+        }
+    }
+
+    /// Somebody sings into track 1 (`live`) while something late plays beside it, or lies on the master: a click of his.
+    fn sung(fx: Vec<(usize, usize, Late)>, live: bool, parallel: bool) -> usize {
+        struct Voice { at: i64, live: bool }
+        impl crate::engine::MixerInput for Voice {
+            // Rendered before anything is heard: he has not begun.
+            fn prime_latency(&mut self, frames: u64) { self.at -= frames as i64; }
+            fn live(&self, track: usize) -> bool { self.live && track == 1 }
+            fn render(&mut self, _: u32, tracks: &mut [Vec<f32>]) {
+                for f in tracks[1].chunks_exact_mut(2) { if self.at == 5_000 { f.fill(0.5); } self.at += 1; }
+            }
+        }
+        let mut p = project(&[], 4);
+        p.mixer[1].routes = vec![3];
+        let mut e = engine(&p, fx, false);
+        e.set_processing_threads(false, parallel);
+        e.set_worker_limit(if parallel { 4 } else { 1 });
+        e.clear_schedule();
+        e.set_awake(true);
+        e.set_mixer_input(Box::new(Voice { at: 0, live }));
+        let mut out = Vec::new();
+        while out.len() < 2 * 12_000 { out.extend_from_slice(e.next_tick().unwrap().0); }
+        out.chunks_exact(2).position(|f| f[0].abs() > 0.2).expect("the click is heard").checked_sub(5_000).expect("not before it was sung")
+    }
+
+    /// Where a clip of the song on that same track begins, which nobody sings over.
+    fn played(fx: Vec<(usize, usize, Late)>, live: bool, parallel: bool) -> usize {
+        struct Silent(bool);
+        impl crate::engine::MixerInput for Silent {
+            fn live(&self, track: usize) -> bool { self.0 && track == 1 }
+            fn render(&mut self, _: u32, _: &mut [Vec<f32>]) {}
+        }
+        let mut p = project(&[1], 4);
+        p.mixer[1].routes = vec![3];
+        let mut e = engine(&p, fx, false);
+        e.set_processing_threads(false, parallel);
+        e.set_worker_limit(if parallel { 4 } else { 1 });
+        e.set_mixer_input(Box::new(Silent(live)));
+        let mut out = Vec::new();
+        while out.len() < 2 * 6_000 { out.extend_from_slice(e.next_tick().unwrap().0); }
+        out.chunks_exact(2).position(|f| f[0].abs() > 0.02).expect("the clip is heard")
+    }
+
+    #[test]
+    fn a_live_voice_waits_for_nothing_in_the_song() {
+        for parallel in [false, true] {
+            // Late beside it, on its bus, and on the master.
+            for at in [2usize, 3, 0] {
+                let late = |live| sung(vec![(at, 0, Late::new(1_500))], live, parallel);
+                assert_eq!((late(false), late(true)), (1_500, 0), "late on track {at}, parallel {parallel}");
+            }
+            // What the song plays on the same track stays in time with the rest.
+            for at in [2usize, 3, 0] {
+                let clip = |live| played(vec![(at, 0, Late::new(1_500))], live, parallel);
+                assert_eq!(clip(true), clip(false), "late on track {at}, parallel {parallel}");
+            }
+            // Its own effects: what is late rests, what is quick works (3 ms are 144 frames).
+            assert_eq!(sung(vec![(1, 0, Late::new(100)), (1, 1, Late::new(900))], true, parallel), 100);
         }
     }
 

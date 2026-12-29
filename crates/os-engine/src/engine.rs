@@ -1072,6 +1072,10 @@ struct MixTrack {
     pad: pdc::Pad,
     /// Independent live-input delay preserves monitoring during song fades and pauses.
     input_pad: pdc::Pad,
+    /// Its input is heard live (`MixerInput::live`): it waits for nothing in the song.
+    live: bool,
+    /// Where something late lies on its way to the master, it goes past that: this is what it plays beside the master.
+    past: Vec<f32>,
     /// The device input the track hears (-1: none, or not monitored) and the output pair it plays on directly (-1:
     /// none), numbered as stored (spec: audio/track-io.md §2.1, §2.2).
     input: i32,
@@ -1141,6 +1145,8 @@ struct Route {
     tap: Glide,
     /// Delay compensation: the send, after its level, waits here for the latest path into `dest`.
     pad: pdc::Pad,
+    /// A live input takes this one past its destination (`MixTrack::past`).
+    past: bool,
 }
 
 impl Route {
@@ -1169,6 +1175,8 @@ struct FxSlot {
     /// The delay the effect last reported (read after it processes), and the pad its dry part waits in for it (spec:
     /// audio/delay-compensation.md "A slot's dry part").
     delay: u32,
+    /// It would make somebody who hears himself through it late: it rests until he is done.
+    aside: bool,
     dry_pad: pdc::Pad,
     transport_delay: u64,
     input_transport: Option<TransportInfo>,
@@ -1185,6 +1193,9 @@ struct FxSlot {
 }
 
 impl FxSlot {
+    /// Whether it works on the sound now.
+    fn runs(&self) -> bool { self.on && !self.aside }
+
     fn new(slot: usize, on: bool, mix: i32, smart: bool, fx: Fx) -> FxSlot {
         let delay = match &fx {
             Fx::Own(e) => e.latency() as u32,
@@ -1202,6 +1213,7 @@ impl FxSlot {
             own_source: None,
             fx,
             delay,
+            aside: false,
             dry_pad: pdc::Pad::default(),
             transport_delay: 0,
             input_transport: None,
@@ -1284,6 +1296,8 @@ impl MixTrack {
             latency: (0.0, 0.0),
             pad: pdc::Pad::default(),
             input_pad: pdc::Pad::default(),
+            live: false,
+            past: Vec::new(),
             input: -1,
             output: -1,
             delay_output: true,
@@ -1406,6 +1420,8 @@ pub trait MixerInput: Send {
     fn idle(&self) -> bool { false }
     fn render(&mut self, rate: u32, tracks: &mut [Vec<f32>]);
     fn monitor_external(&self, _track:usize)->bool {true}
+    /// Somebody hears himself through this track now and wants no wait that is not his own.
+    fn live(&self, _track: usize) -> bool { false }
     fn recording_point(&self, _track: usize) -> Option<os_model::RecordingPoint> { None }
     fn record(&mut self, _track: usize, _rate:u32, _song:&TransportInfo, _delay:u32, _audio:&[f32]) {}
 }
@@ -1674,9 +1690,14 @@ fn send_mix_audio(track: &mut MixTrack, buf: &[f32], silent: bool, frames: usize
     padded: &mut Vec<f32>, add: &mut dyn FnMut(usize, &[f32])) {
     let limit = os_dsp::glide::engine_limit(rate);
     // Sends glide like the matrix gains; a route at 0 passes nothing.
-    let (routes, before) = (&mut track.routes, &mut track.before);
+    let (routes, before, past) = (&mut track.routes, &mut track.before, &mut track.past);
+    past.clear();
     for route in routes {
         let mut ramp = route.glide.block(route.gain, frames, limit);
+        if route.past {
+            past.extend(buf.chunks_exact(2).flat_map(|s| { let g = ramp.next(); [s[0] * g, s[1] * g] }));
+            continue;
+        }
         if route.taps_before() {
             // Before the fader, or on the way there or back.
             let mut tap = route.tap.block(f32::from(u8::from(route.pre)), frames, limit);
@@ -2295,7 +2316,7 @@ impl Engine {
                                 let level = m.send_levels.iter().find(|(d, _)| *d == r).map(|&(_, l)| l);
                                 let gain = level.map_or(1.0, |l| os_dsp::mixer::send_gain((l * 16000.0).round() as i32));
                                 let pre = m.pre_sends.contains(&r);
-                                Route { dest: usize::from(r), gain, glide: Glide::new(gain), pre, tap: Glide::new(f32::from(u8::from(pre))), pad: pdc::Pad::default() }
+                                Route { dest: usize::from(r), gain, glide: Glide::new(gain), pre, tap: Glide::new(f32::from(u8::from(pre))), pad: pdc::Pad::default(), past: false }
                             })
                             .collect()
                     };
@@ -6235,7 +6256,7 @@ impl Engine {
                         .or_else(|| (self.tick != 0).then(|| self.init.iter().find(|(t, _)| *t == target)).flatten());
                     let gain = automated.map_or(0.0, |(_, value)| os_dsp::mixer::send_gain_auto(*value as f64 / 1_073_741_824.0));
                     let pre = settings.pre_sends.contains(&(dest as u16));
-                    Route { dest, gain, glide: redirected.unwrap_or_else(|| Glide::new(0.0)), pre, tap: Glide::new(f32::from(u8::from(pre))), pad: pdc::Pad::default() }
+                    Route { dest, gain, glide: redirected.unwrap_or_else(|| Glide::new(0.0)), pre, tap: Glide::new(f32::from(u8::from(pre))), pad: pdc::Pad::default(), past: false }
                 }
             }).collect();
             // Samples already accepted by a compensated send are still owed to its old destination.
@@ -6473,6 +6494,8 @@ impl Engine {
             .map(|safety| safety.sources(self.rate, frames, &mut self.bus));
         let mut input_required = false;
         for (t,track) in self.tracks.iter_mut().enumerate() {
+            let live = !self.exporting && self.mixer_input.as_ref().is_some_and(|input| input.live(t));
+            if live != track.live { self.pdc.due = true; }
             let point=if self.exporting {None} else {self.mixer_input.as_ref().and_then(|i|i.recording_point(t))};
             input_required |= point.is_some() || track.input_pad.processing();
             if point!=track.recording.point {track.recording.gains=None;}
@@ -6522,6 +6545,11 @@ impl Engine {
                 input.record(t,self.rate,song,track.recording.delay,&track.recording.audio);
             }}
         }}
+        // What goes past the master is heard beside it.
+        let (tracks, master) = (&self.tracks, &mut self.bus[0]);
+        for track in tracks.iter().filter(|track| track.live) {
+            for (out, x) in master.iter_mut().zip(&track.past) { *out += x; }
+        }
         if let Some(master)=self.bus.first() { self.modulation.follow(&master[..frames*2],self.rate); }
         for (link,env) in &mut self.peak_links {
             if let Some(buf)=self.bus.get(link.source as usize){
@@ -6595,7 +6623,7 @@ impl Engine {
                     // Auto-bypass when silent: whether the slot passed its input by this tick (`slot_bypassed`).
                     let skipped = run_slot(fx, self.smart_disable && !self.exporting, &mut buf, rate, limit, (song, (self.tick.saturating_sub(1), self.ppq)), dry, l, r, (&mut *busy.0, busy.1, busy.2, &mut *busy.3), &mut moved, extra, (key, main), auto_bypass::enabled(), Some((&mut self.midi_routes, self.params.slot_window.map_or(0, |window| window.0))));
                     fx.skipped = skipped;
-                    if fx.on {record_delay+=fx.delay;}
+                    if fx.runs() {record_delay+=fx.delay;}
                 }
             }
             if track.parametric_pre || !track.effects.iter().any(|f|f.slot==10) {record_stage(track,os_model::RecordingPoint::Effects,&buf,record_delay);}
@@ -7088,7 +7116,7 @@ fn run_slot(
         fill((m.0, &mut *m.1), &mut fx.main_pad);
         &m.1[..]
     });
-    if !fx.on {
+    if !fx.runs() {
         return false;
     }
     // Auto-bypass when silent (spec: audio/auto-bypass.md): a slot that has heard and put out silence for its hold time
@@ -13692,8 +13720,8 @@ mod tests {
         }
         if mix_workers::available() {assert!(peak.load(Ordering::SeqCst)>1,"independent chains actually overlap");}
         // A feedback routing graph must retain the existing serial processing order.
-        parallel.tracks[1].routes.push(Route{dest:2,gain:0.0,glide:Glide::new(0.0),pre:false,tap:Glide::new(0.0),pad:Default::default()});
-        parallel.tracks[2].routes.push(Route{dest:1,gain:0.0,glide:Glide::new(0.0),pre:false,tap:Glide::new(0.0),pad:Default::default()});
+        parallel.tracks[1].routes.push(Route{dest:2,gain:0.0,glide:Glide::new(0.0),pre:false,tap:Glide::new(0.0),pad:Default::default(),past:false});
+        parallel.tracks[2].routes.push(Route{dest:1,gain:0.0,glide:Glide::new(0.0),pre:false,tap:Glide::new(0.0),pad:Default::default(),past:false});
         parallel.parallel.plan.prepare(&parallel.tracks, &parallel.order);
         assert!(!parallel.parallel.plan.valid);
     }
@@ -14230,7 +14258,7 @@ mod tests {
     #[test]
     fn a_tracks_inputs_count_in_track_order() {
         let mut tracks: Vec<MixTrack> = (0..5).map(|_| MixTrack::unity()).collect();
-        let route = |dest| Route { dest, gain: 0.0, glide: Glide::new(0.0), pre: false, tap: Glide::new(0.0), pad: pdc::Pad::default() };
+        let route = |dest| Route { dest, gain: 0.0, glide: Glide::new(0.0), pre: false, tap: Glide::new(0.0), pad: pdc::Pad::default(), past: false };
         tracks[4].routes = vec![route(1)];
         tracks[2].routes = vec![route(0), route(1)];
         assert_eq!([1, 2, 3].map(|k| input(&tracks, 1, k)), [Some(2), Some(4), Some(4)]);

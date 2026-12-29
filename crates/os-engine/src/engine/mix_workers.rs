@@ -212,7 +212,7 @@ impl Job {
                     self.auto_bypass,
                     None,
                 );
-                if fx.on {record_delay+=fx.delay;}
+                if fx.runs() {record_delay+=fx.delay;}
             }
         }));
         // Never strand the engine waiting for a panicking plugin. Return the owned
