@@ -1021,6 +1021,7 @@ pub fn page(tab: usize, s: &State) -> Vec<Group> {
                     Check("Reset plugins on transport", false),
                 ]),
                 g("Recording", vec![
+                    Check(crate::prefs::LOW_LATENCY_MONITORING.label, true),
                     combo(crate::prefs::choice(&crate::prefs::RECORD_FORMAT), 190.0, crate::prefs::RECORD_FORMAT.label),
                     Value(crate::prefs::recording_offset_text(), crate::prefs::RECORD_OFFSET.label),
                     txt("Positive offset places recorded audio later."),

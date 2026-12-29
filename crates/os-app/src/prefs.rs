@@ -492,6 +492,9 @@ pub const THREADED_MIXER: Check = Check {
 pub const PLAYBACK_PDC: Check = Check {
     key: "playback_pdc", label: "Plugin delay compensation during playback", default: true,
 };
+pub const LOW_LATENCY_MONITORING: Check = Check {
+    key: "low_latency_monitoring", label: "Low latency monitoring", default: true,
+};
 pub const AUDIO_WORKERS: Combo = Combo {
     key: "audio_worker_limit", label: "Audio worker limit", choices: &["Automatic", "1", "2", "4", "6", "8"], default: 0,
 };
@@ -792,6 +795,7 @@ pub const CHECKS: &[&Check] = &[
     &THREADED_GENERATORS,
     &THREADED_MIXER,
     &PLAYBACK_PDC,
+    &LOW_LATENCY_MONITORING,
     &SMART_DISABLE,
     &ALIGN_TICK_LENGTHS,
     &MULTITHREADED_MIXER,
@@ -1004,6 +1008,9 @@ pub fn check(c: &Check) -> bool {
 /// Turns check `c` on or off and keeps it.
 pub fn set_check(c: &Check, on: bool) {
     write(c.key, if on { "1" } else { "0" });
+    if c.key == LOW_LATENCY_MONITORING.key {
+        crate::transport::set_low_latency_monitoring(on);
+    }
 }
 
 /// Toggles check `c` and keeps it; returns the new state.
@@ -1848,10 +1855,12 @@ main_gui_scaling = 200%
         assert!(check_in(&legacy, &THREADED_GENERATORS));
         assert!(check_in(&legacy, &THREADED_MIXER));
         assert!(check_in(&legacy, &PLAYBACK_PDC));
-        let saved = Store::parse("threaded_generators=0\nthreaded_mixer=1\nplayback_pdc=0\nplayback_resampling_quality=64-point sinc\n");
+        assert!(check_in(&legacy, &LOW_LATENCY_MONITORING));
+        let saved = Store::parse("threaded_generators=0\nthreaded_mixer=1\nplayback_pdc=0\nlow_latency_monitoring=0\nplayback_resampling_quality=64-point sinc\n");
         assert!(!check_in(&saved, &THREADED_GENERATORS));
         assert!(check_in(&saved, &THREADED_MIXER));
         assert!(!check_in(&saved, &PLAYBACK_PDC));
+        assert!(!check_in(&saved, &LOW_LATENCY_MONITORING));
         assert_eq!(RESAMPLING_QUALITY.choices[index_in(&saved, &RESAMPLING_QUALITY)], "64-point sinc");
     }
 

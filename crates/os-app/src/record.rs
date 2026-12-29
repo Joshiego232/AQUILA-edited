@@ -73,6 +73,7 @@ pub enum RecCmd {
     AudioInput(u16),
     AudioFormat(usize),
     AudioMode(AudioMode),
+    LowLatencyMonitoring(bool),
     /// 0: Recording precount off; 1 or 2: on, that many bars.
     Precount(u32),
     LeadMode(bool),
@@ -600,6 +601,10 @@ impl App {
                 }
                 None
             }
+            RecCmd::LowLatencyMonitoring(on) => {
+                crate::prefs::set_check(&crate::prefs::LOW_LATENCY_MONITORING, on);
+                Some(format!("{}: {}", crate::prefs::LOW_LATENCY_MONITORING.label, if on { "on" } else { "off" }))
+            }
             RecCmd::AudioMode(mode) => {
                 if self.audio_rec.is_some() || self.state.rec.audio {
                     return Some("Stop recording before changing the audio recording mode".into());
@@ -886,6 +891,9 @@ impl App {
             if recording { item.off() } else { item }
         }).collect();
         items.push(PItem::sub("Recording format", formats));
+        let low_latency = crate::prefs::check(&crate::prefs::LOW_LATENCY_MONITORING);
+        items.push(PItem::new(crate::prefs::LOW_LATENCY_MONITORING.label, Cmd::Rec(RecCmd::LowLatencyMonitoring(!low_latency)))
+            .mark(Mark::Check(low_latency)));
         items.push(PItem::new("Audio device and recording offset…", Cmd::Cpu(crate::cpu::CpuCmd::AudioSettings)));
         items
     }
@@ -1650,6 +1658,15 @@ mod tests {
         assert!(items[6].children.iter().any(|i| i.cmd == Cmd::Record(Opt::Wait)));
         assert!(items[7].children.iter().any(|i| i.cmd == Cmd::Record(Opt::Blend)));
         assert!(items[9].children.iter().any(|i| i.label == "Recording format"));
+        let ll = items[9].children.iter().find(|i| i.label == crate::prefs::LOW_LATENCY_MONITORING.label).unwrap();
+        assert_eq!(ll.cmd, Cmd::Rec(RecCmd::LowLatencyMonitoring(!crate::prefs::check(&crate::prefs::LOW_LATENCY_MONITORING))));
+        assert_eq!(ll.mark, crate::playlist::Mark::Check(crate::prefs::check(&crate::prefs::LOW_LATENCY_MONITORING)));
+        let was_ll = crate::prefs::check(&crate::prefs::LOW_LATENCY_MONITORING);
+        crate::playlist::run(&mut app, ll.cmd.clone());
+        assert_eq!(crate::prefs::check(&crate::prefs::LOW_LATENCY_MONITORING), !was_ll);
+        assert_eq!(crate::transport::low_latency_monitoring(), !was_ll);
+        crate::prefs::set_check(&crate::prefs::LOW_LATENCY_MONITORING, was_ll);
+        assert_eq!(crate::transport::low_latency_monitoring(), was_ll);
         let modes = &items[9].children.iter().find(|i| i.label == "Recording mode").unwrap().children;
         let current = AudioMode::current();
         assert_eq!(modes[0].cmd, Cmd::Rec(RecCmd::AudioMode(AudioMode::CompTakes)));
