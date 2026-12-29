@@ -4,6 +4,14 @@
   "sections": [
     {
       "date": "2026-12-29",
+      "title": "AQUILA · dry vocal recording with low-latency monitoring",
+      "changes": [
+        "When you monitor a microphone through a vocal chain while recording dry (External input only), your voice no longer waits for slow plugins on the rest of the song or the Master. Effects on the voice track itself that would push it past 3 ms rest while you monitor, and the recorded take stays dry and in time.",
+        "Low latency monitoring starts on in Settings > Audio > Advanced > Recording and in Record > Audio recording. On non-ASIO devices too, the monitoring reserve now starts near 1 ms and grows by one block after a dropout, never past the normal safety margin."
+      ]
+    },
+    {
+      "date": "2026-12-29",
       "title": "AQUILA · songs are remembered",
       "changes": [
         "The stems and words that AQUILA's models find in a song are kept: import the same song again, in any project and under any name, and both are there at once. Settings > File > Clear song memory frees the space.",

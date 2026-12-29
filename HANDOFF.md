@@ -2023,3 +2023,22 @@ L'owner, 29/12, con Volt e Soundcore: "la voce è bassa sul speakers", "non si s
 - **Dopo un fischio** la voce arretra (`back`) di 3 dB, 1,5 se è solo probabile, e torna di 0,25 dB al secondo. **`brake`:** con l'autotune quello che gira non ha una frequenza fissa; se il microfono è pieno e senza un respiro per 0,7 s, la voce arretra.
 - **Cursore della voce** nella pastiglia del microfono (`Act::Voice`, `karaoke_voice_level`).
 - Le tre prove nuove cadono sul codice di prima. **Non ancora provato con casse vere.**
+
+## 75. Registrare pulito a bassa latenza (ramo `lavoro/registra-pulito`)
+
+Nato da `e02a1f4f` (01.1); **non entra nella 01.1**. Obiettivo: registrare asciutto (`Record from > External input only`, già partenza) ascoltandosi attraverso la catena vocale sull'insert, senza aspettare la latenza del resto della canzone.
+
+- **Motore (`a2ee8874`):** `MixerInput::live(track)` in `os-engine`; `set_live` e `live_routes` in `engine/pdc.rs`. Se sul percorso verso il master c'è ritardo, l'ingresso live lo salta (`MixTrack::past`); sull'insert stesso riposano solo gli effetti che porterebbero il totale oltre 3 ms (`LIVE_LATE`). Prova `a_live_voice_waits_for_nothing_in_the_song`; `os-engine` 536 verdi.
+- **Collegamento nell'app (`454f407f`):** `input_monitor::live(track)` in `os-session/src/input_monitor.rs` (a differenza di `audible`, è falsa sulle tracce senza ingresso) e `DeviceInput::live` in `os-app/src/transport.rs`, vincolato a `owns_input` e all'atomico `low_latency_monitoring()`. Verdi `os-session` 275 e `device_input_live_follows_switch_ownership_and_active_audible_monitor`.
+- **Interruttore (`6986d879`):** `LOW_LATENCY_MONITORING` (chiave `low_latency_monitoring`, acceso di partenza) in `prefs.rs` accanto a `PLAYBACK_PDC`, esposto in `Settings > Audio > Advanced > Recording` e in `Record > Audio recording` (`RecCmd::LowLatencyMonitoring`). Sincronizzato all'avvio in `App::new` (solo fuori da `#[cfg(test)]`, come `sync_control_speeds`) e in `prefs::set_check` verso l'`AtomicBool` letto dal thread audio. Traduzioni in `language_production.tsv` e `language_russian.tsv`.
+- **Riserva fuori da ASIO (`dd6aac4d`):** `monitor_target` in `os-app/src/transport.rs`: con `low_latency_monitoring()` acceso, anche gli ingressi indipendenti partono da circa 1 ms e salgono di un blocco per ogni buco (`asio_monitor_spare_periods`), senza mai superare `block + margin(block, rate)`. Spento, resta la riserva precedente.
+- **Prove nell'app (`6194486a`):** `low_latency_recording_is_dry_in_time_with_slow_master_effect` (ritardo master 1500 campioni, catena 2x sull'insert: monitoring 1564 -> 64 campioni a `0.800`, WAV registrato asciutto a `0.400` allo stesso indice `2857`); `arming_and_disarming_while_playing_causes_no_clicks` (`max_step=0.01440`, uguale alla pendenza della sinusoide); tabella `monitoring_delay_table_before_and_after_at_64_and_128`:
+  - 48 kHz / 64, master 0: ASIO 64 (1.33 ms) -> 64 (1.33 ms) | non-ASIO 272 (5.67 ms) -> 128 (2.67 ms)
+  - 48 kHz / 64, master 1500: ASIO 1564 (32.58 ms) -> 64 (1.33 ms) | non-ASIO 1772 (36.92 ms) -> 128 (2.67 ms)
+  - 48 kHz / 128, master 0: ASIO 128 (2.67 ms) -> 128 (2.67 ms) | non-ASIO 400 (8.33 ms) -> 256 (5.33 ms)
+  - 48 kHz / 128, master 1500: ASIO 1628 (33.92 ms) -> 128 (2.67 ms) | non-ASIO 1900 (39.58 ms) -> 256 (5.33 ms)
+  - 96 kHz / 64, master 0: ASIO 128 (1.33 ms) -> 128 (1.33 ms) | non-ASIO 416 (4.33 ms) -> 192 (2.00 ms)
+  - 96 kHz / 64, master 1500: ASIO 1628 (16.96 ms) -> 128 (1.33 ms) | non-ASIO 1916 (19.96 ms) -> 192 (2.00 ms)
+  - 96 kHz / 128, master 0: ASIO 128 (1.33 ms) -> 128 (1.33 ms) | non-ASIO 544 (5.67 ms) -> 256 (2.67 ms)
+  - 96 kHz / 128, master 1500: ASIO 1628 (16.96 ms) -> 128 (1.33 ms) | non-ASIO 2044 (21.29 ms) -> 256 (2.67 ms)
+- **Suite e controlli incrociati:** `os-app` 2982/3135 passate, 0 fallite; Windows `esito 0`, Linux `esito 0`. **Non ancora provato con la Volt 476 vera.**
