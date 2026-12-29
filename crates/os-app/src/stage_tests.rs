@@ -969,3 +969,26 @@ fn second_microphone_only_offers_same_device_channels_and_survives_next() {
     app.act(Action::Stage(Act::Open));
     tick(&mut app);
 }
+
+#[test]
+fn voice_output_split_toggle_only_shown_on_own_output() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let p1 = voice_out::Place { device: "Volt 476".into(), first: 0 };
+    let p2 = voice_out::Place { device: "Volt 476".into(), first: 2 };
+    let places = vec![("Volt 476  ·  1 / 2".into(), p1), ("Volt 476  ·  3 / 4".into(), p2.clone())];
+    let with_song = voice_output_items(places.clone(), None, false);
+    assert!(!with_song.iter().any(|i| i.label.as_ref() == "One voice per side"));
+    let own_out = voice_output_items(places, Some(&p2), true);
+    assert!(own_out.iter().any(|i| i.label.as_ref() == "One voice per side"));
+    set_split_pref(false);
+    let (mut app, _) = studio();
+    app.act(Action::Stage(Act::Open));
+    assert!(!sound_of(&app.state).split);
+    app.act(Action::Stage(Act::Split));
+    assert!(split_pref());
+    // Still false when playing "With the song".
+    assert!(!sound_of(&app.state).split);
+    set_split_pref(false);
+    app.act(Action::Stage(Act::Open));
+    tick(&mut app);
+}

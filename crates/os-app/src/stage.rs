@@ -58,6 +58,8 @@ pub enum Act {
     SecondInput(u8),
     /// Where the voice comes out: with the song (0), or on one of `voice_out::places`.
     Out(u8),
+    /// Toggles splitting voice 1 left and voice 2 right on a dedicated voice output.
+    Split,
     /// Toggles the 32-frame karaoke buffer target.
     LowLatency,
     /// Measures the round-trip delay with a quiet sweep.
@@ -200,8 +202,13 @@ const PICKED: &str = "karaoke_microphone";
 const PICKED_SECOND: &str = "karaoke_second_microphone";
 /// The output of its own that the voice was given there, by name; none: it is with the song.
 const OUT: &str = "karaoke_voice_output";
+/// Whether voice 1 goes left and voice 2 goes right on a dedicated voice output.
+const SPLIT: &str = "karaoke_voice_split";
 /// Whether the karaoke requests 32-frame buffers.
 const LOW_LATENCY: &str = "karaoke_low_latency";
+
+fn split_pref() -> bool { crate::prefs::text(SPLIT).is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")) }
+fn set_split_pref(on: bool) { crate::prefs::set_text(SPLIT, if on { "1" } else { "0" }); }
 
 const HOLE_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
 const HOLE_LIMIT: usize = 3;
@@ -292,6 +299,10 @@ pub(crate) fn act(app: &mut App, act: Act) {
             // Whoever gives his voice an output wants to hear it there.
             if let Some(stage) = stage(app) && name.is_some() && stage.ears == 2 { stage.ears = 0; }
             if let Some(input) = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone()) { let_out(app, &input); }
+            sound(app);
+        }
+        Act::Split => {
+            set_split_pref(!split_pref());
             sound(app);
         }
         Act::LowLatency => toggle_low_latency(app),
@@ -753,6 +764,7 @@ fn sound_of(s: &State) -> Sound {
     let beat = 60.0 / (s.tempo.max(20.0) * crate::practice::speed().max(0.1));
     Sound {
         tune: TUNES[usize::from(stage.tune)], key, scale: scale as u8, heard: stage.ears != 2, open: stage.ears == 1,
+        split: stage.out.is_some() && split_pref(),
         level: 0.8, echo: ECHOES[usize::from(stage.echo)], beat: beat as f32,
     }
 }
@@ -841,6 +853,17 @@ fn listen(app: &mut App) {
     if !busy(app) { begin(app, false); if let Some(stage) = stage(app) { stage.over = true; } }
 }
 
+fn voice_output_items(places: Vec<(String, voice_out::Place)>, own: Option<&voice_out::Place>, split: bool) -> Vec<PItem> {
+    let place = |name: String, k: u8, on: bool| PItem::new(name, Cmd::Press(Box::new(Action::Stage(Act::Out(k))))).mark(crate::playlist::Mark::Radio(on));
+    let mut outs = vec![place("With the song".into(), 0, own.is_none())];
+    outs.extend((1u8..).zip(places).map(|(k, (name, at))| place(name, k, own == Some(&at))));
+    if own.is_some() {
+        outs.push(PItem::sep());
+        outs.push(PItem::new("One voice per side", Cmd::Press(Box::new(Action::Stage(Act::Split)))).mark(crate::playlist::Mark::Check(split)));
+    }
+    outs
+}
+
 fn microphones(app: &mut App) {
     let at = app.hits.iter().rev().find(|hit| hit.action == Action::Stage(Act::Microphone)).map_or((0.0, 0.0), |hit| (hit.rect.x, hit.rect.bottom() + 6.0));
     let now = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone());
@@ -867,9 +890,7 @@ fn microphones(app: &mut App) {
     let places = voice_out::places();
     if places.len() > 1 {
         let own = app.state.stage.as_ref().and_then(|stage| stage.out.as_ref()).map(|out| out.place.clone());
-        let place = |name: String, k: u8, on: bool| PItem::new(name, Cmd::Press(Box::new(Action::Stage(Act::Out(k))))).mark(crate::playlist::Mark::Radio(on));
-        let mut outs = vec![place("With the song".into(), 0, own.is_none())];
-        outs.extend((1u8..).zip(places).map(|(k, (name, at))| place(name, k, own.as_ref() == Some(&at))));
+        let outs = voice_output_items(places, own.as_ref(), split_pref());
         items.extend([PItem::sep(), PItem::sub("Voice output", outs)]);
     } else {
         items.push(PItem::sep());

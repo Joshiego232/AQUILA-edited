@@ -34,12 +34,14 @@ pub struct Sound {
     pub echo: f32,
     /// The loudspeaker stands in the room, where the microphone hears it too.
     pub open: bool,
+    /// On an output of its own with two microphones, put voice 1 on left and voice 2 on right.
+    pub split: bool,
     /// A quarter note, in seconds.
     pub beat: f32,
 }
 
 impl Default for Sound {
-    fn default() -> Self { Sound { tune: 1.0, key: 0, scale: 0, heard: true, level: 0.8, echo: 0.3, open: false, beat: 0.5 } }
+    fn default() -> Self { Sound { tune: 1.0, key: 0, scale: 0, heard: true, level: 0.8, echo: 0.3, open: false, split: false, beat: 0.5 } }
 }
 
 /// What the voice is doing now, for the screen.
@@ -298,6 +300,7 @@ impl LiveVoice {
         // `Room` weighs what the microphone hears against all that is sent. On an output of its own the song is not in that:
         // it took the music in the room for the voice coming back, and took the voice away. There the desk says how loud it is.
         let aside = self.aside.load(Relaxed);
+        let split = aside && chains.first.sound.split;
         chains.first.sound.open &= !aside;
         if let Some(sec) = chains.second.as_mut() { sec.sound.open &= !aside; }
         let from = self.rate.load(Relaxed);
@@ -308,11 +311,21 @@ impl LiveVoice {
             let (h1, own1) = chains.first.process_block(frames, &self.ring, from);
             if let Some(sec) = chains.second.as_mut() {
                 let (h2, own2) = sec.process_block(frames, &self.ring2, from);
-                for ((out, v1), v2) in part.chunks_exact_mut(2)
-                    .zip(chains.first.pair[..2 * frames].chunks_exact(2))
-                    .zip(sec.pair[..2 * frames].chunks_exact(2))
-                {
-                    for k in 0..2 { out[k] = soft(out[k] + v1[k] + v2[k]); }
+                if split {
+                    for ((out, v1), v2) in part.chunks_exact_mut(2)
+                        .zip(chains.first.pair[..2 * frames].chunks_exact(2))
+                        .zip(sec.pair[..2 * frames].chunks_exact(2))
+                    {
+                        out[0] = soft(out[0] + 0.5 * (v1[0] + v1[1]));
+                        out[1] = soft(out[1] + 0.5 * (v2[0] + v2[1]));
+                    }
+                } else {
+                    for ((out, v1), v2) in part.chunks_exact_mut(2)
+                        .zip(chains.first.pair[..2 * frames].chunks_exact(2))
+                        .zip(sec.pair[..2 * frames].chunks_exact(2))
+                    {
+                        for k in 0..2 { out[k] = soft(out[k] + v1[k] + v2[k]); }
+                    }
                 }
                 if chains.first.sound.open {
                     chains.first.room.send(part, own1);
@@ -1202,5 +1215,40 @@ mod tests {
         }
         eprintln!("DUET 96 kHz / 64 frames CPU: {best_pct:.2}% of block ({best_us:.1} us / {:.1} us)", budget * 1e6 / blocks as f64);
         assert!(best_pct < 40.0, "two voices at 96 kHz / 64 frames took {best_pct:.2}% of block budget");
+    }
+
+    #[test]
+    fn one_voice_per_side_does_not_bleed_and_keeps_each_echo() {
+        let run = |aside: bool, split: bool, active_ch: usize| {
+            let v = LiveVoice::new();
+            v.start_duet(&input(), Some(1), RATE, Sound { tune: 0.0, echo: 0.6, level: 0.8, split, beat: 0.4, ..Sound::default() });
+            v.aside(aside);
+            let mut left = Vec::new();
+            let mut right = Vec::new();
+            for from in (0..RATE as usize).step_by(128) {
+                v.push(false, RATE, 128, None, |ch, k| {
+                    let n = from + k;
+                    if ch == active_ch && n < RATE as usize / 3 { sung(n, 260.0) } else { 0.0 }
+                });
+                let mut stereo = [0.0f32; 256];
+                if aside { v.add_aside(&mut stereo, None); } else { v.add(&mut stereo, None); }
+                for two in stereo.chunks_exact(2) { left.push(two[0]); right.push(two[1]); }
+            }
+            (left, right)
+        };
+        let tail = RATE as usize / 2..RATE as usize * 3 / 4;
+        // Split on own output: mic 1 stays strictly on L (including echo tail), mic 2 strictly on R.
+        let (l1, r1) = run(true, true, 0);
+        assert!(rms(&l1[..RATE as usize / 3]) > 0.05 && rms(&l1[tail.clone()]) > 0.003, "voice 1 + echo on L");
+        assert_eq!(rms(&r1), 0.0, "voice 1 must not bleed into R");
+        let (l2, r2) = run(true, true, 1);
+        assert!(rms(&r2[..RATE as usize / 3]) > 0.05 && rms(&r2[tail.clone()]) > 0.003, "voice 2 + echo on R");
+        assert_eq!(rms(&l2), 0.0, "voice 2 must not bleed into L");
+        // Split off: both centered.
+        let (l_off, r_off) = run(true, false, 0);
+        assert!(rms(&l_off[..RATE as usize / 3]) > 0.05 && rms(&r_off[..RATE as usize / 3]) > 0.05);
+        // With the song (`aside == false`): split ignored, both centered.
+        let (l_song, r_song) = run(false, true, 0);
+        assert!(rms(&l_song[..RATE as usize / 3]) > 0.05 && rms(&r_song[..RATE as usize / 3]) > 0.05);
     }
 }
