@@ -992,3 +992,62 @@ fn voice_output_split_toggle_only_shown_on_own_output() {
     app.act(Action::Stage(Act::Open));
     tick(&mut app);
 }
+
+#[test]
+fn duet_records_two_distinct_tracks_and_scores_both_singers() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, mut canvas, _dir) = on_stage();
+    // Single mic: only one track, empty second trail, single score.
+    make_track(&mut app);
+    assert!(app.state.stage.as_ref().unwrap().insert.is_some());
+    assert!(app.state.stage.as_ref().unwrap().insert2.is_none());
+    assert!(app.state.stage.as_ref().unwrap().trail2.is_empty());
+
+    // Add a second channel on the same device and create tracks for both singers.
+    let first = app.state.stage.as_ref().unwrap().microphone.clone().unwrap();
+    let second = crate::capture::Input { first: first.first + 1, stereo: false, ..first.clone() };
+    if let Some(stage) = stage(&mut app) { stage.second_microphone = Some(second.clone()); }
+    make_track(&mut app);
+    let i1 = app.state.stage.as_ref().unwrap().insert.expect("first track");
+    let i2 = app.state.stage.as_ref().unwrap().insert2.expect("second track");
+    assert_ne!(i1, i2);
+    assert_eq!(crate::mixer::name(&app.state, i1), "Karaoke voice");
+    assert_eq!(crate::mixer::name(&app.state, i2), "Karaoke voice 2");
+    assert_eq!(app.state.mixer.recording.inputs.get(&i1).map(|i| i.first), Some(first.first));
+    assert_eq!(app.state.mixer.recording.inputs.get(&i2).map(|i| i.first), Some(second.first));
+    assert!(app.state.mixer.recording.armed.contains(&i1) && app.state.mixer.recording.armed.contains(&i2));
+    assert_eq!(crate::mixer::track(&app.state, i1).unwrap().recording.monitor, os_model::InputMonitoring::Off);
+    assert_eq!(crate::mixer::track(&app.state, i2).unwrap().recording.monitor, os_model::InputMonitoring::Off);
+
+    // Distinct trails and scores for singer 1 (in tune) and singer 2 (2 semitones off).
+    let ppq = f64::from(app.state.project.ppq);
+    let stage = stage(&mut app).unwrap();
+    stage.notes = vec![Note { start: 0.0, end: 8.0 * ppq, pitch: 60.0, met: 0.0 }];
+    stage.low = 50.0;
+    stage.high = 70.0;
+    stage.asked = 0.0;
+    stage.met = 0.0;
+    stage.met2 = 0.0;
+    stage.at = None;
+    stage.before = 0.0;
+    let start = Instant::now();
+    for k in 0..240 {
+        let t = f64::from(k) / 60.0;
+        stage.follow_pair(
+            t * 2.0 * ppq,
+            Told { sung: 60.1, ..Told::default() },
+            Some(Told { sung: 62.5, ..Told::default() }),
+            start + std::time::Duration::from_secs_f64(t),
+        );
+    }
+    assert!(stage.trail.len() > 200 && stage.trail2.len() > 200);
+    assert!(stage.points().unwrap() > 95 && stage.points2().unwrap() < 12);
+    stage.over = true;
+    app.paint(&mut canvas, None);
+    // Leaving disarms both inserts.
+    app.act(Action::Stage(Act::Open));
+    tick(&mut app);
+    assert!(app.state.stage.is_none());
+    assert!(!app.state.mixer.recording.armed.contains(&i1));
+    assert!(!app.state.mixer.recording.armed.contains(&i2));
+}
