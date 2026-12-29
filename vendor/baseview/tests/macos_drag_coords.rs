@@ -57,7 +57,7 @@ fn main() {
             unsafe { NSPoint::new(*this.get_ivar::<f64>("x"), *this.get_ivar::<f64>("y")) }
         }
         extern "C" fn dragging_pasteboard(_this: &Object, _sel: Sel) -> id {
-            nil
+            unsafe { msg_send![class!(NSPasteboard), pasteboardWithUniqueName] }
         }
         unsafe {
             INIT.call_once(|| {
@@ -147,14 +147,19 @@ fn main() {
 
         let () = msg_send![sender, release];
         handle.close();
-        if flip_parent {
+        let flipped_cls: Option<*mut Class> = if flip_parent {
             let _: () = msg_send![parent, removeFromSuperview];
             let cls: *const Class = msg_send![parent, class];
             let () = msg_send![parent, release];
-            objc::runtime::objc_disposeClassPair(cls as *mut Class);
-        }
+            Some(cls as *mut Class)
+        } else {
+            None
+        };
         let () = msg_send![window, release];
         let () = msg_send![pool, drain];
+        if let Some(cls) = flipped_cls {
+            objc::runtime::objc_disposeClassPair(cls);
+        }
     }
 
     unsafe {
