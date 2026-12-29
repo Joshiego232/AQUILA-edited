@@ -62,7 +62,7 @@ const PLUGIN_PAGES: [(&str, &str); 29] = [
 /// Topics shipped in AQUILA's bundled guide for its own effects.
 pub(crate) fn plugin_topic(name: &str) -> Option<&'static str> {
     // These have a page under their own name.
-    const OWN: [&str; 8] = ["ML Denoise", "ML Pedals", "ML Gate", "ML Bus Comp", "ML Saturator", "ML Low End", "ML Width", "ML Rotor"];
+    const OWN: [&str; 9] = ["ML Denoise", "ML Pedals", "ML Gate", "ML Bus Comp", "ML Saturator", "ML Low End", "ML Width", "ML Rotor", "ML Vocoder"];
     let mut own = OWN.into_iter().chain(crate::plugins::LINKED_INSTRUMENTS);
     if name == ml_spectral_duck::NAME { return Some("Duck a frequency band with Spectral Duck"); }
     own.find(|own| *own == name)
@@ -79,6 +79,7 @@ pub fn plugin_page(name: &str) -> String {
         "ML Pulp Filter" => Some("Pulp Filter".to_owned()),
         "ML Press" => Some("Press".to_owned()),
         "ML Tesla" => Some("Tesla".to_owned()),
+        "ML Vocoder" => None,
         _ => name.strip_prefix("ML ").map(|rest| format!("Lemon {rest}")),
     };
     match PLUGIN_PAGES.iter().find(|&&(plugin, _)| plugin == name || renamed.as_deref() == Some(plugin)) {
@@ -203,5 +204,16 @@ mod tests {
         }
         assert_eq!(super::plugin_page(crate::container::CONTAINER), "https://getlemonstudio.app/wiki/plugins/tools/lemon-container/");
         assert_eq!(super::plugin_page("Not a plugin"), super::PLUGINS_URL);
+    }
+
+    #[test]
+    fn ml_vocoder_opens_its_own_guide_page_not_lemon_vocoder() {
+        assert_eq!(super::plugin_topic("ML Vocoder"), Some("ML Vocoder"));
+        assert!(include_str!("../../../docs/user-guide.md").lines().any(|line| line == "### ML Vocoder"));
+        assert_eq!(super::plugin_page("ML Vocoder"), super::PLUGINS_URL);
+        assert_eq!(
+            super::plugin_page("Lemon Vocoder"),
+            "https://getlemonstudio.app/wiki/plugins/effects/lemon-vocoder/"
+        );
     }
 }
