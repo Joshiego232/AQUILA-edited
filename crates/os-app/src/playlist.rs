@@ -9385,7 +9385,27 @@ pub fn run(app: &mut App, cmd: Cmd) -> Option<String> {
             if indices_position_locked(s, &s.playlist.sel) { return Some(CLIP_LOCK_MESSAGE.into()); }
             snapshot(s);
             let sel = s.playlist.sel.clone();
+            let single = (sel.len() == 1).then(|| clips(s).get(sel[0]).map(|c| (c.track, c.position))).flatten();
+            let before_len = clips(s).len();
             delete(s, sel);
+            if let Some((track, pos)) = single
+                && clips(s).len() + 1 == before_len
+            {
+                let next = clips(s).iter().enumerate()
+                    .filter(|(_, c)| c.track == track && c.position >= pos)
+                    .min_by_key(|(i, c)| (c.position, *i))
+                    .map(|(i, _)| i);
+                let pick = next.or_else(|| {
+                    clips(s).iter().enumerate()
+                        .filter(|(_, c)| c.track == track && c.position < pos)
+                        .max_by_key(|(i, c)| (c.position, *i))
+                        .map(|(i, _)| i)
+                });
+                if let Some(i) = pick {
+                    s.playlist.sel = vec![i];
+                }
+                s.playlist.last_clip = None;
+            }
             None
         }
         Cmd::ShiftTime(d) => {
@@ -11888,5 +11908,44 @@ mod tests {
         // Pressing Delete again without selecting another header must not delete Keep2.
         assert!(key(&mut app, &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Delete), false, false));
         assert_eq!(track_count(&app.state), 2);
+    }
+
+    #[test]
+    fn delete_selects_next_or_previous_clip_only_for_single_deletion() {
+        let mut app = app();
+        arr_mut(&mut app.state).clips = vec![
+            Clip::new(0, 192, 0, ClipSource::Pattern(1)),
+            Clip::new(384, 192, 0, ClipSource::Pattern(1)),
+            Clip::new(768, 192, 0, ClipSource::Pattern(1)),
+            Clip::new(0, 192, 1, ClipSource::Pattern(1)),
+        ];
+        // Delete middle clip (384) -> selects next clip on same track (768).
+        app.state.playlist.sel = vec![1];
+        run(&mut app, Cmd::Delete);
+        assert_eq!(app.state.playlist.sel.len(), 1);
+        let picked = clips(&app.state)[app.state.playlist.sel[0]].clone();
+        assert_eq!((picked.track, picked.position), (0, 768));
+
+        // Delete last clip on track 0 (768) -> selects previous clip on same track (0).
+        run(&mut app, Cmd::Delete);
+        assert_eq!(app.state.playlist.sel.len(), 1);
+        let picked = clips(&app.state)[app.state.playlist.sel[0]].clone();
+        assert_eq!((picked.track, picked.position), (0, 0));
+
+        // Delete only remaining clip on track 0 -> selects nothing even if track 1 has clips.
+        run(&mut app, Cmd::Delete);
+        assert!(app.state.playlist.sel.is_empty());
+        assert!(app.state.playlist.last_clip.is_none());
+
+        // Delete multiple clips together with a clip remaining on the same track -> selects nothing.
+        arr_mut(&mut app.state).clips = vec![
+            Clip::new(0, 192, 0, ClipSource::Pattern(1)),
+            Clip::new(384, 192, 0, ClipSource::Pattern(1)),
+            Clip::new(768, 192, 0, ClipSource::Pattern(1)),
+        ];
+        app.state.playlist.sel = vec![0, 1];
+        run(&mut app, Cmd::Delete);
+        assert!(app.state.playlist.sel.is_empty());
+        assert_eq!(clips(&app.state).len(), 1);
     }
 }
