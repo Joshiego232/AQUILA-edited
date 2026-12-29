@@ -46,10 +46,12 @@ pub(crate) fn source_active(source: Source) -> bool {
     }
 }
 
-/// Whether the OS sleep-prevention assertion is currently held.
+/// Whether the OS sleep-prevention assertion is currently held. Linux asks the desktop for it, and tests have none: there,
+/// whether it would be asked.
 #[cfg(test)]
 pub(crate) fn active() -> bool {
-    STATE.lock().unwrap_or_else(|e| e.into_inner()).hold.is_some()
+    let state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    if cfg!(target_os = "linux") { state.karaoke || state.live } else { state.hold.is_some() }
 }
 
 #[cfg(target_os = "macos")]
