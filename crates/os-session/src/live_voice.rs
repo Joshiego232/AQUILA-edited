@@ -312,8 +312,15 @@ impl LiveVoice {
             if let Some(sec) = chains.second.as_mut() {
                 let h2 = sec.analyze_block(frames, &self.ring2, from);
                 let duck = bleed_targets(&chains.first, sec);
-                let own1 = chains.first.finish_block(frames, duck[0]);
-                let own2 = sec.finish_block(frames, duck[1]);
+                let shared_room = chains.first.sound.open.then(|| {
+                    (
+                        chains.first.room.share + sec.room.share,
+                        chains.first.room.cap.min(sec.room.cap),
+                        chains.first.room.asks > 0 || sec.room.asks > 0,
+                    )
+                });
+                let own1 = chains.first.finish_block(frames, duck[0], shared_room);
+                let own2 = sec.finish_block(frames, duck[1], shared_room);
                 if split {
                     for ((out, v1), v2) in part.chunks_exact_mut(2)
                         .zip(chains.first.pair[..2 * frames].chunks_exact(2))
@@ -331,12 +338,13 @@ impl LiveVoice {
                     }
                 }
                 if chains.first.sound.open {
-                    chains.first.room.send(part, own1);
-                    sec.room.send(part, own2);
+                    let own_all = own1 + own2;
+                    chains.first.room.send(part, own_all);
+                    sec.room.send(part, own_all);
                 }
                 holes += h1 + h2;
             } else {
-                let own1 = chains.first.finish_block(frames, 1.0);
+                let own1 = chains.first.finish_block(frames, 1.0, None);
                 for (out, v1) in part.chunks_exact_mut(2).zip(chains.first.pair[..2 * frames].chunks_exact(2)) {
                     for k in 0..2 { out[k] = soft(out[k] + v1[k]); }
                 }
@@ -451,9 +459,16 @@ impl Chain {
         hole
     }
 
-    fn finish_block(&mut self, frames: usize, duck_target: f32) -> f32 {
+    fn finish_block(&mut self, frames: usize, duck_target: f32, shared_room: Option<(f32, f32, bool)>) -> f32 {
         let level = self.sound.level * self.sound.level * 1.6;
-        let most = if self.sound.open { self.room.most(level * LIFT) } else { 1.0 };
+        let most = if self.sound.open {
+            match shared_room {
+                Some((share, cap, asking)) => self.room.most_shared(level * LIFT, share, cap, asking),
+                None => self.room.most(level * LIFT),
+            }
+        } else {
+            1.0
+        };
         let wanted = if self.sound.heard { [level * most, self.sound.echo * self.sound.echo] } else { [0.0; 2] };
         let glide = 1.0 / (0.02 * self.rate);
         let duck_down = 1.0 / (0.015 * self.rate);
@@ -707,10 +722,15 @@ impl Room {
 
     /// How much of the voice may go back, if it goes back with `gain`.
     fn most(&mut self, gain: f32) -> f32 {
+        self.most_shared(gain, self.share, self.cap, self.asks > 0)
+    }
+
+    /// With two open mics feeding one loudspeaker, `share` is the sum of both room paths.
+    fn most_shared(&mut self, gain: f32, share: f32, cap: f32, asking: bool) -> f32 {
         // One frequency always comes back stronger than the whole: 12 dB are left for it.
-        let wanted = (1.0 / (4.0 * self.share * gain).max(1.0)).min(self.cap);
+        let wanted = (1.0 / (4.0 * share * gain).max(1.0)).min(cap);
         self.most = if wanted < self.most { wanted } else { (self.most * 1.004).min(wanted) };
-        if self.asks > 0 { self.most * 0.25 } else { self.most }
+        if asking { self.most * 0.25 } else { self.most }
     }
 }
 
@@ -1345,5 +1365,41 @@ mod tests {
         }
         let harm = rms(&r_harm[RATE as usize / 4..RATE as usize / 2 - 400]);
         assert!(harm > bleeding * 4.0, "different pitch must not duck: harm={harm}, bleed={bleeding}");
+    }
+
+    #[test]
+    fn two_mics_and_one_loudspeaker_in_the_room_do_not_howl() {
+        // Summed room limit must be strictly lower than a single mic seeing the same room gain.
+        let (mut r1, mut r2) = (Room::new(RATE as f32), Room::new(RATE as f32));
+        (r1.share, r2.share, r1.most, r2.most) = (0.5, 0.5, 1.0, 1.0);
+        let single_cap = r1.most(1.0 * LIFT);
+        let shared_cap = r2.most_shared(1.0 * LIFT, r1.share + r2.share, r1.cap.min(r2.cap), false);
+        assert!((shared_cap - single_cap * 0.5).abs() < 1e-4, "shared={shared_cap} vs single={single_cap}");
+
+        for (block, near) in [(64, 0.75f32), (128, 0.75), (128, 0.45)] {
+            let voice = LiveVoice::new();
+            voice.start_duet(&input(), Some(1), RATE, Sound { tune: 1.0, echo: 0.2, level: 0.8, open: true, ..Sound::default() });
+            let (mut seed, mut dull1, mut dull2) = (17, 0.0f32, 0.0f32);
+            let mut out = Vec::with_capacity(RATE as usize * 5);
+            for from in (0..RATE as usize * 5).step_by(block) {
+                let mut ch0 = vec![0.0f32; block];
+                let mut ch1 = vec![0.0f32; block];
+                for i in 0..block {
+                    let n = from + i;
+                    let back = if n >= 432 { out.get(n - 432).copied().unwrap_or(0.0) } else { 0.0 };
+                    dull1 += (back * near - dull1) * 0.35;
+                    dull2 += (back * near * 0.9 - dull2) * 0.35;
+                    ch0[i] = (sung(n, 233.0) * 0.5 + dull1 + 0.0005 * noise(&mut seed)).clamp(-1.0, 1.0);
+                    ch1[i] = (sung(n, 311.0) * 0.45 + dull2 + 0.0005 * noise(&mut seed)).clamp(-1.0, 1.0);
+                }
+                voice.push(false, RATE, block, None, |ch, k| if ch == 0 { ch0[k] } else { ch1[k] });
+                let mut stereo = vec![0.0; 2 * block];
+                voice.add(&mut stereo, None);
+                out.extend(stereo.chunks_exact(2).map(|two| two[0]));
+            }
+            let (pause, sings) = (rms(&out[RATE as usize * 4 - 3_000..RATE as usize * 4 - 200]), rms(&out[RATE as usize * 3 + 8_000..RATE as usize * 3 + 30_000]));
+            assert!(pause < 0.35 * sings && pause < 0.02, "{block}, {near}: {pause} in pause, {sings} singing");
+            assert!(sings > 0.005, "{block}, {near}: only {sings} of the voices");
+        }
     }
 }
