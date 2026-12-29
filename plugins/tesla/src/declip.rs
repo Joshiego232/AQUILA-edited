@@ -109,10 +109,10 @@ fn side(x: &[f32], sign: f32, peak: f32) -> Option<f32> {
         if near * 4 <= same {
             return Some(usual);
         }
-        // A wavering level must cover at least 2% of the samples at or over it, so a limiter's rare flat tops do not trip it.
+        // A wavering level must cover at least 10% of the samples at or over it, so a limiter's rare flat tops do not trip it.
         let level = flat[0] - 2.0 * peak * w;
         let at_or_over = x.iter().filter(|v| **v * sign >= level).count();
-        if flat.len() * 50 < at_or_over {
+        if flat.len() * 10 < at_or_over {
             continue;
         }
         // A wider waver that finds many more of them is nearer to the truth.
@@ -684,5 +684,22 @@ mod tests {
             assert_eq!(restore(&mut ch, 0, 6, rate, &[Ceiling::both(0.5)], &Progress::default()), Ok(3));
             assert!(ch[0].iter().all(|v| v.is_finite() && v.abs() < 1.0));
         }
+    }
+
+    #[test]
+    fn long_limited_song_is_not_taken_for_clipped() {
+        // 30 s of dense music pushed through a smooth soft-clipper (tanh) and a soft-knee limiter (neither cuts flat).
+        let soft: Vec<f32> = music(30.0, RATE).into_iter().map(|v| (v * 3.0).tanh() * 0.95).collect();
+        let cuts = find(&[&soft]);
+        assert!(!cuts[0].top.is_finite() && !cuts[0].bottom.is_finite(), "soft-limited song mistaken for clipped: {:?}", cuts[0]);
+        let mut gain = 1.0f32;
+        let lim: Vec<f32> = music(30.0, RATE).into_iter().map(|v| {
+            let x = v * 4.0;
+            let wanted = if x.abs() > 0.85 { 0.85 / x.abs() } else { 1.0 };
+            gain += (wanted - gain) * if wanted < gain { 0.05 } else { 0.002 };
+            x * gain
+        }).collect();
+        let cuts = find(&[&lim]);
+        assert!(!cuts[0].top.is_finite() && !cuts[0].bottom.is_finite(), "limited song mistaken for clipped: {:?}", cuts[0]);
     }
 }
