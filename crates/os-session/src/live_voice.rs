@@ -316,7 +316,7 @@ impl Chain {
         clean.set(&[40, 0], true);
         Chain {
             rate: hz, sound, read: Reader::default(), low: Svf::default(), low_cut: Tuning::flat(85.0, f64::from(rate)), clean, howl: Howl::new(hz),
-            tune: SnapTune::new(rate, [u16::MAX, sound.key.into(), sound.scale.into(), 0], 1), squeeze: Squeeze::default(), space: Space::new(hz), room: Room::new(hz),
+            tune: SnapTune::new(rate, [u16::MAX, sound.key.into(), sound.scale.into(), 2], 1), squeeze: Squeeze::default(), space: Space::new(hz), room: Room::new(hz),
             gain: [0.0; 2], mono: vec![0.0; MOST], other: vec![0.0; MOST], pair: vec![0.0; 2 * MOST], pitch: [0.0; 2], unvoiced: 0, peak: 0.0,
         }
     }
@@ -335,7 +335,7 @@ impl Chain {
         let pair = &mut self.pair[..2 * frames];
         for (two, x) in pair.chunks_exact_mut(2).zip(mono.iter()) { two.fill(*x); }
         // It listens even while it corrects nothing: the screen shows the pitch.
-        self.tune.configure(self.sound.tune.max(0.0), self.sound.key, self.sound.scale, 0, 1, true);
+        self.tune.configure(self.sound.tune.max(0.0), self.sound.key, self.sound.scale, 2, 1, true);
         match self.tune.process_with_pitch(pair) {
             Some(pitch) if pitch.voiced() => (self.pitch, self.unvoiced) = ([pitch.input, pitch.output], 0),
             Some(_) => { self.unvoiced += frames as u32; }
@@ -642,7 +642,7 @@ impl Howl {
         for (v, (x, w)) in self.time.iter_mut().zip(self.heard[self.at..self.at + LISTENS].iter().zip(&self.window)) { *v = x * w; }
         let _ = self.forward.process_with_scratch(&mut self.time, &mut self.spectra[1], &mut self.scratch);
         let bin = self.rate / LISTENS as f32;
-        let (from, to) = ((90.0 / bin) as usize + 1, ((12_000.0 / bin) as usize).min(LISTENS / 2 - 2));
+        let (from, to) = (((90.0 / bin) as usize + 1).max(2), ((12_000.0 / bin) as usize).min(LISTENS / 2 - 2));
         let power = |k: usize| self.spectra[1][k].norm_sqr();
         let (mut top, mut all) = (from, 0.0);
         for k in 2..LISTENS / 2 {
@@ -920,5 +920,43 @@ mod tests {
         }
         assert_eq!(holes, 0);
         assert!(voice.ring.waiting_frames() < 400, "{} wait", voice.ring.waiting_frames());
+    }
+
+    #[test]
+    fn howl_tone_at_96_khz_does_not_underflow() {
+        let mut howl = Howl::new(96_000.0);
+        // Silent/low input leaves `top` at `from`, which was 1 at >=92 kHz (`top - 2` underflowed).
+        assert_eq!(howl.tone(), None);
+        for n in 0..4_000 {
+            let x = (std::f64::consts::TAU * 1_000.0 * n as f64 / 96_000.0).sin() as f32 * 0.2;
+            let _ = howl.cut(x);
+        }
+        let heard = howl.tone();
+        assert!(heard.is_some_and(|hz| (hz - 1_000.0).abs() < 2.0), "{heard:?}");
+    }
+
+    #[test]
+    fn low_and_high_voices_snap_to_the_right_note() {
+        // Proportional ~8-cent vibrato so low notes are not swung across semitone boundaries.
+        let sung_at = |n: usize, hz: f64| {
+            let t = n as f64 / f64::from(RATE);
+            let depth = 0.005 * hz / (5.5 * std::f64::consts::TAU);
+            let turn = hz * t + depth * (5.5 * std::f64::consts::TAU * t).sin();
+            ((1..8).map(|k| (std::f64::consts::TAU * turn * f64::from(k)).sin() / f64::from(k * k).powf(0.7)).sum::<f64>() * 0.12) as f32
+        };
+        // E2 (82.4 Hz) through A5 (880 Hz), including G2 (98 Hz), each a third of a semitone flat.
+        let mut errs = Vec::new();
+        for midi in [40.0f64, 43.0, 45.0, 57.0, 69.0, 81.0] {
+            let voice = LiveVoice::new();
+            voice.start(&input(), RATE, Sound { tune: 1.0, echo: 0.0, ..Sound::default() });
+            let flat = 440.0 * 2f64.powf((midi - 0.33 - 69.0) / 12.0);
+            let mut seed = 3;
+            let _out = device(&voice, 128, 48_000 * 3 / 4, |n, _| sung_at(n, flat) + 0.0003 * noise(&mut seed));
+            let told = voice.told();
+            if (told.sung - (midi as f32 - 0.33)).abs() >= 0.35 || (told.tuned - midi as f32).abs() >= 0.1 {
+                errs.push(format!("midi {midi} ({flat:.1} Hz): {told:?}"));
+            }
+        }
+        assert!(errs.is_empty(), "{}", errs.join("\n"));
     }
 }

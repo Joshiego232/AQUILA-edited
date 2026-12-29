@@ -34,12 +34,12 @@ impl SnapTune {
  pub fn new(rate:u32,settings:[u16;4],learn:u32)->Self {
   let [amount,key,scale,voice]=settings;
   let ptr=NonNull::new(unsafe{lemon_tune_new(rate.max(1) as f64)}).expect("SnapTune allocation");
-  Self{ptr,amount:f32::from(amount)/65535.,key:key.min(11) as u8,scale:scale.min(12) as u8,voice:voice.min(1) as u8,learn,enabled:true,active:false}
+  Self{ptr,amount:f32::from(amount)/65535.,key:key.min(11) as u8,scale:scale.min(12) as u8,voice:voice.min(2) as u8,learn,enabled:true,active:false}
  }
  pub fn with_enabled(mut self,enabled:bool)->Self {self.enabled=enabled;self}
  pub fn configure(&mut self,amount:f32,key:u8,scale:u8,voice:u8,learn:u32,enabled:bool){
   if self.enabled!=enabled {self.active=false;}self.enabled=enabled;
-  self.amount=amount;self.key=key;self.scale=scale;self.voice=voice;
+  self.amount=amount;self.key=key;self.scale=scale;self.voice=voice.min(2);
   if self.learn!=learn {unsafe{lemon_tune_clear_learning(self.ptr.as_ptr())};self.learn=learn;}
  }
  pub fn suggestion(&self)->Option<(u8,u8)> {
