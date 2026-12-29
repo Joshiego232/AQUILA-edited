@@ -52,9 +52,10 @@ pub enum Act {
     Key(i8),
     /// The key to stay in without a song: the list of them.
     Keys,
-    /// Which microphone: the list, and one of it.
+    /// Which microphone: the list, one of it, and the optional second channel on the same device.
     Microphone,
     Input(u8),
+    SecondInput(u8),
     /// Where the voice comes out: with the song (0), or on one of `voice_out::places`.
     Out(u8),
     /// Toggles the 32-frame karaoke buffer target.
@@ -95,6 +96,8 @@ pub(crate) struct Stage {
     /// The mixer insert of whoever sings here.
     insert: Option<u16>,
     microphone: Option<crate::capture::Input>,
+    /// Optional second microphone channel on the same device.
+    second_microphone: Option<crate::capture::Input>,
     /// The microphone's own stream, until a track records from it.
     stream: Option<crate::capture::InputStream>,
     /// The output that is the voice's own.
@@ -193,6 +196,8 @@ const SUPER_LOW_BLOCK: u32 = 32;
 
 /// The microphone that was picked on the stage, by name.
 const PICKED: &str = "karaoke_microphone";
+/// The optional second microphone channel on the same device, by name.
+const PICKED_SECOND: &str = "karaoke_second_microphone";
 /// The output of its own that the voice was given there, by name; none: it is with the song.
 const OUT: &str = "karaoke_voice_output";
 /// Whether the karaoke requests 32-frame buffers.
@@ -266,6 +271,20 @@ pub(crate) fn act(app: &mut App, act: Act) {
                 crate::prefs::set_text(PICKED, &name);
                 listen_to(app, input);
             }
+        }
+        Act::SecondInput(k) => {
+            let Some(first) = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone()) else { return };
+            if k == 0 {
+                crate::prefs::set_text(PICKED_SECOND, "");
+                if let Some(stage) = stage(app) { stage.second_microphone = None; }
+            } else if let Some((name, second)) = second_candidates(&inputs(), &first).into_iter().nth(usize::from(k - 1)) {
+                crate::prefs::set_text(PICKED_SECOND, &name);
+                if let Some(stage) = stage(app) { stage.second_microphone = Some(second); }
+            } else {
+                return;
+            }
+            let_out(app, &first);
+            sound(app);
         }
         Act::Out(k) => {
             let name = usize::from(k).checked_sub(1).and_then(|k| voice_out::places().into_iter().nth(k)).map(|(name, _)| name);
@@ -643,12 +662,31 @@ fn open_voice(app: &mut App) {
     listen_to(app, input);
 }
 
+fn second_candidates(all: &[(String, crate::capture::Input)], first: &crate::capture::Input) -> Vec<(String, crate::capture::Input)> {
+    all.iter()
+        .filter(|(_, input)| {
+            !input.stereo
+                && input.device == first.device
+                && input.asio == first.asio
+                && input.first != first.first
+                && !(first.stereo && input.first == first.first + 1)
+        })
+        .cloned()
+        .collect()
+}
+
+fn saved_second(all: &[(String, crate::capture::Input)], first: &crate::capture::Input) -> Option<crate::capture::Input> {
+    let name = crate::prefs::text(PICKED_SECOND).filter(|name| !name.is_empty())?;
+    second_candidates(all, first).into_iter().find(|(cand, _)| *cand == name).map(|(_, input)| input)
+}
+
 fn listen_to(app: &mut App, input: crate::capture::Input) {
     if app.audio_rec.is_some() { return; }
     crate::capture::set_last_input(&input);
     app.on_stage = true;
     if crate::audio_cfg::short(Some(effective_block(app.state.stage.as_deref()))) { app.transport.reopen(); }
-    if let Some(stage) = stage(app) { (stage.microphone, stage.stream) = (Some(input.clone()), None); }
+    let second = saved_second(&inputs(), &input);
+    if let Some(stage) = stage(app) { (stage.microphone, stage.second_microphone, stage.stream) = (Some(input.clone()), second, None); }
     if let Some(insert) = app.state.stage.as_ref().and_then(|stage| stage.insert) {
         arm(app, insert, &input);
     } else if !input.asio && !crate::transport::is_headless() {
@@ -675,8 +713,9 @@ fn let_out(app: &mut App, input: &crate::capture::Input) {
         out => out.and_then(Result::ok),
     };
     let now = sound_of(&app.state);
+    let second = app.state.stage.as_ref().and_then(|stage| stage.second_microphone.as_ref()).map(|m| m.first);
     live_voice::voice().aside(out.is_some());
-    live_voice::voice().start(input, out.as_ref().map_or(rate, |out| out.rate), now);
+    live_voice::voice().start_duet(input, second, out.as_ref().map_or(rate, |out| out.rate), now);
     let air = over_air();
     if let Some(stage) = stage(app) {
         stage.air = air.contains(&input.device) || air.contains(out.as_ref().map_or(&song, |out| &out.place.device));
@@ -805,10 +844,26 @@ fn listen(app: &mut App) {
 fn microphones(app: &mut App) {
     let at = app.hits.iter().rev().find(|hit| hit.action == Action::Stage(Act::Microphone)).map_or((0.0, 0.0), |hit| (hit.rect.x, hit.rect.bottom() + 6.0));
     let now = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone());
-    let mut items: Vec<PItem> = (0u8..).zip(inputs()).map(|(k, (name, input))| {
+    let all_inputs = inputs();
+    let mut items: Vec<PItem> = (0u8..).zip(all_inputs.iter().cloned()).map(|(k, (name, input))| {
         PItem::new(name, Cmd::Press(Box::new(Action::Stage(Act::Input(k))))).mark(crate::playlist::Mark::Radio(now.as_ref() == Some(&input)))
     }).collect();
     if items.is_empty() { return say(app, "Connect a microphone to sing"); }
+    if let Some(first) = now.as_ref() {
+        let seconds = second_candidates(&all_inputs, first);
+        if !seconds.is_empty() {
+            let cur2 = app.state.stage.as_ref().and_then(|stage| stage.second_microphone.clone());
+            let mut sub = vec![
+                PItem::new("None", Cmd::Press(Box::new(Action::Stage(Act::SecondInput(0)))))
+                    .mark(crate::playlist::Mark::Radio(cur2.is_none())),
+            ];
+            sub.extend((1u8..).zip(seconds).map(|(k, (_, input))| {
+                PItem::new(input.label(), Cmd::Press(Box::new(Action::Stage(Act::SecondInput(k)))))
+                    .mark(crate::playlist::Mark::Radio(cur2.as_ref() == Some(&input)))
+            }));
+            items.push(PItem::sub("Second microphone", sub));
+        }
+    }
     let places = voice_out::places();
     if places.len() > 1 {
         let own = app.state.stage.as_ref().and_then(|stage| stage.out.as_ref()).map(|out| out.place.clone());

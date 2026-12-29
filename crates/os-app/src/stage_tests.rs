@@ -908,3 +908,64 @@ fn prepare_pauses_while_singing_and_never_overwrites_saved_projects() {
     assert_eq!(sl.status(0), os_live::karaoke::SongStatus::Ready);
     assert_eq!(sl.next_to_prepare(false), Some(1));
 }
+
+#[test]
+fn second_microphone_only_offers_same_device_channels_and_survives_next() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let volt1 = crate::capture::Input { device: "Volt 476".into(), asio: false, first: 0, stereo: false };
+    let volt2 = crate::capture::Input { device: "Volt 476".into(), asio: false, first: 1, stereo: false };
+    let volt12 = crate::capture::Input { device: "Volt 476".into(), asio: false, first: 0, stereo: true };
+    let volt_asio = crate::capture::Input { device: "Volt 476".into(), asio: true, first: 1, stereo: false };
+    let other = crate::capture::Input { device: "USB Mic".into(), asio: false, first: 0, stereo: false };
+    let all = vec![
+        ("Volt 476  ·  1".into(), volt1.clone()),
+        ("Volt 476  ·  2".into(), volt2.clone()),
+        ("Volt 476  ·  1 / 2".into(), volt12),
+        ("Volt 476  ·  2 (ASIO)".into(), volt_asio),
+        ("USB Mic".into(), other.clone()),
+    ];
+    let cands = second_candidates(&all, &volt1);
+    assert_eq!(cands.len(), 1);
+    assert_eq!(cands[0].1, volt2);
+    // Persisting another device or the same channel is ignored.
+    crate::prefs::set_text(PICKED_SECOND, "USB Mic");
+    assert_eq!(saved_second(&all, &volt1), None);
+    crate::prefs::set_text(PICKED_SECOND, "Volt 476  ·  2");
+    assert_eq!(saved_second(&all, &volt1), Some(volt2.clone()));
+    assert_eq!(saved_second(&all, &volt2), None);
+    assert_eq!(saved_second(&all, &other), None);
+    crate::prefs::set_text(PICKED_SECOND, "");
+
+    // Next keeps both mics open in LiveVoice.
+    let dir = tempfile::tempdir().unwrap();
+    let s1 = dir.path().join("One.wav");
+    let s2 = dir.path().join("Two.wav");
+    singer_in(&s1);
+    singer_in(&s2);
+    let (mut app, _) = studio();
+    app.act(Action::Stage(Act::Open));
+    app.act(Action::Stage(Act::Alone));
+    if let Some(stage) = stage(&mut app) {
+        stage.microphone = Some(volt1.clone());
+        stage.second_microphone = Some(volt2.clone());
+    }
+    live_voice::voice().start_duet(&volt1, Some(volt2.first), 48_000, sound_of(&app.state));
+    assert!(live_voice::voice().has_second());
+    crate::stage_setlist::add_paths(&mut app, &[s1]);
+    crate::stage_setlist::add_paths(&mut app, &[s2]);
+    let p1 = dir.path().join("One.lmn");
+    let p2 = dir.path().join("Two.lmn");
+    let before = app.state.session.project.clone();
+    os_session::project_io::write_in(&mut app.state.session, &p1, before.clone(), Vec::new(), &mut |_| {}).0.unwrap();
+    os_session::project_io::write_in(&mut app.state.session, &p2, before, Vec::new(), &mut |_| {}).0.unwrap();
+    if let Some(stage) = stage(&mut app) {
+        stage.setlist.list.songs[0].project = Some(p1.to_string_lossy().into_owned());
+        stage.setlist.list.songs[1].project = Some(p2.to_string_lossy().into_owned());
+    }
+    select_setlist_song(&mut app, 0);
+    next_setlist_song(&mut app);
+    assert!(live_voice::voice().has_second());
+    assert_eq!(app.state.stage.as_ref().unwrap().second_microphone, Some(volt2));
+    app.act(Action::Stage(Act::Open));
+    tick(&mut app);
+}
