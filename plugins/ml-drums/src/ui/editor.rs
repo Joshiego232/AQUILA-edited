@@ -1934,4 +1934,47 @@ mod file_drop_tests {
         shared.kit.restore(&undo.pads);
         assert_eq!(shared.kit.pads[index].sample_path, before[index].sample_path);
     }
+
+    #[test]
+    fn pad_grid_drops_hit_every_pad_in_both_banks_with_pad_1_at_the_bottom() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/default_samples/sd_1.wav");
+        let files = [egui::DroppedFile { path: Some(path), ..Default::default() }];
+        let context = egui::Context::default();
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1060.0, 540.0));
+        let shared = SharedState::new();
+        let snap = DisplaySnapshot::from_shared(&shared);
+        let triggers = std::array::from_fn::<_, NUM_PADS, _>(|_| std::sync::atomic::AtomicU8::new(0));
+        for bank in 0..2 {
+            let mut state = EditorState::default();
+            state.pad_workspace.bank = bank;
+            state.selected_pad = Some(bank * crate::engine::kit::BANK_PADS);
+            let mut actions = Vec::new();
+            let input = egui::RawInput { screen_rect: Some(bounds), ..Default::default() };
+            let _ = context.run(input, |ctx| {
+                theme::setup_style(ctx);
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.add_space(44.0);
+                    pad_workspace::draw(ui, &mut state, &snap, &triggers, &mut actions);
+                });
+            });
+            let start = bank * crate::engine::kit::BANK_PADS;
+            let pad1 = state.pad_rects[start].unwrap();
+            let pad4 = state.pad_rects[start + 3].unwrap();
+            let pad13 = state.pad_rects[start + 12].unwrap();
+            assert!(pad1.center().y > pad13.center().y, "bank {bank}: pad 1 must sit below pad 13");
+            assert!(pad1.center().x < pad4.center().x, "bank {bank}: pad 1 must sit left of pad 4");
+            for offset in 0..crate::engine::kit::BANK_PADS {
+                let index = start + offset;
+                let center = state.pad_rects[index].unwrap().center();
+                let (hit, _) = dropped_sample(&state.pad_rects, Some(center), &files).unwrap();
+                assert_eq!(hit, index, "bank {bank}: drop at pad {} center hit pad {}", offset + 1, hit - start + 1);
+            }
+            // In unflipped window coordinates (y=0 at bottom), dropping on pad 1 lands in the upper rows (9..16).
+            let grid_top = pad13.top();
+            let grid_bottom = pad1.bottom();
+            let unflipped = egui::pos2(pad1.center().x, grid_top + (grid_bottom - pad1.center().y));
+            let (wrong_hit, _) = dropped_sample(&state.pad_rects, Some(unflipped), &files).unwrap();
+            assert!(wrong_hit >= start + 8, "unflipped drop landed on pad {}", wrong_hit - start + 1);
+        }
+    }
 }

@@ -37,3 +37,7 @@ cocoa = "0.24.0"
 core-foundation = "0.9.1"
 objc = "0.2.7"
 uuid = { version = "0.8", features = ["v4"] }
+
+[[test]]
+name = "macos_drag_coords"
+harness = false
