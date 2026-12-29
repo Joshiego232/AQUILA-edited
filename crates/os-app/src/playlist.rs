@@ -8701,8 +8701,7 @@ pub(crate) fn delete_playlist_rows(app: &mut App, selected: Option<u16>) -> Opti
     }
     let (unused_channels, unused_inserts) = unused_links_for_deleted_rows(s, &rows);
     let attached = crate::attached_mixer::active(s);
-    let mirror = crate::attached_mixer::mirror_structure(s);
-    let compound = !unused_channels.is_empty() || (!unused_inserts.is_empty() && !(attached && mirror));
+    let compound = !unused_channels.is_empty() || (!unused_inserts.is_empty() && !attached);
     let previous = compound.then(|| app.state.history.begin_sequence());
     if attached {
         if let Some(message) = crate::attached_mixer::delete_lanes(app, &rows) {
@@ -8716,7 +8715,7 @@ pub(crate) fn delete_playlist_rows(app: &mut App, selected: Option<u16>) -> Opti
         snapshot_as(s, "Delete Playlist tracks");
         for row in rows.into_iter().rev() { delete_track(s, row); }
     }
-    if !unused_inserts.is_empty() && !(attached && mirror) {
+    if !unused_inserts.is_empty() && !attached {
         if let Err(message) = crate::mixer::delete_with_lanes(app, unused_inserts, Vec::new()) {
             if let Some(previous) = previous {
                 crate::history::end_sequence(&mut app.state, previous, "Delete Playlist tracks");
