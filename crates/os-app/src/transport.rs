@@ -6436,6 +6436,338 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn low_latency_recording_is_dry_in_time_with_slow_master_effect() {
+        struct DelayFx {
+            buf: Vec<[f32; 2]>,
+            pos: usize,
+        }
+        impl DelayFx {
+            fn new(frames: usize) -> Self { Self { buf: vec![[0.; 2]; frames], pos: 0 } }
+        }
+        impl os_engine::instrument::HostedEffect for DelayFx {
+            fn reported_delay_fx(&self) -> u32 { self.buf.len() as u32 }
+            fn process_fx(&mut self, _: u32, l: &mut [f32], r: &mut [f32]) {
+                for (a, b) in l.iter_mut().zip(r.iter_mut()) {
+                    let out = self.buf[self.pos];
+                    self.buf[self.pos] = [*a, *b];
+                    self.pos = (self.pos + 1) % self.buf.len();
+                    *a = out[0];
+                    *b = out[1];
+                }
+            }
+        }
+        struct GainFx(f32);
+        impl os_engine::instrument::HostedEffect for GainFx {
+            fn process_fx(&mut self, _: u32, l: &mut [f32], r: &mut [f32]) {
+                for v in l.iter_mut().chain(r.iter_mut()) { *v *= self.0; }
+            }
+        }
+
+        let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                crate::recording_pickup::stop();
+                crate::capture::stop_group();
+                crate::input_monitor::stop_all();
+                set_low_latency_monitoring(true);
+            }
+        }
+        let _reset = Reset;
+
+        const RATE: u32 = 48_000;
+        const BLOCK: usize = 64;
+        const MASTER_DELAY: usize = 1_500;
+        let pulse_at = BLOCK * 20 + 13;
+
+        let run = |low_lat: bool| {
+            crate::recording_pickup::stop();
+            crate::capture::stop_group();
+            crate::input_monitor::stop_all();
+            crate::input_monitor::reset_dropouts();
+            set_low_latency_monitoring(low_lat);
+            crate::input_monitor::monitor().start(1, &crate::capture::Input {
+                device: "Synthetic ASIO".into(), asio: true, first: 0, stereo: false,
+            });
+            crate::capture::start_group();
+            os_session::recording_pickup::start(&[(1, os_model::RecordingPoint::External)], 0.0);
+            let wav = std::env::temp_dir().join(format!("aquila-dry-rec-{}-{low_lat}.wav", std::process::id()));
+            let _ = std::fs::remove_file(&wav);
+            let recorder = crate::capture::Recorder::start(wav.clone(), RATE).unwrap();
+
+            let mut p = Project::default();
+            p.tempo = Some(120.0);
+            p.mixer = (0..2).map(os_model::MixerTrack::new).collect();
+            p.mixer[0].slots_enabled = true;
+            p.mixer[1].slots_enabled = true;
+            p.mixer[1].routes = vec![0];
+            let mut e = Engine::new(&p, &mut SampleLibrary::default(), RATE, PlayMode::Song);
+            e.empty_song_transport();
+            e.set_awake(true);
+            e.set_playback_delay_compensation(true);
+            e.set_effect(0, 0, Arc::new(Mutex::new(DelayFx::new(MASTER_DELAY))));
+            e.set_effect(1, 0, Arc::new(Mutex::new(GainFx(2.0))));
+
+            let (mut r, ctl, shared) = renderer_at(e, RATE);
+            ctl.report.store(true, Ordering::Relaxed);
+            shared.state.store(PLAYING, Ordering::Release);
+            let mut feeder = r.inline.take().unwrap();
+            feeder.queue.block.store(BLOCK, Ordering::Relaxed);
+            let target = feeder.target_frames(BLOCK as u64);
+            feeder.engine.lock().unwrap().set_mixer_input(Box::new(DeviceInput {
+                shared: shared.clone(), ctl, kind: Kind::Song, owner: 1, prime_remaining: target as usize,
+            }));
+            feeder.prime(BLOCK);
+
+            let mut out = vec![0.; BLOCK * 2];
+            let mut heard = None;
+            for n in 0..80 {
+                crate::input_monitor::monitor().push(true, RATE, BLOCK, |_, f| {
+                    if n * BLOCK + f == pulse_at { 0.4 } else { 0.0 }
+                });
+                r.play(&mut out);
+                if feeder.needs_refill() { feeder.fill(0); }
+                if let Some((i, frame)) = out.chunks_exact(2).enumerate().find(|(_, s)| s[0].abs() > 0.2) {
+                    if heard.is_none() { heard = Some((n * BLOCK + i, frame[0])); }
+                }
+            }
+            let (heard_at, heard_amp) = heard.expect("voice pulse reached output");
+            assert_eq!(shared.underruns.load(Ordering::Relaxed), 0);
+            assert_eq!(crate::input_monitor::visible_dropouts(), 0);
+            assert_eq!(crate::recording_pickup::delay(1), 0, "external dry take carries no slot delay");
+            let cap = crate::capture::capture();
+            let recorded_frames = cap.frames();
+            recorder.set_rate(RATE);
+            recorder.finish();
+            let (path, _) = recorder.join().unwrap();
+            let audio = os_engine::sample::load_shared(&path).unwrap();
+            let _ = std::fs::remove_file(&path);
+            let (rec_idx, rec_amp) = audio.left.iter().copied().enumerate()
+                .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+                .expect("recorded samples present");
+            crate::recording_pickup::stop();
+            crate::capture::stop_group();
+            (heard_at - pulse_at, heard_amp, recorded_frames, rec_idx, rec_amp)
+        };
+
+        let (delay_off, amp_off, frames_off, rec_off, rec_amp_off) = run(false);
+        let (delay_on, amp_on, frames_on, rec_on, rec_amp_on) = run(true);
+        eprintln!(
+            "DRY_REC off: heard_delay={delay_off} heard_amp={amp_off:.3} rec_frames={frames_off} rec_idx={rec_off} rec_amp={rec_amp_off:.3}"
+        );
+        eprintln!(
+            "DRY_REC on:  heard_delay={delay_on} heard_amp={amp_on:.3} rec_frames={frames_on} rec_idx={rec_on} rec_amp={rec_amp_on:.3}"
+        );
+        assert_eq!(delay_off - delay_on, MASTER_DELAY, "live monitoring skips the slow master effect");
+        assert!((amp_on - 0.8).abs() < 0.05 && (amp_off - 0.8).abs() < 0.05, "monitoring runs through the 2x vocal chain");
+        assert!((rec_amp_on - 0.4).abs() < 0.05 && (rec_amp_off - 0.4).abs() < 0.05, "recording stays dry");
+        assert_eq!(rec_on, rec_off, "recording placement is unaffected by low-latency monitoring");
+    }
+
+    #[test]
+    fn arming_and_disarming_while_playing_causes_no_clicks() {
+        struct DelayFx {
+            buf: Vec<[f32; 2]>,
+            pos: usize,
+        }
+        impl DelayFx {
+            fn new(frames: usize) -> Self { Self { buf: vec![[0.; 2]; frames], pos: 0 } }
+        }
+        impl os_engine::instrument::HostedEffect for DelayFx {
+            fn reported_delay_fx(&self) -> u32 { self.buf.len() as u32 }
+            fn process_fx(&mut self, _: u32, l: &mut [f32], r: &mut [f32]) {
+                for (a, b) in l.iter_mut().zip(r.iter_mut()) {
+                    let out = self.buf[self.pos];
+                    self.buf[self.pos] = [*a, *b];
+                    self.pos = (self.pos + 1) % self.buf.len();
+                    *a = out[0];
+                    *b = out[1];
+                }
+            }
+        }
+        struct ToneSource { phase: f64, track: usize }
+        impl os_engine::instrument::HostedEffect for ToneSource {
+            fn process_fx(&mut self, rate: u32, l: &mut [f32], r: &mut [f32]) {
+                let _ = self.track;
+                let step = std::f64::consts::TAU * 440.0 / f64::from(rate);
+                for (a, b) in l.iter_mut().zip(r.iter_mut()) {
+                    let s = 0.25 * self.phase.sin() as f32;
+                    self.phase += step;
+                    *a += s;
+                    *b += s;
+                }
+            }
+        }
+        let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                crate::input_monitor::stop_all();
+                set_low_latency_monitoring(true);
+            }
+        }
+        let _reset = Reset;
+
+        const RATE: u32 = 48_000;
+        const BLOCK: usize = 64;
+        set_low_latency_monitoring(true);
+        crate::input_monitor::stop_all();
+        crate::input_monitor::reset_dropouts();
+
+        let mut p = Project::default();
+        p.tempo = Some(120.0);
+        p.mixer = (0..3).map(os_model::MixerTrack::new).collect();
+        p.mixer[0].slots_enabled = true;
+        p.mixer[1].slots_enabled = true;
+        p.mixer[2].slots_enabled = true;
+        p.mixer[1].routes = vec![0];
+        p.mixer[2].routes = vec![0];
+        let mut e = Engine::new(&p, &mut SampleLibrary::default(), RATE, PlayMode::Song);
+        e.empty_song_transport();
+        e.set_awake(true);
+        e.set_playback_delay_compensation(true);
+        e.set_effect(0, 0, Arc::new(Mutex::new(DelayFx::new(1_500))));
+        e.set_effect(2, 0, Arc::new(Mutex::new(ToneSource { phase: 0.0, track: 2 })));
+
+        let (mut r, ctl, shared) = renderer_at(e, RATE);
+        ctl.report.store(true, Ordering::Relaxed);
+        shared.state.store(PLAYING, Ordering::Release);
+        let mut feeder = r.inline.take().unwrap();
+        feeder.queue.block.store(BLOCK, Ordering::Relaxed);
+        feeder.engine.lock().unwrap().set_mixer_input(Box::new(DeviceInput {
+            shared: shared.clone(), ctl, kind: Kind::Song, owner: 1, prime_remaining: 0,
+        }));
+        feeder.prime(BLOCK);
+
+        let mut out = vec![0.; BLOCK * 2];
+        let mut prev: Option<f32> = None;
+        let mut max_step = 0.0f32;
+        let input = crate::capture::Input { device: "Synthetic ASIO".into(), asio: true, first: 0, stereo: false };
+        let warmup = 40usize;
+        for n in 0..220 {
+            if n == 60 || n == 140 {
+                crate::input_monitor::monitor().start(1, &input);
+            } else if n == 100 || n == 180 {
+                crate::input_monitor::monitor().stop();
+            }
+            if crate::input_monitor::monitor().on() {
+                crate::input_monitor::monitor().push(true, RATE, BLOCK, |_, _| 0.0);
+            }
+            r.play(&mut out);
+            if feeder.needs_refill() { feeder.fill(0); }
+            if n >= warmup {
+                for frame in out.chunks_exact(2) {
+                    if let Some(last) = prev {
+                        max_step = max_step.max((frame[0] - last).abs());
+                    }
+                    prev = Some(frame[0]);
+                }
+            }
+        }
+        // Expected max step of a 0.25-amplitude 440 Hz sine at 48 kHz is ~0.0144.
+        let expected_step = 0.25 * (std::f64::consts::TAU * 440.0 / f64::from(RATE)) as f32;
+        eprintln!("ARM_TOGGLE max_step={max_step:.5} expected_sine_step={expected_step:.5}");
+        assert!(max_step < expected_step * 2.0, "click while toggling arm: max_step={max_step} vs {expected_step}");
+        assert_eq!(shared.underruns.load(Ordering::Relaxed), 0);
+        assert_eq!(crate::input_monitor::visible_dropouts(), 0);
+    }
+
+    #[test]
+    fn monitoring_delay_table_before_and_after_at_64_and_128() {
+        struct DelayFx {
+            buf: Vec<[f32; 2]>,
+            pos: usize,
+        }
+        impl DelayFx {
+            fn new(frames: usize) -> Self { Self { buf: vec![[0.; 2]; frames], pos: 0 } }
+        }
+        impl os_engine::instrument::HostedEffect for DelayFx {
+            fn reported_delay_fx(&self) -> u32 { self.buf.len() as u32 }
+            fn process_fx(&mut self, _: u32, l: &mut [f32], r: &mut [f32]) {
+                for (a, b) in l.iter_mut().zip(r.iter_mut()) {
+                    let out = self.buf[self.pos];
+                    self.buf[self.pos] = [*a, *b];
+                    self.pos = (self.pos + 1) % self.buf.len();
+                    *a = out[0];
+                    *b = out[1];
+                }
+            }
+        }
+        let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                crate::input_monitor::stop_all();
+                set_low_latency_monitoring(true);
+            }
+        }
+        let _reset = Reset;
+
+        for rate in [48_000u32, 96_000] {
+            for block in [64usize, 128] {
+                for master_delay in [0usize, 1_500] {
+                    let measure = |asio: bool, low_lat: bool| {
+                        crate::input_monitor::stop_all();
+                        set_low_latency_monitoring(low_lat);
+                        crate::input_monitor::monitor().start(1, &crate::capture::Input {
+                            device: "Synthetic".into(), asio, first: 0, stereo: false,
+                        });
+                        let mut p = Project::default();
+                        p.tempo = Some(120.0);
+                        p.mixer = (0..2).map(os_model::MixerTrack::new).collect();
+                        p.mixer[0].slots_enabled = true;
+                        p.mixer[1].routes = vec![0];
+                        let mut e = Engine::new(&p, &mut SampleLibrary::default(), rate, PlayMode::Song);
+                        e.clear_schedule();
+                        e.set_awake(true);
+                        e.set_playback_delay_compensation(true);
+                        if master_delay > 0 {
+                            e.set_effect(0, 0, Arc::new(Mutex::new(DelayFx::new(master_delay))));
+                        }
+                        let (mut r, ctl, shared) = renderer_at(e, rate);
+                        ctl.report.store(false, Ordering::Relaxed);
+                        shared.state.store(PLAYING, Ordering::Release);
+                        let mut feeder = r.inline.take().unwrap();
+                        feeder.queue.block.store(block, Ordering::Relaxed);
+                        let target = feeder.target_frames(block as u64);
+                        feeder.engine.lock().unwrap().set_mixer_input(Box::new(DeviceInput {
+                            shared, ctl, kind: Kind::Song, owner: 1, prime_remaining: target as usize,
+                        }));
+                        feeder.prime(block);
+                        let mut out = vec![0.; block * 2];
+                        let pulse_at = block * 30 + 7;
+                        let mut heard = None;
+                        for n in 0..90 {
+                            crate::input_monitor::monitor().push(asio, rate, block, |_, f| {
+                                if n * block + f == pulse_at { 0.5 } else { 0.0 }
+                            });
+                            r.play(&mut out);
+                            if feeder.needs_refill() { feeder.fill(0); }
+                            if heard.is_none() {
+                                if let Some(i) = out.chunks_exact(2).position(|s| s[0].abs() > 0.2) {
+                                    heard = Some(n * block + i);
+                                }
+                            }
+                        }
+                        heard.expect("pulse heard") - pulse_at
+                    };
+                    let (asio_before, asio_after) = (measure(true, false), measure(true, true));
+                    let (sep_before, sep_after) = (measure(false, false), measure(false, true));
+                    let ms = |f: usize| f as f64 * 1000.0 / f64::from(rate);
+                    eprintln!(
+                        "DELAY_TABLE rate={rate} block={block} master_delay={master_delay} | ASIO: {asio_before} ({:.2}ms) -> {asio_after} ({:.2}ms) | non-ASIO: {sep_before} ({:.2}ms) -> {sep_after} ({:.2}ms)",
+                        ms(asio_before), ms(asio_after), ms(sep_before), ms(sep_after)
+                    );
+                    assert!(sep_after < sep_before, "non-ASIO must improve at {rate}/{block} master={master_delay}");
+                    if master_delay > 0 {
+                        assert_eq!(asio_before - asio_after, master_delay);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "paced software-only ASIO simulation uses the real feeder thread"]
     fn paced_asio_monitoring_on_the_default_mixer() {
         let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());

@@ -1659,6 +1659,7 @@ mod tests {
         assert!(items[7].children.iter().any(|i| i.cmd == Cmd::Record(Opt::Blend)));
         assert!(items[9].children.iter().any(|i| i.label == "Recording format"));
         let ll = items[9].children.iter().find(|i| i.label == crate::prefs::LOW_LATENCY_MONITORING.label).unwrap();
+        let _ll_lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(ll.cmd, Cmd::Rec(RecCmd::LowLatencyMonitoring(!crate::prefs::check(&crate::prefs::LOW_LATENCY_MONITORING))));
         assert_eq!(ll.mark, crate::playlist::Mark::Check(crate::prefs::check(&crate::prefs::LOW_LATENCY_MONITORING)));
         let was_ll = crate::prefs::check(&crate::prefs::LOW_LATENCY_MONITORING);
@@ -1667,6 +1668,7 @@ mod tests {
         assert_eq!(crate::transport::low_latency_monitoring(), !was_ll);
         crate::prefs::set_check(&crate::prefs::LOW_LATENCY_MONITORING, was_ll);
         assert_eq!(crate::transport::low_latency_monitoring(), was_ll);
+        drop(_ll_lock);
         let modes = &items[9].children.iter().find(|i| i.label == "Recording mode").unwrap().children;
         let current = AudioMode::current();
         assert_eq!(modes[0].cmd, Cmd::Rec(RecCmd::AudioMode(AudioMode::CompTakes)));

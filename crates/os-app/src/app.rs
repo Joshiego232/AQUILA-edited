@@ -2328,6 +2328,7 @@ impl App {
         #[cfg(test)]
         TESTED.with(|tested| if !tested.replace(true) { os_theme::keep_to_this_thread(); });
         crate::prefs::sync_control_speeds();
+        #[cfg(not(test))]
         crate::transport::set_low_latency_monitoring(crate::prefs::check(&crate::prefs::LOW_LATENCY_MONITORING));
         lemon_sampler::set_live_resampling_points(crate::prefs::playback_resampling_points());
         ml_drums::set_live_resampling_points(crate::prefs::playback_resampling_points());
