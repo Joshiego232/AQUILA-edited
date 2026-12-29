@@ -245,6 +245,7 @@ mod tests {
             orig: orig.clone(),
             fresh: false,
             copy_on_move: false,
+            alt_copy: false,
         };
         // Keep the custom scroll anchor while using upstream's nearest edge catch.
         app.state.playlist_scroll.0 = 40.;

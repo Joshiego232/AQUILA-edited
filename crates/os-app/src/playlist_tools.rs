@@ -259,8 +259,8 @@ pub fn cursor(app: &App) -> Option<Cursor> {
         Some(crate::app::Drag::NoteStretch { .. }) => return Some(Cursor::Playlist(PlTool::Slip,STRETCH)),
         Some(crate::app::Drag::NoteResize { .. }) =>
             return Some(Cursor::Playlist(PlTool::Draw, RESIZE)),
-        Some(crate::app::Drag::Pl(pl::PlDrag::Move { .. })) =>
-            return Some(Cursor::Playlist(app.state.playlist.tool, if app.shift { COPYING } else { GRABBING })),
+        Some(crate::app::Drag::Pl(pl::PlDrag::Move { copy_on_move, alt_copy, .. })) =>
+            return Some(Cursor::Playlist(app.state.playlist.tool, if app.shift || *copy_on_move || *alt_copy { COPYING } else { GRABBING })),
         Some(crate::app::Drag::Pl(pl::PlDrag::ResizeL { .. } | pl::PlDrag::ResizeR { .. })) =>
             return Some(Cursor::Playlist(app.state.playlist.tool, RESIZE)),
         _ => {}

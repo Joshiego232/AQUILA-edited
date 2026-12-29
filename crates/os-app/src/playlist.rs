@@ -6104,7 +6104,7 @@ pub enum PlDrag {
     HeaderRange { anchor: u16, base: Vec<u16>, contents: bool },
     Comp { clip: usize, x0: f32, start: u32 },
     /// `fresh` = the clip was just placed (its undo step stays even without a move).
-    Move { x0: f32, y0: f32, scroll_x: f32, track0: u16, orig: Vec<(usize, Clip)>, fresh: bool, copy_on_move: bool },
+    Move { x0: f32, y0: f32, scroll_x: f32, track0: u16, orig: Vec<(usize, Clip)>, fresh: bool, copy_on_move: bool, alt_copy: bool },
     ResizeL { x0: f32, scroll_x: f32, orig: Vec<(usize, Clip)> },
     ResizeR { x0: f32, scroll_x: f32, orig: Vec<(usize, Clip)> },
     Slip { x0: f32, i: usize, orig: Clip },
@@ -6501,7 +6501,7 @@ fn press_track(app: &mut App, grid: Rect, right: bool, track: u16, placement_edg
         app.invalidate();
         return;
     }
-    if !right && (app.ctrl || (tool == PlTool::Select && app.shift)) {
+    if !right && (app.ctrl || (tool == PlTool::Select && app.shift && hit.is_none())) {
         let base = s.playlist.sel.clone();
         let hits = hit.map_or_else(Vec::new, |i| with_groups(s, vec![i]));
         let keep_outside = app.shift || (app.ctrl && hit.is_some() && active_consolidation_range(s).is_some());
@@ -6557,7 +6557,9 @@ fn press_track(app: &mut App, grid: Rect, right: bool, track: u16, placement_edg
             snapshot_placement(s, "Move compound clip", orig.iter().map(|(_, clip)| clip.source));
             close_compound_brush(s);
             s.playlist.sel = selected;
-            app.drag = Some(Drag::Pl(PlDrag::Move { x0: x, y0: y, scroll_x: g.scroll_x, track0: track, orig, fresh: false, copy_on_move: app.shift }));
+            let alt_copy = app.alt && !app.ctrl && !app.shift;
+            let copy_on_move = app.shift || alt_copy;
+            app.drag = Some(Drag::Pl(PlDrag::Move { x0: x, y0: y, scroll_x: g.scroll_x, track0: track, orig, fresh: false, copy_on_move, alt_copy }));
             app.invalidate();
             return;
         }
@@ -6725,7 +6727,7 @@ fn press_track(app: &mut App, grid: Rect, right: bool, track: u16, placement_edg
         }
     }
 
-    if tool == PlTool::Select && !right && !(s.studio && hit.is_some()) {
+    if tool == PlTool::Select && !right && !((s.studio || app.shift || app.alt) && hit.is_some()) {
         s.playlist.sel = hit.map_or_else(Vec::new, |i| with_groups(s, vec![i]));
         if let Some(i) = hit {
             let clip = clips(s)[i].clone();
@@ -6753,7 +6755,7 @@ fn press_track(app: &mut App, grid: Rect, right: bool, track: u16, placement_edg
         // opens what on an audio clip is General ▸ Input ▸ Manage shortcuts' (`crate::shortcuts::clip_double_click`):
         // the clip's own settings are in the Studio skin's inspector, without which it is the channel; with neither
         // row's modifier (a row set to "(disabled)"), the second click is a plain one.
-        if !right && !resizing && !menu && !app.shift && matches!(tool, PlTool::Draw | PlTool::Paint | PlTool::Select) {
+        if !right && !resizing && !menu && !app.shift && !app.alt && matches!(tool, PlTool::Draw | PlTool::Paint | PlTool::Select) {
             let audio = audio_clip_row(s, &c);
             // An automation clip's channel opens its own window too.
             let auto = match c.source {
@@ -6944,7 +6946,7 @@ fn press_track(app: &mut App, grid: Rect, right: bool, track: u16, placement_edg
                     app.drag = Some(Drag::Pl(PlDrag::Paint { template: c, visited: [0; 2] }));
                 } else {
                     app.placed_cursor_at=Some((x,y));
-                    app.drag = Some(Drag::Pl(PlDrag::Move { x0: x, y0: y, scroll_x: g.scroll_x, track0: g.track_at(y), orig: vec![(i, c)], fresh: true, copy_on_move: false }));
+                    app.drag = Some(Drag::Pl(PlDrag::Move { x0: x, y0: y, scroll_x: g.scroll_x, track0: g.track_at(y), orig: vec![(i, c)], fresh: true, copy_on_move: false, alt_copy: false }));
                 }
             }
             Some(i) => {
@@ -7004,13 +7006,15 @@ fn press_track(app: &mut App, grid: Rect, right: bool, track: u16, placement_edg
                 } else {
                     Vec::new()
                 };
+                let alt_copy = app.alt && !app.ctrl && !app.shift;
+                let copy_on_move = app.shift || alt_copy;
                 app.drag = Some(Drag::Pl(match e {
                     -1 => PlDrag::ResizeL { x0: x, scroll_x: g.scroll_x, orig },
                     1 => PlDrag::ResizeR { x0: x, scroll_x: g.scroll_x, orig },
-                    _ => PlDrag::Move { x0: x, y0: y, scroll_x: g.scroll_x, track0: g.track_at(y), orig, fresh: false, copy_on_move: app.shift },
+                    _ => PlDrag::Move { x0: x, y0: y, scroll_x: g.scroll_x, track0: g.track_at(y), orig, fresh: false, copy_on_move, alt_copy },
                 }));
                 // Held without a move, the clips are cloned (Click-and-hold & special gesture functions).
-                if e == 0 && !app.shift {
+                if e == 0 && !copy_on_move {
                     app.hold_start(crate::hold::Kind::Clips);
                 }
             }
@@ -7327,10 +7331,11 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
                 s.playlist.overlay=Some(Overlay::Comp{clip,a:start.min(end),b:start.max(end)});
             }
         }
-        PlDrag::Move { x0, y0, scroll_x, track0, mut orig, copy_on_move, .. } => {
+        PlDrag::Move { x0, y0, scroll_x, track0, mut orig, copy_on_move, alt_copy, .. } => {
             let skip = moved.as_deref().unwrap_or_default();
             let delta = (x - x0 + g.scroll_x - scroll_x) / g.ppt;
-            let mut dt = orig.first().map_or(0, |(_, c)| snap_edge(s, &g, c.position, delta, alt, skip));
+            let free = alt && !alt_copy;
+            let mut dt = orig.first().map_or(0, |(_, c)| snap_edge(s, &g, c.position, delta, free, skip));
             let min_pos = orig.iter().map(|(_, c)| i64::from(c.position)).min().unwrap_or(0);
             dt = dt.max(-min_pos);
             let dk = i32::from(g.rows.rank(g.track_at(y))) - i32::from(g.rows.rank(track0));
@@ -7363,7 +7368,7 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
                 if orig.is_empty() { app.drag = None; return; }
                 s.playlist.sel = orig.iter().map(|(index, _)| *index).collect();
                 app.drag = Some(Drag::Pl(PlDrag::Move {
-                    x0, y0, scroll_x, track0, orig: orig.clone(), fresh: true, copy_on_move: false,
+                    x0, y0, scroll_x, track0, orig: orig.clone(), fresh: true, copy_on_move: false, alt_copy,
                 }));
             }
             let independent: Vec<_> = orig.iter().map(|(_, clip)| {
@@ -7670,8 +7675,14 @@ pub fn drag_end(app: &mut App, d: PlDrag, grid: Rect) {
         let idx: Vec<usize> = orig.iter().map(|&(i, _)| i).collect();
         crate::track_links::route_clips(s, &idx);
     }
-    if !app.alt && let PlDrag::Move { orig, .. } | PlDrag::ResizeL { orig, .. } | PlDrag::ResizeR { orig, .. } = &d {
-        crate::playlist_motion::settle(s, grid, orig);
+    match &d {
+        PlDrag::Move { orig, alt_copy, .. } if !app.alt || *alt_copy => {
+            crate::playlist_motion::settle(s, grid, orig);
+        }
+        PlDrag::ResizeL { orig, .. } | PlDrag::ResizeR { orig, .. } if !app.alt => {
+            crate::playlist_motion::settle(s, grid, orig);
+        }
+        _ => {}
     }
     match d {
         PlDrag::TimeSel { context: Some(at), .. } => {
@@ -12314,5 +12325,79 @@ mod tests {
         assert_eq!(app_off.state.project.channels.len(), before_ch);
         assert_eq!(app_off.state.project.mixer.len(), before_mix);
         crate::prefs::set_check(&crate::prefs::ATTACHED_STRUCTURE, true);
+    }
+
+    #[test]
+    fn select_tool_shift_drag_copies_clip_and_empty_shift_drag_still_marquees() {
+        for design in [os_theme::Design::Lemon, os_theme::Design::Citrus] {
+            let mut app = App::new(None);
+            app.set_design(design, false);
+            app.state.startup_layout_pending = false;
+            if !app.state.shown(crate::app::Win::Playlist) {
+                app.act(crate::app::Action::ToggleWin(crate::app::Win::Playlist));
+            }
+            app.state.raise(crate::app::Win::Playlist);
+            let bar = u32::from(app.state.session.project.ppq.max(4)) * 4;
+            arr_mut(&mut app.state).clips = vec![Clip::new(bar, bar, 0, ClipSource::Pattern(1))];
+            app.state.playlist.tool = PlTool::Select;
+            app.state.playlist.snap = crate::snap::EditorSnap::Main;
+            app.state.global_snap.now = crate::playlist::Snap::Bar;
+            let mut c = os_ui::Canvas::new(1920, 1080, 1.0).unwrap();
+            app.paint(&mut c, None);
+            let grid = app.pl_grid().unwrap();
+            let g = PGeom::new(&app.state, grid);
+            let r = g.clip_rect(&clips(&app.state)[0]);
+            app.mouse_move(r.cx(), r.cy());
+            app.shift = true;
+            app.mouse_down();
+            app.mouse_move(r.cx() + 2.0 * bar as f32 * g.ppt, r.cy());
+            app.mouse_up();
+            app.shift = false;
+            assert_eq!(clips(&app.state).len(), 2, "{design:?}: Shift+drag on clip with Select must duplicate");
+            assert_eq!(clips(&app.state)[0].position, bar, "{design:?}: original stays put");
+            assert_eq!(clips(&app.state)[1].position, bar * 3, "{design:?}: copy lands on target bar");
+
+            // Shift+drag on empty space still draws a marquee.
+            app.mouse_move(r.x + 5.0 * bar as f32 * g.ppt, r.cy());
+            app.shift = true;
+            app.mouse_down();
+            assert!(matches!(app.drag, Some(Drag::Pl(PlDrag::Marquee { keep_outside: true, .. }))), "{design:?}: empty Shift+drag still marquees (drag={:?})", app.drag);
+            app.mouse_up();
+            app.shift = false;
+        }
+    }
+
+    #[test]
+    fn option_alt_drag_copies_clip_with_draw_paint_and_select_snapped() {
+        for tool in [PlTool::Draw, PlTool::Paint, PlTool::Select] {
+            let mut app = App::new(None);
+            app.set_design(os_theme::Design::Lemon, false);
+            app.state.startup_layout_pending = false;
+            if !app.state.shown(crate::app::Win::Playlist) {
+                app.act(crate::app::Action::ToggleWin(crate::app::Win::Playlist));
+            }
+            app.state.raise(crate::app::Win::Playlist);
+            let bar = u32::from(app.state.session.project.ppq.max(4)) * 4;
+            arr_mut(&mut app.state).clips = vec![Clip::new(bar, bar, 0, ClipSource::Pattern(1))];
+            app.state.playlist.tool = tool;
+            app.state.playlist.snap = crate::snap::EditorSnap::Main;
+            app.state.global_snap.now = crate::playlist::Snap::Bar;
+            let mut c = os_ui::Canvas::new(1920, 1080, 1.0).unwrap();
+            app.paint(&mut c, None);
+            let grid = app.pl_grid().unwrap();
+            let g = PGeom::new(&app.state, grid);
+            let r = g.clip_rect(&clips(&app.state)[0]);
+            app.mouse_move(r.cx(), r.cy());
+            app.alt = true;
+            app.mouse_down();
+            assert_eq!(app.cursor(), crate::app::Cursor::Playlist(tool, crate::playlist_tools::COPYING), "{tool:?}: Alt copy cursor");
+            // Drag slightly off bar 3 so we also verify Alt+copy keeps snapping.
+            app.mouse_move(r.cx() + 2.12 * bar as f32 * g.ppt, r.cy());
+            app.mouse_up();
+            app.alt = false;
+            assert_eq!(clips(&app.state).len(), 2, "{tool:?}: Option/Alt+drag must duplicate");
+            assert_eq!(clips(&app.state)[0].position, bar, "{tool:?}: original stays put");
+            assert_eq!(clips(&app.state)[1].position, bar * 3, "{tool:?}: Option/Alt copy snaps to bar");
+        }
     }
 }

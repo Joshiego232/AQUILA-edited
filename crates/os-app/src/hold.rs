@@ -184,7 +184,7 @@ impl App {
             sn => pl::snap_ticks(&self.state, sn, g.bar_w),
         };
         // `fresh`: the copies are a change even where they end up.
-        let d = PlDrag::Move { x0: x0 - unit as f32 * g.ppt, y0, scroll_x, track0, orig: copies, fresh: true, copy_on_move: false };
+        let d = PlDrag::Move { x0: x0 - unit as f32 * g.ppt, y0, scroll_x, track0, orig: copies, fresh: true, copy_on_move: false, alt_copy: false };
         self.drag = Some(Drag::Pl(d.clone()));
         pl::drag_move(self, d, grid);
         self.invalidate();
