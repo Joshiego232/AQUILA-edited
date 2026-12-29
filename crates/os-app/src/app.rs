@@ -9209,7 +9209,7 @@ impl App {
     }
 
     fn mouse_move_with_span(&mut self, x: f32, y: f32, x_span: Option<[f32; 2]>) -> bool {
-        if crate::stage_setlist::drag_move(self, x, y) {
+        if crate::stage_setlist::drag_move(self, x, y) || crate::stage::voice_drag(self, x, false) {
             self.mouse = (x, y);
             self.invalidate();
             return true;
@@ -10643,6 +10643,8 @@ impl App {
             crate::stage_setlist::drag_start(self, i);
             return;
         }
+        if !self.modal_open() && self.top_hit(self.mouse.0, self.mouse.1).is_some_and(|hit| hit.action == Action::Stage(crate::stage::Act::Voice))
+            && crate::stage::voice_drag(self, self.mouse.0, true) { return; }
         self.clear_menu_key();
         self.state.piano.ghost_press = None;
         let previous_control_click = self.control_click.take();
@@ -12358,7 +12360,7 @@ impl App {
         }
     }
     pub fn mouse_up(&mut self) {
-        if crate::stage_setlist::drag_end(self) { return; }
+        if crate::stage_setlist::drag_end(self) || crate::stage::voice_drag_end(self) { return; }
         if self.state.live.open { crate::live_pads::release(self); }
         if self.routing.is_some(){self.routing_release();return;}
         if matches!(self.drag, Some(Drag::MidiWarp { .. })) {

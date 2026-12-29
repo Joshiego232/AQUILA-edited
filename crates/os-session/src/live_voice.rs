@@ -67,6 +67,8 @@ const NO_SECOND: u32 = u32::MAX;
 struct Chains {
     first: Chain,
     second: Option<Chain>,
+    /// What the song beside the voice is turned down to.
+    song: f32,
 }
 
 pub struct LiveVoice {
@@ -147,7 +149,7 @@ impl LiveVoice {
         let second = second.map(|_| Chain::new(rate, sound));
         self.shown.margin.store(first.read.margin as u32, Relaxed);
         self.software_frames.store(first.tune.latency() + first.read.margin as u32, Relaxed);
-        *chain = Some(Box::new(Chains { first, second }));
+        *chain = Some(Box::new(Chains { first, second, song: 1.0 }));
         self.on.store(true, Release);
     }
 
@@ -302,23 +304,26 @@ impl LiveVoice {
         let aside = self.aside.load(Relaxed);
         let split = aside && chains.first.sound.split;
         chains.first.sound.open &= !aside;
-        if let Some(sec) = chains.second.as_mut() { sec.sound.open &= !aside; }
+        chains.first.apart = aside;
+        if let Some(sec) = chains.second.as_mut() { sec.sound.open &= !aside; sec.apart = aside; }
         let from = self.rate.load(Relaxed);
         if from == 0 { return; }
         let mut holes = 0u64;
         for part in stereo.chunks_mut(2 * MOST) {
             let frames = part.len() / 2;
             let h1 = chains.first.analyze_block(frames, &self.ring, from);
+            // Where the voice may not get louder the song gets quieter, and the desk or the loudspeaker makes up for both.
+            let (song, slow) = (if aside { 1.0 } else { chains.first.song() }, 1.0 / (0.4 * chains.first.rate));
+            if song < 1.0 || chains.song < 0.999 {
+                for two in part.chunks_exact_mut(2) {
+                    chains.song += (song - chains.song) * slow;
+                    for x in two { *x *= chains.song; }
+                }
+            }
             if let Some(sec) = chains.second.as_mut() {
                 let h2 = sec.analyze_block(frames, &self.ring2, from);
                 let duck = bleed_targets(&chains.first, sec);
-                let shared_room = chains.first.sound.open.then(|| {
-                    (
-                        chains.first.room.share + sec.room.share,
-                        chains.first.room.cap.min(sec.room.cap),
-                        chains.first.room.asks > 0 || sec.room.asks > 0,
-                    )
-                });
+                let shared_room = chains.first.sound.open.then(|| chains.first.room.share + sec.room.share);
                 let own1 = chains.first.finish_block(frames, duck[0], shared_room);
                 let own2 = sec.finish_block(frames, duck[1], shared_room);
                 if split {
@@ -411,6 +416,16 @@ struct Chain {
     env: f32,
     block_rms: f32,
     duck: f32,
+    /// The most it is raised by now, which `Room` says.
+    most: f32,
+    /// After a howl it takes a step back, and comes forward again slowly.
+    back: f32,
+    howls: u32,
+    /// How loud the microphone is and was, and for how long it has been loud without a breath.
+    loud: [f32; 2],
+    breathless: f32,
+    /// It has an output of its own.
+    apart: bool,
 }
 
 impl Chain {
@@ -423,7 +438,7 @@ impl Chain {
             rate: hz, sound, read: Reader::default(), low: Svf::default(), low_cut: Tuning::flat(85.0, f64::from(rate)), clean, howl: Howl::new(hz),
             tune: SnapTune::new(rate, [u16::MAX, sound.key.into(), sound.scale.into(), 2], 1), squeeze: Squeeze::default(), space: Space::new(hz), room: Room::new(hz),
             gain: [0.0; 2], mono: vec![0.0; MOST], other: vec![0.0; MOST], pair: vec![0.0; 2 * MOST], pitch: [0.0; 2], unvoiced: 0, peak: 0.0,
-            env: 0.0, block_rms: 0.0, duck: 1.0,
+            env: 0.0, block_rms: 0.0, duck: 1.0, most: if sound.open { 0.1 } else { 4.0 }, back: 1.0, howls: 0, loud: [0.0; 2], breathless: 0.0, apart: false,
         }
     }
 
@@ -459,17 +474,53 @@ impl Chain {
         hole
     }
 
-    fn finish_block(&mut self, frames: usize, duck_target: f32, shared_room: Option<(f32, f32, bool)>) -> f32 {
-        let level = self.sound.level * self.sound.level * 1.6;
-        let most = if self.sound.open {
-            match shared_room {
-                Some((share, cap, asking)) => self.room.most_shared(level * LIFT, share, cap, asking),
-                None => self.room.most(level * LIFT),
-            }
-        } else {
-            1.0
-        };
-        let wanted = if self.sound.heard { [level * most, self.sound.echo * self.sound.echo] } else { [0.0; 2] };
+    /// How loud the voice is to be: 1 is as it comes.
+    fn wanted(&self) -> f32 { self.sound.level * self.sound.level * 1.6 }
+
+    /// What the song is to be turned down to for the voice to stand over it as it was asked to.
+    fn song(&self) -> f32 {
+        let wanted = self.wanted();
+        if !self.sound.heard || wanted <= 0.0 { return 1.0; }
+        let over = (FULL / wanted).min(1.0);
+        // A voice as it comes from a microphone that is set right is raised by 2 dB, and not before the room is known.
+        let held = if self.sound.open && self.room.told > 0 { (self.room.most / (1.3 * wanted.min(FULL))).min(1.0) } else { 1.0 };
+        (over * held).max(0.3)
+    }
+
+    /// With the pitch corrected what goes round and round has no frequency of its own, and nothing to cut out. But it fills the
+    /// microphone and takes no breath, which nobody who sings can do.
+    fn brake(&mut self, long: f32) {
+        let power = self.block_rms * self.block_rms;
+        self.loud[0] += (power - self.loud[0]) * (long / 0.05).min(1.0);
+        self.loud[1] = self.loud[0].max(self.loud[1] * (-long / 0.7).exp());
+        // -13 dB: louder than a voice should come, and 8 dB is what a breath takes.
+        if self.loud[0] < 0.05 || self.loud[0] < 0.16 * self.loud[1] { self.breathless = 0.0; return; }
+        self.breathless += long;
+        if self.breathless > 0.7 { self.back = (self.back * 0.71).max(0.125); self.breathless = 0.45; }
+    }
+
+    fn finish_block(&mut self, frames: usize, duck_target: f32, shared_room: Option<f32>) -> f32 {
+        let level = self.wanted().min(if self.apart { f32::MAX } else { FULL });
+        // What may come round again is the gain of this very moment. Held against the most that a whisper is raised by, a loud
+        // voice lost 9 dB and more that nothing asked for.
+        let long = frames as f32 / self.rate;
+        let most = match shared_room {
+            _ if !self.sound.open => 4.0,
+            Some(share) => self.room.most_shared(long, share),
+            None => self.room.most(long),
+        }.min(4.0);
+        // 3 dB for every howl, 18 at most; a quarter of a dB comes back every second.
+        self.back = (self.back * (0.0288 * long).exp()).min(1.0);
+        self.brake(long);
+        while self.howls != self.howl.count {
+            self.howls = self.howls.wrapping_add(1);
+            let certain = self.howl.guesses == 0;
+            self.howl.guesses = self.howl.guesses.saturating_sub(1);
+            self.back = (self.back * if certain { 0.71 } else { 0.84 }).max(0.125);
+            // The loudspeaker is nearer than it was taken for.
+            self.room.share = (self.room.share * 1.2).min(2.0);
+        }
+        let wanted = if self.sound.heard { [level * self.back, self.sound.echo * self.sound.echo] } else { [0.0; 2] };
         let glide = 1.0 / (0.02 * self.rate);
         let duck_down = 1.0 / (0.015 * self.rate);
         let duck_up = 1.0 / (0.002 * self.rate);
@@ -483,7 +534,8 @@ impl Chain {
                 self.duck = (self.duck + duck_up).min(duck_target);
             }
             let input = if self.duck == 1.0 { two[0] } else { two[0] * self.duck };
-            let dry = self.squeeze.even(input, self.rate) * self.gain[0];
+            self.most += (most - self.most).clamp(-4.0 * glide, 4.0 * glide);
+            let dry = input * (self.squeeze.gain(input, self.rate) * self.gain[0]).min(self.most);
             let wet = self.space.around(dry);
             let voice = wet.map(|wet| dry + wet * self.gain[1]);
             own += (voice[0] * voice[0] + voice[1] * voice[1]) * 0.5;
@@ -576,20 +628,25 @@ impl Reader {
     }
 }
 
-/// What the quietest voice is raised by (9 dB).
-const LIFT: f32 = 2.82;
+/// With the song beside it the voice is raised by 3 dB at most: the rest is taken from the song, and nothing clips.
+const FULL: f32 = 1.41;
+/// One in so many of the moments that tell how near the loudspeaker is has nobody singing in it.
+const QUIETEST: usize = 12;
+/// What lies between those and all of them.
+const BIAS: f32 = 1.5;
 
 /// Holds the loud moments and lifts the quiet ones.
 #[derive(Default)]
 struct Squeeze { heard: f32 }
 
 impl Squeeze {
-    fn even(&mut self, x: f32, rate: f32) -> f32 {
+    /// What `x` is raised by.
+    fn gain(&mut self, x: f32, rate: f32) -> f32 {
         let power = x * x;
         self.heard += (power - self.heard) * if power > self.heard { 1.0 / (0.004 * rate) } else { 1.0 / (0.12 * rate) };
         // 3:1 over -28 dB, and 9 dB more of everything.
         let over = (10.0 * self.heard.max(1e-9).log10() + 28.0).max(0.0);
-        x * 10f32.powf((9.0 - over * 0.667) / 20.0)
+        10f32.powf((9.0 - over * 0.667) / 20.0)
     }
 }
 
@@ -640,27 +697,22 @@ struct Room {
     past: [f32; 12],
     /// How much of what is sent is the voice.
     own: f32,
-    ratios: [f32; 96],
+    /// Heard over sent, in the moments that can tell: five seconds of them.
+    ratios: [f32; 512],
     next: usize,
     known: usize,
+    told: u32,
     /// The part of what is heard that comes from the loudspeaker, as an amplitude.
     share: f32,
     most: f32,
-    /// A sound that stays without a pause may still be a round one: the voice is taken back for a moment, and what is
-    /// heard then tells. `cap` is what that has shown.
-    loud: f32,
-    steady: u32,
-    asks: u32,
-    before: f32,
-    cap: f32,
 }
 
 impl Room {
     fn new(rate: f32) -> Room {
         Room {
-            slot: (rate / 100.0) as usize, heard: (0.0, 0), sent: (0.0, 0), past: [0.0; 12], own: 0.0, ratios: [0.0; 96], next: 0, known: 0,
+            slot: (rate / 100.0) as usize, heard: (0.0, 0), sent: (0.0, 0), past: [0.0; 12], own: 0.0, ratios: [0.0; 512], next: 0, known: 0, told: 0,
             // Near, until it is known.
-            share: 0.5, most: 0.1, loud: 0.0, steady: 0, asks: 0, before: 0.0, cap: 1.0,
+            share: 0.5, most: 0.1,
         }
     }
 
@@ -693,51 +745,50 @@ impl Room {
     fn judge(&mut self, heard: f32) {
         // Only where the loudspeaker was even for a while: nobody knows how late it is heard.
         let (low, high) = self.past.iter().fold((f32::MAX, 0.0f32), |(low, high), p| (low.min(*p), high.max(*p)));
-        // Nor does it tell anything while somebody sings and the loudspeaker has little else.
-        if low > 0.3 * high && high > 1e-6 && (self.own < 0.1 || heard < 0.16 * self.loud) {
-            self.ratios[self.next] = heard / high;
+        let sent = self.past.iter().sum::<f32>() / self.past.len() as f32;
+        // The microphone hears the singer and the noise of the room as well, so what comes from the loudspeaker is at most this
+        // much. Where the loudspeaker plays the voice and no song, a high figure is the singer himself, singing softly: taken for
+        // the loudspeaker it took the voice back, which made the figure higher still, and in ten seconds nobody was heard.
+        if low > 0.3 * high && high > 1e-6 && (self.own < 0.1 || heard < self.share * self.share * sent) {
+            self.ratios[self.next] = heard / sent;
             self.next = (self.next + 1) % self.ratios.len();
             self.known = (self.known + 1).min(self.ratios.len());
-            if self.next % 4 == 0 {
+            if self.next % 8 == 0 && self.known >= 48 {
                 let mut sorted = self.ratios;
                 let sorted = &mut sorted[..self.known];
-                let k = sorted.len() / 5;
-                self.share = sorted.select_nth_unstable_by(k, f32::total_cmp).1.sqrt();
+                // A singer breathes: in the quietest of these moments the loudspeaker was alone.
+                let k = sorted.len() / QUIETEST;
+                let share = BIAS * sorted.select_nth_unstable_by(k, f32::total_cmp).1.sqrt();
+                // Less is believed at once, more a little at a time (1 dB a second, 6 at first): a long note is no nearer loudspeaker.
+                let rise = if self.told < 40 { 1.057 } else { 1.0096 };
+                self.told = self.told.saturating_add(1);
+                self.share = if share < self.share { share } else { (self.share * rise).min(share) };
             }
         }
-        // A pause of the voice, 8 dB at least, tells that it was one.
-        self.loud = heard.max(self.loud * 0.985);
-        if heard < 0.16 * self.loud || heard < 2e-5 { self.steady = 0; } else { self.steady += 1; }
-        if self.asks > 0 {
-            self.asks -= 1;
-            if self.asks == 0 {
-                if heard < 0.45 * self.before { self.cap *= 0.3; }
-                self.steady = 0;
-            }
-        } else if self.steady > 90 {
-            (self.asks, self.before) = (9, heard);
-        }
-        self.cap = (self.cap * 1.0012).min(1.0);
     }
 
-    /// How much of the voice may go back, if it goes back with `gain`.
-    fn most(&mut self, gain: f32) -> f32 {
-        self.most_shared(gain, self.share, self.cap, self.asks > 0)
+    /// The most that the microphone may be raised by, all in all, `long` seconds after the last time it was asked.
+    fn most(&mut self, long: f32) -> f32 {
+        self.most_shared(long, self.share)
     }
 
     /// With two open mics feeding one loudspeaker, `share` is the sum of both room paths.
-    fn most_shared(&mut self, gain: f32, share: f32, cap: f32, asking: bool) -> f32 {
+    fn most_shared(&mut self, long: f32, share: f32) -> f32 {
         // One frequency always comes back stronger than the whole: 12 dB are left for it.
-        let wanted = (1.0 / (4.0 * share * gain).max(1.0)).min(cap);
-        self.most = if wanted < self.most { wanted } else { (self.most * 1.004).min(wanted) };
-        if asking { self.most * 0.25 } else { self.most }
+        let wanted = 1.0 / (4.0 * share).max(0.05);
+        // Down at once, up by 12 dB in a second.
+        self.most = if wanted < self.most { wanted } else { (self.most * (1.38 * long).exp()).min(wanted) };
+        self.most
     }
 }
 
-/// What whistles when a microphone hears its own loudspeaker: one clean tone on a frequency that does not move at all.
-/// No voice holds one like that, not even for a fifth of a second. It is cut out where it is.
+/// What whistles when a microphone hears its own loudspeaker: a tone on a frequency that does not move at all. No voice holds
+/// one like that, not even for a fifth of a second. Alone it is cut out where it is. In the middle of a song it may be the
+/// song's: then it is taken out of the voice for a moment, and only what dies away with that was a howl.
 struct Howl {
     rate: f32,
+    listens: usize,
+    step: usize,
     heard: Vec<f32>,
     at: usize,
     until: usize,
@@ -748,36 +799,59 @@ struct Howl {
     /// The spectrum of this moment and of the one before: between them a tone turns by its exact frequency.
     spectra: [Vec<Complex<f32>>; 2],
     tones: VecDeque<f32>,
+    /// Tones that stand out of all the rest, and those that were tried and are the song's.
+    tracks: [Track; 6],
+    songs: [(f32, u32); 8],
+    song: usize,
     cuts: [Notch; 6],
     next: usize,
     count: u32,
+    /// How many of them were told from the song's tones: likely, not certain.
+    guesses: u32,
 }
 
 #[derive(Clone, Copy, Default)]
-struct Notch { hz: f32, left: u32, depth: f32, tuning: Option<Tuning>, filters: [Svf; 2] }
+struct Notch {
+    hz: f32,
+    left: u32,
+    depth: f32,
+    tuning: Option<Tuning>,
+    filters: [Svf; 2],
+    /// It is only tried: how strong the tone was before, and how many looks are left until it is told.
+    trial: Option<(f32, u32)>,
+}
 
-const LISTENS: usize = 1024;
-const STEP: usize = 256;
+/// A tone that is followed: where it began, how many looks ago, and how strong it was and is.
+#[derive(Clone, Copy, Default)]
+struct Track { hz: f32, looks: u32, first: f32, now: f32, seen: bool }
+
+/// How much stronger than what is beside it a tone is to be followed (12 dB).
+const STANDS_OUT: f32 = 16.0;
 /// A cut is an eighth of its own frequency wide.
 const NARROW: f64 = 8.0;
 
 impl Howl {
     fn new(rate: f32) -> Howl {
-        let forward = RealFftPlanner::<f32>::new().plan_fft_forward(LISTENS);
-        let turn = std::f32::consts::TAU / LISTENS as f32;
+        // 20 ms, whatever the rate.
+        let listens = (1024.0 * rate / 48_000.0).max(1024.0) as usize;
+        let listens = listens.next_power_of_two();
+        let forward = RealFftPlanner::<f32>::new().plan_fft_forward(listens);
+        let turn = std::f32::consts::TAU / listens as f32;
         Howl {
-            rate, heard: vec![0.0; 2 * LISTENS], at: 0, until: STEP, window: (0..LISTENS).map(|k| 0.5 - 0.5 * (turn * k as f32).cos()).collect(),
-            time: vec![0.0; LISTENS], scratch: vec![Complex::default(); forward.get_scratch_len()], forward,
-            spectra: [vec![Complex::default(); LISTENS / 2 + 1], vec![Complex::default(); LISTENS / 2 + 1]],
-            tones: VecDeque::with_capacity(64), cuts: [Notch::default(); 6], next: 0, count: 0,
+            rate, listens, step: listens / 4, heard: vec![0.0; 2 * listens], at: 0, until: listens / 4,
+            window: (0..listens).map(|k| 0.5 - 0.5 * (turn * k as f32).cos()).collect(),
+            time: vec![0.0; listens], scratch: vec![Complex::default(); forward.get_scratch_len()], forward,
+            spectra: [vec![Complex::default(); listens / 2 + 1], vec![Complex::default(); listens / 2 + 1]],
+            tones: VecDeque::with_capacity(64), tracks: [Track::default(); 6], songs: [(0.0, 0); 8], song: 0,
+            cuts: [Notch::default(); 6], next: 0, count: 0, guesses: 0,
         }
     }
 
     fn cut(&mut self, x: f32) -> f32 {
-        (self.heard[self.at], self.heard[self.at + LISTENS]) = (x, x);
-        self.at = (self.at + 1) % LISTENS;
+        (self.heard[self.at], self.heard[self.at + self.listens]) = (x, x);
+        self.at = (self.at + 1) % self.listens;
         self.until -= 1;
-        if self.until == 0 { self.until = STEP; self.listen(); }
+        if self.until == 0 { self.until = self.step; self.listen(); self.follow(); }
         let mut y = f64::from(x);
         for cut in &mut self.cuts {
             let Some(tuning) = cut.tuning else { continue };
@@ -793,39 +867,123 @@ impl Howl {
     /// The frequency of the last moment, if it was one clean tone.
     fn tone(&mut self) -> Option<f32> {
         self.spectra.swap(0, 1);
-        for (v, (x, w)) in self.time.iter_mut().zip(self.heard[self.at..self.at + LISTENS].iter().zip(&self.window)) { *v = x * w; }
+        for (v, (x, w)) in self.time.iter_mut().zip(self.heard[self.at..self.at + self.listens].iter().zip(&self.window)) { *v = x * w; }
         let _ = self.forward.process_with_scratch(&mut self.time, &mut self.spectra[1], &mut self.scratch);
-        let bin = self.rate / LISTENS as f32;
-        let (from, to) = (((90.0 / bin) as usize + 1).max(2), ((12_000.0 / bin) as usize).min(LISTENS / 2 - 2));
-        let power = |k: usize| self.spectra[1][k].norm_sqr();
+        let (from, to) = self.reach();
         let (mut top, mut all) = (from, 0.0);
-        for k in 2..LISTENS / 2 {
-            let p = power(k);
+        for k in 2..self.listens / 2 {
+            let p = self.power(k);
             all += p;
-            if (from..to).contains(&k) && p > power(top) { top = k; }
+            if (from..to).contains(&k) && p > self.power(top) { top = k; }
         }
-        let own: f32 = (top - 2..=top + 2).map(power).sum();
+        let own = self.around(top);
         // Under -60 dB nobody hears it yet.
-        if own < 0.9 * all || own < 1.5e-7 * (LISTENS * LISTENS) as f32 { return None; }
-        let turn = (self.spectra[1][top] * self.spectra[0][top].conj()).arg() - std::f32::consts::TAU * (top * STEP % LISTENS) as f32 / LISTENS as f32;
-        let turn = turn - std::f32::consts::TAU * (turn / std::f32::consts::TAU).round();
-        Some((top as f32 + turn * LISTENS as f32 / (std::f32::consts::TAU * STEP as f32)) * bin)
+        if own < 0.9 * all || own < self.quiet() { return None; }
+        Some(self.exactly(top))
     }
+
+    fn power(&self, k: usize) -> f32 { self.spectra[1][k].norm_sqr() }
+    fn around(&self, k: usize) -> f32 { (k - 2..=k + 2).map(|k| self.power(k)).sum() }
+    fn quiet(&self) -> f32 { 1.5e-7 * (self.listens * self.listens) as f32 }
+
+    /// The bins from 90 Hz to 12 kHz.
+    fn reach(&self) -> (usize, usize) {
+        let bin = self.rate / self.listens as f32;
+        (((90.0 / bin) as usize + 1).max(2), ((12_000.0 / bin) as usize).min(self.listens / 2 - 9))
+    }
+
+    /// The frequency of the tone in bin `k`: between two looks it turns by that much.
+    fn exactly(&self, k: usize) -> f32 {
+        let (n, step) = (self.listens as f32, self.step);
+        let turn = (self.spectra[1][k] * self.spectra[0][k].conj()).arg() - std::f32::consts::TAU * (k * step % self.listens) as f32 / n;
+        let turn = turn - std::f32::consts::TAU * (turn / std::f32::consts::TAU).round();
+        (k as f32 + turn * n / (std::f32::consts::TAU * step as f32)) * self.rate / n
+    }
+
+    fn looks(&self, seconds: f32) -> u32 { ((seconds * self.rate / self.step as f32) as u32).max(3) }
 
     fn listen(&mut self) {
         let Some(hz) = self.tone() else { self.tones.clear(); return };
         if self.tones.len() == 64 { self.tones.pop_front(); }
         self.tones.push_back(hz);
-        let count = ((0.17 * self.rate / STEP as f32) as usize).clamp(3, 64);
+        let count = self.looks(0.17).min(64) as usize;
         if self.tones.len() < count { return; }
         let (low, high) = self.tones.iter().rev().take(count).fold((f32::MAX, 0.0f32), |(low, high), hz| (low.min(*hz), high.max(*hz)));
         if high / low.max(1.0) > 1.0012 { return; }
-        let place = self.cuts.iter().position(|cut| cut.tuning.is_some() && (cut.hz / hz - 1.0).abs() < 0.02);
-        let k = place.unwrap_or(self.next);
-        if place.is_none() { self.count += 1; self.next = (self.next + 1) % self.cuts.len(); self.cuts[k] = Notch::default(); }
-        let cut = &mut self.cuts[k];
-        (cut.hz, cut.left, cut.tuning) = (hz, (6.0 * self.rate) as u32, Some(Tuning::new(f64::from(hz), NARROW, f64::from(self.rate))));
+        if self.place(hz, None) { self.count += 1; }
         self.tones.clear();
+    }
+
+    /// Cuts `hz` out for six seconds, or for as long as it takes to tell what it is. Whether that is new.
+    fn place(&mut self, hz: f32, trial: Option<f32>) -> bool {
+        let (long, looks) = (6.0, self.looks(0.18));
+        let near = |cut: &Notch| cut.tuning.is_some() && (cut.hz / hz - 1.0).abs() < 0.02;
+        let place = self.cuts.iter().position(near);
+        // One that is tried takes no place from one that is needed.
+        let k = match place {
+            Some(k) => k,
+            None if trial.is_some() => match self.cuts.iter().position(|cut| cut.tuning.is_none()) { Some(k) => k, None => return false },
+            None => { let k = self.next; self.next = (self.next + 1) % self.cuts.len(); k }
+        };
+        if place.is_none() { self.cuts[k] = Notch::default(); }
+        let cut = &mut self.cuts[k];
+        if trial.is_some() && place.is_some() { cut.left = cut.left.max((2.0 * self.rate) as u32); return false; }
+        let new = place.is_none() || cut.trial.is_some();
+        cut.trial = trial.map(|power| (power, looks));
+        (cut.hz, cut.left, cut.tuning) = (hz, (long * self.rate) as u32, Some(Tuning::new(f64::from(hz), NARROW, f64::from(self.rate))));
+        new
+    }
+
+    /// Follows the tones that stand out of everything else, and tries those that do not move.
+    fn follow(&mut self) {
+        for (_, left) in &mut self.songs { *left = left.saturating_sub(1); }
+        // What was tried: has it died away?
+        let bin = self.rate / self.listens as f32;
+        for k in 0..self.cuts.len() {
+            let Some((before, left)) = self.cuts[k].trial else { continue };
+            if left > 1 { self.cuts[k].trial = Some((before, left - 1)); continue; }
+            let hz = self.cuts[k].hz;
+            let at = ((hz / bin).round() as usize).clamp(2, self.listens / 2 - 3);
+            self.cuts[k].trial = None;
+            if self.around(at) < 0.2 * before { self.count += 1; self.guesses += 1; continue; }
+            // It is the song's, or somebody's: it is let alone for a while.
+            self.cuts[k].left = 0;
+            self.songs[self.song] = (hz, self.looks(4.0));
+            self.song = (self.song + 1) % self.songs.len();
+        }
+        for track in &mut self.tracks { track.seen = false; }
+        let ((from, to), quiet) = (self.reach(), self.quiet());
+        let from = from.max(9);
+        let mut tops = [(0.0f32, 0usize); 4];
+        for k in from..to {
+            let p = self.power(k);
+            if p < 0.4 * quiet || p < self.power(k - 1) || p <= self.power(k + 1) { continue; }
+            let own = self.around(k);
+            let beside: f32 = (3..=8).map(|d| self.power(k - d) + self.power(k + d)).sum();
+            if own < quiet || own < STANDS_OUT * beside * 5.0 / 12.0 { continue; }
+            if let Some(least) = tops.iter_mut().min_by(|a, b| a.0.total_cmp(&b.0)) && own > least.0 { *least = (own, k); }
+        }
+        for (own, k) in tops {
+            if k == 0 { continue; }
+            let hz = self.exactly(k);
+            let track = match self.tracks.iter().position(|track| track.looks > 0 && !track.seen && (track.hz / hz - 1.0).abs() < 0.004) {
+                Some(at) => at,
+                None => match self.tracks.iter().position(|track| track.looks == 0) { Some(at) => at, None => continue },
+            };
+            let track = &mut self.tracks[track];
+            if track.looks == 0 || (track.hz / hz - 1.0).abs() > 0.0012 { *track = Track { hz, looks: 0, first: own, now: own, seen: true }; }
+            (track.looks, track.now, track.seen) = (track.looks + 1, own, true);
+        }
+        let enough = self.looks(0.2);
+        for k in 0..self.tracks.len() {
+            let track = self.tracks[k];
+            if !track.seen { self.tracks[k] = Track::default(); continue; }
+            if track.looks < enough { continue; }
+            self.tracks[k] = Track::default();
+            let song = self.songs.iter().any(|(hz, left)| *left > 0 && (hz / track.hz - 1.0).abs() < 0.01);
+            // One that dies away by itself needs nobody.
+            if !song && track.now > 0.5 * track.first { self.place(track.hz, Some(track.now)); }
+        }
     }
 }
 
@@ -952,7 +1110,128 @@ mod tests {
             // In the pause of the fourth second there is an echo and nothing that stays; the singer is heard again.
             let (pause, sings) = (rms(&out[48_000 * 4 - 3_000..48_000 * 4 - 200]), rms(&out[48_000 * 3 + 8_000..48_000 * 3 + 30_000]));
             assert!(pause < 0.35 * sings && pause < 0.02, "{block}, {near}: {pause} in the pause, {sings} while it sings");
-            assert!(sings > if near < 0.2 { 0.03 } else { 0.005 }, "{block}, {near}: only {sings} of the voice");
+            // Without a song nothing tells yet that it is far.
+            assert!(sings > if near < 0.2 { 0.02 } else { 0.005 }, "{block}, {near}: only {sings} of the voice");
+        }
+    }
+
+    /// Somebody who sings phrases: syllables that are 14 dB apart, a breath between the phrases, a pitch that wanders.
+    fn phrases(n: usize) -> f32 {
+        let t = n as f64 / f64::from(RATE);
+        let place = t % 3.0;
+        if place > 2.6 { return 0.0; }
+        let edge = (place / 0.02).min((2.6 - place) / 0.06).clamp(0.0, 1.0);
+        let syllable = 0.2 + 0.8 * (0.5 - 0.5 * (std::f64::consts::TAU * 3.7 * place).cos()).powf(1.5);
+        let turn = 220.0 * t + 6.0 * (0.9 * t).sin() + 0.35 * (5.3 * std::f64::consts::TAU * t).sin();
+        ((1..9).map(|k| (std::f64::consts::TAU * turn * f64::from(k)).sin() / f64::from(k)).sum::<f64>() * 0.22 * syllable * edge) as f32
+    }
+
+    /// A band: a drum, chords that change, and a moment of silence now and then.
+    fn band(n: usize) -> f32 {
+        let t = n as f64 / f64::from(RATE);
+        let (beat, bar) = (t % 0.5, (t / 2.0) as usize % 4);
+        let drum = (std::f64::consts::TAU * (55.0 + 60.0 * (-beat * 30.0).exp()) * beat).sin() * (-beat * 12.0).exp() * 0.5;
+        let hiss = f64::from((n as u32).wrapping_mul(2_654_435_761) as i32) / f64::from(i32::MAX) * (-((t + 0.25) % 0.5) * 25.0).exp() * 0.25;
+        let root = [220.0, 174.6, 196.0, 164.8][bar];
+        let chord = [1.0, 1.26, 1.5].iter().map(|k| (std::f64::consts::TAU * root * k * t).sin() + 0.4 * (std::f64::consts::TAU * 2.0 * root * k * t).sin()).sum::<f64>() * 0.07;
+        (drum + hiss + chord) as f32
+    }
+
+    /// What a loudspeaker's sound arrives as: at once after 9 ms, and by many ways for 0.36 s. All of it has the power of 1.
+    fn room(mut seed: u32) -> Vec<(usize, f32)> {
+        let mut ways: Vec<(usize, f32)> = (0..500).map(|_| {
+            let late = 0.010 + 0.35 * f64::from(noise(&mut seed).abs());
+            ((late * f64::from(RATE)) as usize, noise(&mut seed).signum() * (-6.9 * late / 0.4).exp() as f32)
+        }).collect();
+        let all = ways.iter().map(|(_, a)| a * a).sum::<f32>().sqrt();
+        for (_, a) in &mut ways { *a *= 0.9 / all; }
+        ways.push((432, 0.44));
+        ways
+    }
+
+    struct Heard { voice: Vec<f32>, song: Vec<f32>, howls: u32 }
+
+    /// Singing in a room for `secs`. `near`: how much of its loudspeaker the microphone hears, at a second; `other`: how much of
+    /// the song from a loudspeaker of its own (else both come from the one).
+    fn in_a_room(sound: Sound, secs: usize, sings: impl Fn(usize) -> f32, song: impl Fn(usize) -> f32, near: impl Fn(f32) -> f32, other: Option<f32>) -> Heard {
+        let (ways, elsewhere) = (room(5), room(9));
+        let voice = LiveVoice::new();
+        voice.start(&input(), RATE, sound);
+        voice.aside(other.is_some());
+        let (n, mut seed) = (secs * RATE as usize, 11);
+        let song: Vec<f32> = (0..n).map(song).collect();
+        let (mut sent, mut told) = (Vec::with_capacity(n), Heard { voice: Vec::with_capacity(n), song: Vec::with_capacity(n), howls: 0 });
+        for from in (0..n).step_by(128) {
+            let near = near(from as f32 / RATE as f32);
+            let come: Vec<f32> = (from..from + 128).map(|n: usize| {
+                let heard = |of: &[f32], ways: &[(usize, f32)]| ways.iter().filter(|(late, _)| n >= *late).map(|(late, a)| of[n - late] * a).sum::<f32>();
+                let mut back = heard(&sent, &ways) * near;
+                if let Some(much) = other { back += heard(&song, &elsewhere) * much; }
+                (sings(n) + back + 0.0004 * noise(&mut seed)).clamp(-1.0, 1.0)
+            }).collect();
+            voice.push(false, RATE, 128, None, |_, k| come[k]);
+            let down = || voice.chain.lock().unwrap().as_ref().unwrap().song;
+            let mut stereo: Vec<f32> = (from..from + 128).flat_map(|n| [if other.is_some() { 0.0 } else { song[n] }; 2]).collect();
+            let before = down();
+            if other.is_some() { voice.add_aside(&mut stereo, None); } else { voice.add(&mut stereo, None); }
+            let after = down();
+            for (k, two) in stereo.chunks_exact(2).enumerate() {
+                let left = if other.is_some() { 0.0 } else { song[from + k] * (before + (after - before) * (k + 1) as f32 / 128.0) };
+                sent.push(two[0]);
+                told.voice.push(two[0] - left);
+                told.song.push(left);
+            }
+        }
+        told.howls = voice.howls();
+        told
+    }
+
+    /// What is left of the voice when a loudspeaker in the room holds it, in dB, from the tenth second on.
+    fn left_of(sound: Sound, song: impl Fn(usize) -> f32 + Copy, near: f32) -> f32 {
+        let late = |of: &Heard| rms(&of.voice[10 * RATE as usize..]);
+        let free = in_a_room(Sound { open: false, ..sound }, 16, phrases, song, |_| 0.0, None);
+        20.0 * (late(&in_a_room(Sound { open: true, ..sound }, 16, phrases, song, |_| near, None)) / late(&free)).log10()
+    }
+
+    /// The soft syllables were taken for the loudspeaker: the voice went 30 dB down and stayed there.
+    #[test]
+    fn a_loudspeaker_does_not_take_the_voice_away() {
+        let sound = Sound { tune: 1.0, echo: 0.0, ..Sound::default() };
+        for (name, near, least) in [("a yard away", 0.15, -3.5f32), ("close", 0.4, -7.5)] {
+            let left = left_of(sound, band, near);
+            assert!(left > least, "{name}, with a song: {left:.1} dB");
+        }
+        let left = left_of(sound, |_| 0.0, 0.15);
+        assert!(left > -7.5, "with no song: {left:.1} dB");
+    }
+
+    /// Held by the loudspeaker the voice stands over the song all the same: the song goes down.
+    #[test]
+    fn the_song_makes_room_for_a_voice_that_is_held() {
+        let late = |v: &[f32]| rms(&v[10 * RATE as usize..]);
+        let over = |open: bool, near: f32, level: f32| {
+            let told = in_a_room(Sound { tune: 0.0, echo: 0.0, open, level, ..Sound::default() }, 16, phrases, band, |_| near, None);
+            (20.0 * (late(&told.voice) / late(&told.song)).log10(), late(&told.song))
+        };
+        let (free, full) = over(false, 0.0, 0.8);
+        let (held, down) = over(true, 0.5, 0.8);
+        assert!((held - free).abs() < 3.0 && down < 0.75 * full, "{held:.1} dB over the song instead of {free:.1}, which has {down} of {full}");
+        assert!((over(true, 0.05, 0.8).1 / full - 1.0).abs() < 0.05, "a loudspeaker that is far leaves the song alone");
+        let (raised, down) = over(false, 0.0, 1.2);
+        assert!((raised - free - 7.0).abs() < 1.5 && down < 0.8 * full, "asked for 7 dB more: {:.1}", raised - free);
+    }
+
+    /// The voice's own loudspeaker is turned up and up while the song plays from another: it does not run away.
+    #[test]
+    fn what_goes_round_is_stopped_while_a_song_plays() {
+        for tune in [0.0f32, 1.0] {
+            let sound = Sound { tune, echo: 0.0, open: false, ..Sound::default() };
+            let told = in_a_room(sound, 24, phrases, band, |t| 0.1 * 10f32.powf(t / 20.0), Some(0.25));
+            let second = |s: usize| rms(&told.voice[s * RATE as usize..(s + 3) * RATE as usize]);
+            let (first, last) = (second(3), (12..21).map(second).fold(0.0f32, f32::max));
+            assert!(last < 1.6 * first, "tune {tune}: {first} at first, {last} later, {} howls", told.howls);
+            let calm = in_a_room(sound, 12, phrases, band, |_| 0.1, Some(0.25));
+            assert_eq!(calm.howls, 0, "tune {tune}: nothing goes round here");
         }
     }
 
@@ -1372,8 +1651,8 @@ mod tests {
         // Summed room limit must be strictly lower than a single mic seeing the same room gain.
         let (mut r1, mut r2) = (Room::new(RATE as f32), Room::new(RATE as f32));
         (r1.share, r2.share, r1.most, r2.most) = (0.5, 0.5, 1.0, 1.0);
-        let single_cap = r1.most(1.0 * LIFT);
-        let shared_cap = r2.most_shared(1.0 * LIFT, r1.share + r2.share, r1.cap.min(r2.cap), false);
+        let single_cap = r1.most(0.01);
+        let shared_cap = r2.most_shared(0.01, r1.share + r2.share);
         assert!((shared_cap - single_cap * 0.5).abs() < 1e-4, "shared={shared_cap} vs single={single_cap}");
 
         for (block, near) in [(64, 0.75f32), (128, 0.75), (128, 0.45)] {

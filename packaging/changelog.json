@@ -8,7 +8,9 @@
       "changes": [
         "The stems and words that AQUILA's models find in a song are kept: import the same song again, in any project and under any name, and both are there at once. Settings > File > Clear song memory frees the space.",
         "Karaoke's microphone menu chooses where the music comes out too, beside Voice output: each can go to a device of its own.",
-        "Settings open over Karaoke, also from its microphone menu, and Hear yourself starts on Speakers unless the output is headphones or wireless."
+        "Settings open over Karaoke, also from its microphone menu, and Hear yourself starts on Speakers unless the output is headphones or wireless.",
+        "With Speakers your voice no longer fades away: soft singing was taken for the loudspeaker. It is up to 9 dB louder with the same safety margin, and when it cannot rise further the song goes down instead.",
+        "Howls are found and cut while a song plays too, and a voice that starts to go round and round is turned down by itself. A slider beside the microphone sets how loud your voice is."
       ]
     },
     {

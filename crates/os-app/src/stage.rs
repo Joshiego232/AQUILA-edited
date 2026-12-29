@@ -56,6 +56,8 @@ pub enum Act {
     Microphone,
     Input(u8),
     SecondInput(u8),
+    /// The slider beside the microphone: how loud the voice is.
+    Voice,
     /// Where the voice comes out: with the song (0), or on one of `voice_out::places`.
     Out(u8),
     /// Where the music comes out: the system's own output (0), or one of `music_outputs`.
@@ -154,6 +156,9 @@ pub(crate) struct Stage {
     /// A take was sung to its end or stopped.
     over: bool,
     leaving: bool,
+    /// Where the voice's slider stands, and whether it is held.
+    voice: f32,
+    dragging: bool,
     dressed: Option<(u8, u8, i8)>,
     dressed2: Option<(u8, u8, i8)>,
     /// The output it was opened on, and its rate: headphones that are plugged in are another one.
@@ -213,6 +218,8 @@ const PICKED_SECOND: &str = "karaoke_second_microphone";
 const OUT: &str = "karaoke_voice_output";
 /// Whether voice 1 goes left and voice 2 goes right on a dedicated voice output.
 const SPLIT: &str = "karaoke_voice_split";
+/// Where the voice's slider stands.
+const LOUD: &str = "karaoke_voice_level";
 /// Whether the karaoke requests 32-frame buffers.
 const LOW_LATENCY: &str = "karaoke_low_latency";
 
@@ -324,6 +331,8 @@ pub(crate) fn act(app: &mut App, act: Act) {
             if let Some(input) = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone()) { let_out(app, &input); }
             sound(app);
         }
+        // It is dragged (`voice_drag`).
+        Act::Voice => {}
         // The take would lose its clock.
         Act::Music(_) if app.audio_rec.is_some() => {}
         // Whoever sings hears of it by `tick`, as when headphones are plugged in.
@@ -377,6 +386,7 @@ fn enter(app: &mut App) {
     let mut created = Stage::default();
     created.tune = 2;
     created.echo = 1;
+    created.voice = crate::prefs::text(LOUD).and_then(|at| at.parse().ok()).filter(|at| (0.0..=1.0).contains(at)).unwrap_or(EVEN);
     created.ears = ears(&output.0, &over_air());
     created.output = output;
     created.low = 48.0;
@@ -821,8 +831,39 @@ fn sound_of(s: &State) -> Sound {
     Sound {
         tune: TUNES[usize::from(stage.tune)], key, scale: scale as u8, heard: stage.ears != 2, open: stage.ears == 1,
         split: stage.out.is_some() && split_pref(),
-        level: 0.8, echo: ECHOES[usize::from(stage.echo)], beat: beat as f32,
+        level: loudness(stage.voice), echo: ECHOES[usize::from(stage.echo)], beat: beat as f32,
     }
+}
+
+/// Where the slider stands for a voice as loud as it comes.
+const EVEN: f32 = 0.7;
+
+/// The voice's `Sound::level` for a place of its slider: 30 dB from end to end, and nothing at the very left.
+fn loudness(at: f32) -> f32 { if at <= 0.0 { 0.0 } else { 0.8 * 10f32.powf((at - EVEN) * 30.0 / 40.0) } }
+
+fn voice_place(r: Rect, x: f32) -> f32 {
+    let at = ((x - r.x - 8.0) / (r.w - 16.0)).clamp(0.0, 1.0);
+    // It rests where the voice is as it comes.
+    if (at - EVEN).abs() < 0.03 { EVEN } else { at }
+}
+
+/// The slider was pressed, or the mouse moves while it is held.
+pub(crate) fn voice_drag(app: &mut App, x: f32, pressed: bool) -> bool {
+    if !pressed && app.state.stage.as_ref().is_none_or(|stage| !stage.dragging) { return false; }
+    let Some(r) = app.hits.iter().rev().find(|hit| hit.action == Action::Stage(Act::Voice)).map(|hit| hit.rect) else { return false };
+    if let Some(stage) = stage(app) { (stage.voice, stage.dragging) = (voice_place(r, x), true); }
+    let now = sound_of(&app.state);
+    live_voice::voice().set(now);
+    if let Some(stage) = stage(app) { stage.sounds = Some(now); }
+    app.invalidate();
+    true
+}
+
+pub(crate) fn voice_drag_end(app: &mut App) -> bool {
+    let Some(stage) = stage(app).filter(|stage| stage.dragging) else { return false };
+    stage.dragging = false;
+    crate::prefs::set_text(LOUD, &format!("{:.3}", stage.voice));
+    true
 }
 
 fn sound(app: &mut App) {
@@ -1739,13 +1780,25 @@ fn head(ui: &mut Ui, s: &State, stage: &Stage, w: f32) {
     if late > 0.0 && (stage.ears != 2 && !stage.air || measured.is_some()) { text = format!("{text}  ·  {late:.0} ms"); }
     let font = Font::new(14);
     let text = ui.c.shorten(font, &text, 300.0).into_owned();
-    let wide = ui.c.text_width(font, &text) + 58.0;
+    let loud = if stage.ears == 2 { 0.0 } else { 116.0 };
+    let wide = ui.c.text_width(font, &text) + 58.0 + loud;
     let r = Rect::new(w - 20.0 - wide, y, wide, 34.0);
-    let hot = ui.hit(r, Action::Stage(Act::Microphone), language.text("Microphone"));
+    let menu = Rect::new(r.x, r.y, r.w - if loud > 0.0 { loud + 4.0 } else { 0.0 }, r.h);
+    let hot = ui.hit(menu, Action::Stage(Act::Microphone), language.text("Microphone"));
     ui.c.fill_rrect(r, 17.0, LIGHT.with_alpha(if hot { 46 } else { 22 }));
     let level = (stage.now.level.max(1e-4).log10() * 20.0 + 50.0) / 50.0;
     ui.c.fill_circle(r.x + 20.0, r.cy(), 5.0 + 6.0 * level.clamp(0.0, 1.0), if stage.now.level > 0.98 { PINK } else { MINT }.with_alpha(220));
     ui.c.text_mid(font, r.x + 38.0, r.cy(), if slow { WARM } else { LIGHT }, &text);
+    if loud > 0.0 {
+        // Its own level, in the microphone's own place.
+        let bar = Rect::new(r.right() - loud - 4.0, r.y, loud, r.h);
+        let hot = ui.hit(bar, Action::Stage(Act::Voice), language.text("Voice"));
+        let (from, to) = (bar.x + 8.0, bar.right() - 8.0);
+        let at = from + (to - from) * stage.voice;
+        ui.c.fill_rrect(Rect::new(from, bar.cy() - 2.0, to - from, 4.0), 2.0, LIGHT.with_alpha(50));
+        ui.c.fill_rrect(Rect::new(from, bar.cy() - 2.0, at - from, 4.0), 2.0, MINT);
+        ui.c.fill_circle(at, bar.cy(), if hot || stage.dragging { 8.0 } else { 7.0 }, LIGHT);
+    }
     if slow {
         let font = Font::new(13);
         let text = language.text("Wireless headphones are late: use a cable");

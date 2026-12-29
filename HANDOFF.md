@@ -2010,3 +2010,16 @@ Nato da `0c429ee1` (`lavoro/karaoke-scaletta`).
 **Music output** (stesso ramo): nel menu del microfono, `Act::Music` cambia il dispositivo della base con `App::set_audio`; `AudioCfg::chosen` evita che il buffer corto del karaoke resti in Settings.
 
 **Settings sul palco** (stesso ramo): si aprivano senza essere disegnate (`views::paint` usciva prima). **Hear yourself** parte da Speakers; Headphones solo se il nome dell'uscita lo dice, Off per il Bluetooth.
+
+## 74. La voce con le casse (ramo `lavoro/voce-alta`)
+
+L'owner, 29/12, con Volt e Soundcore: "la voce è bassa sul speakers", "non si sente praticamente". Riprodotto con voce, musica e stanza realistiche (`strumenti/simulazione-stanza/` nella cartella degli agenti, fuori da git).
+
+- **Il difetto:** `Room::judge` prendeva la voce sommessa per il suono della cassa. La voce scendeva, il conto saliva, e in dieci secondi era 30-40 dB sotto. Ora, dove la cassa manda solo la voce, un valore alto non conta; `share` è il momento più quieto degli ultimi cinque secondi, scende subito e sale piano. Con una voce troppo regolare (`sung` delle prove) il difetto non si vedeva.
+- **Il guadagno di quel momento** (`Squeeze::gain`) si tiene sotto il limite, non quello del sussurro (+9 dB): la voce forte guadagna fino a 9 dB. Il margine resta 12 dB.
+- **Tolte le interruzioni** di 90 ms che ogni secondo controllavano se il suono era un giro (`asks`, `cap`).
+- **La base fa posto** (`Chain::song`): se la voce è trattenuta scende la musica, fino a 10 dB. Solo con la canzone, mai con l'uscita propria.
+- **`Howl::follow`:** segue i toni che spiccano anche con la musica, li toglie per 0,18 s e tiene il taglio solo se muoiono; quelli della canzone li lascia stare. Prima un tono doveva essere il 90% di tutto.
+- **Dopo un fischio** la voce arretra (`back`) di 3 dB, 1,5 se è solo probabile, e torna di 0,25 dB al secondo. **`brake`:** con l'autotune quello che gira non ha una frequenza fissa; se il microfono è pieno e senza un respiro per 0,7 s, la voce arretra.
+- **Cursore della voce** nella pastiglia del microfono (`Act::Voice`, `karaoke_voice_level`).
+- Le tre prove nuove cadono sul codice di prima. **Non ancora provato con casse vere.**

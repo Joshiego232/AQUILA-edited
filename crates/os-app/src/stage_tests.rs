@@ -1228,8 +1228,38 @@ fn settings_open_over_the_stage() {
     app.act(Action::Stage(Act::Open));
     app.act(Action::Stage(Act::Settings));
     app.paint(&mut canvas, None);
+    if let Some(out) = std::env::var_os("OS_SHOT_DIR") { canvas.pixmap.save_png(std::path::PathBuf::from(out).join("karaoke-settings.png")).unwrap(); }
     let r = app.hits.iter().rev().find(|hit| matches!(hit.action, Action::Settings(_))).map(|hit| hit.rect).expect("the page is drawn");
     assert!(app.top_hit(r.cx(), r.cy()).is_some_and(|hit| matches!(hit.action, Action::Settings(_))), "nothing of the stage is over it");
     app.key(&winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape), false, false);
     assert!(!app.state.settings.open && app.state.stage.as_ref().is_some_and(|stage| !stage.leaving), "Esc closes Settings alone");
+}
+
+/// The voice has a slider in its microphone's place: it is dragged, heard at once, and stands there again next time.
+#[test]
+fn the_voice_has_a_slider() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    assert!((loudness(EVEN) - 0.8).abs() < 1e-6 && loudness(0.0) == 0.0 && loudness(1.0) > 1.3);
+    let (mut app, mut canvas) = studio();
+    app.act(Action::Stage(Act::Open));
+    app.act(Action::Stage(Act::Alone));
+    let stage = app.state.stage.as_mut().unwrap();
+    (stage.microphone, stage.ears) = (Some(crate::capture::Input { device: "Volt 476".into(), asio: false, first: 0, stereo: false }), 1);
+    app.paint(&mut canvas, None);
+    if let Some(out) = std::env::var_os("OS_SHOT_DIR") { canvas.pixmap.save_png(std::path::PathBuf::from(out).join("karaoke-voice.png")).unwrap(); }
+    let r = there(&app, Act::Voice).expect("a slider beside the microphone");
+    let places = [r.right() - 8.0, r.x + 8.0 + (r.w - 16.0) * (EVEN + 0.02), r.x + 8.0 + (r.w - 16.0) * 0.4];
+    let mut stood = Vec::new();
+    app.mouse_move(places[0], r.cy());
+    app.mouse_down();
+    for x in places { app.mouse_move(x, r.cy()); stood.push(sound_of(&app.state).level); }
+    app.mouse_up();
+    assert!(stood[0] > 1.3 && (stood[1] - 0.8).abs() < 1e-6 && stood[2] < 0.5, "{stood:?}");
+    app.mouse_move(places[0], r.cy());
+    assert_eq!(sound_of(&app.state).level, stood[2], "let go, it stays");
+    app.act(Action::Stage(Act::Open));
+    tick(&mut app);
+    app.act(Action::Stage(Act::Open));
+    assert!((app.state.stage.as_ref().unwrap().voice - 0.4).abs() < 0.01, "as it was left");
+    crate::prefs::set_text(LOUD, "");
 }
