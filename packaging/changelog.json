@@ -4,6 +4,17 @@
   "sections": [
     {
       "date": "2026-12-29",
+      "title": "AQUILA · two-singer karaoke duets",
+      "changes": [
+        "Karaoke now supports duets on two channels of the same audio interface: choose the second channel under Second microphone (never from a second device). Both singers share the short path with their own autotune, echo and key, and Next keeps both microphones open.",
+        "When using a dedicated Voice output, One voice per side sends singer 1 left (e.g. output 3) and singer 2 right (e.g. output 4), each with its own echo and hall, so each singer gets a fader on your mixer.",
+        "Bleed from the other singer ducks automatically when one mic sits at least 10 dB below the other on the same note, and recovers in a couple of milliseconds when that singer enters. With Speakers and With the song, feedback limiting accounts for the sum of both open microphones.",
+        "On stage, duets display two pitch trails (amber and cyan), two side-by-side scores, and record two separate dry tracks (Karaoke voice and Karaoke voice 2). Solo singing looks and sounds unchanged.",
+        "Fixed two Karaoke engine bugs: autotune now tracks the full 82-880 Hz range (previously voice 0 topped out at 600 Hz and dropped A5 down an octave), and howl detection no longer underflows at sample rates of 92 kHz and above."
+      ]
+    },
+    {
+      "date": "2026-12-29",
       "title": "AQUILA · your own karaoke files and setlists",
       "changes": [
         "Karaoke adds My own files: load a backing track with optional lyrics or a folder of stems from bar 1 with tempo and key detection, and without starting separation, transcription or downloads. Dropping multiple files or a folder onto the empty stage works the same way, and MP3 stems align with WAV and FLAC stems.",
