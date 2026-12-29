@@ -288,7 +288,7 @@ pub fn cursor(app: &App) -> Option<Cursor> {
     if matches!(app.drag,Some(crate::app::Drag::Pl(pl::PlDrag::SweepErase{..}))){return Some(Cursor::Playlist(PlTool::Delete,3));}
     let tool = if app.ctrl { PlTool::Select } else { app.state.playlist.tool };
     let drawing = matches!(tool, PlTool::Draw | PlTool::Paint);
-    let resizing = drawing && app.resize_cursor;
+    let resizing = (drawing || (app.state.studio && tool == PlTool::Select && !app.ctrl)) && app.resize_cursor;
     if !app.ctrl && let Some(grid) = app.pl_grid() {
         // The shell asks for the cursor on playback ticks even with the mouse still.
         // Resolve its lane geometry and topmost clip once for all handles and tools.

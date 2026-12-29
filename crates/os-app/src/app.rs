@@ -10219,7 +10219,8 @@ impl App {
                     let clip = &crate::playlist::clips(&self.state)[i];
                     let r = pg.clip_rect(clip);
                     let locked = crate::playlist::clip_position_locked(&self.state, clip);
-                    let tool_resizes = matches!(self.state.playlist.tool, crate::playlist::PlTool::Draw | crate::playlist::PlTool::Paint);
+                    let tool_resizes = matches!(self.state.playlist.tool, crate::playlist::PlTool::Draw | crate::playlist::PlTool::Paint)
+                        || (self.state.studio && self.state.playlist.tool == crate::playlist::PlTool::Select);
                     resize |= !locked && tool_resizes && crate::playlist::edge(r, x) != 0;
                     if hint.is_empty() || hint == "Arranger" {
                         hint = if locked && crate::workspace_visibility::shown(crate::playlist::CLIP_LOCK_VISIBILITY) {
@@ -21472,6 +21473,39 @@ mod tests {
             }
             app.mouse_up();
         }
+    }
+
+    #[test]
+    fn select_tool_shows_resize_cursor_on_clip_edge_in_studio() {
+        use crate::playlist as pl;
+        let mut app = App::new(None);
+        crate::prefs::set_check(&crate::dock::ONE_WINDOW, true);
+        app.set_design(os_theme::design::Design::Lemon, false);
+        let mut canvas = Canvas::new(1440, 900, 1.0).unwrap();
+        app.state.z = vec![Win::Playlist];
+        app.state.playlist.tool = pl::PlTool::Select;
+        pl::arr_mut(&mut app.state).clips = vec![os_model::Clip::new(384, 384, 0, os_model::ClipSource::Pattern(1))];
+        frame(&mut app, &mut canvas, None);
+        assert!(app.state.studio, "Studio skin must be active");
+        let grid = app.pl_grid().unwrap();
+        let r = pl::PGeom::new(&app.state, grid).clip_rect(&pl::clips(&app.state)[0]);
+        let edge_y = r.bottom() - 4.0;
+        app.mouse_move(r.right() - 1.0, edge_y);
+        assert_eq!(app.cursor(), Cursor::Playlist(pl::PlTool::Select, crate::playlist_tools::RESIZE),
+            "Studio Select tool resizes clip edges, so the edge cursor must be the resize arrow");
+        app.mouse_down();
+        assert!(matches!(app.drag, Some(Drag::Pl(pl::PlDrag::ResizeR { .. }))));
+        app.mouse_up();
+
+        // In Classic (Citrus) mode Select draws a marquee box even on a clip edge, so it stays Select.
+        app.set_design(os_theme::design::Design::Citrus, false);
+        crate::prefs::set_check(&crate::dock::ONE_WINDOW, false);
+        frame(&mut app, &mut canvas, None);
+        assert!(!app.state.studio);
+        let grid = app.pl_grid().unwrap();
+        let r = pl::PGeom::new(&app.state, grid).clip_rect(&pl::clips(&app.state)[0]);
+        app.mouse_move(r.right() - 1.0, r.bottom() - 4.0);
+        assert_ne!(app.cursor(), Cursor::Playlist(pl::PlTool::Select, crate::playlist_tools::RESIZE));
     }
 
     #[test]
