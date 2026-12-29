@@ -18366,7 +18366,7 @@ mod tests {
             let (fr,_)=crate::views::frame_rects(&app.state,Win::Mixer,app.state.win_rect(Win::Mixer));
             let x0=(hit.x*scale).round() as u32;let x1=(hit.right()*scale).round() as u32;
             let y0=(hit.y*scale).round() as u32;let y1=((fr.bottom()-16.75)*scale).round() as u32;
-            let edge=app.theme.colors.accent;
+            let edge=if design==Design::Citrus {app.theme.colors.main()} else {app.theme.colors.accent};
             let is_edge=|x,y| {let p=canvas.pixmap.pixel(x,y).unwrap();(p.red(),p.green(),p.blue())==(edge.r,edge.g,edge.b)};
             if design==Design::Lemon {
                 // The Studio skin lights the whole strip instead of outlining it.

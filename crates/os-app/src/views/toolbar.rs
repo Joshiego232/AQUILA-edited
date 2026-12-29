@@ -341,16 +341,29 @@ pub(crate) fn refresh_layout(s: &mut State) {
     // The factory ribbon grows on wide displays. Wrap secondary panels at
     // the same scale used to paint them and map pointer coordinates.
     let width = s.screen.0 / super::band_k(s);
+    let balance_console = !s.studio
+        && !s.fl_aero
+        && !s.vintage_2005
+        && !s.ml_smooth
+        && !s.graphite
+        && !s.bar.editing
+        && s.bar.layout == crate::toolbar::Layout::single_row();
     s.toolbar_display_layout = Some(if s.bar.editing || super::vintage_toolbar::active(s, width) {
         layout
     } else {
-        wrap(layout, width, actions, s.bar.spacing)
+        wrap(layout, width, actions, s.bar.spacing, balance_console)
     });
 }
 
 /// Wrap whole panels after reaching the scale floor. Only the first row shares
 /// space with the fixed actions and window controls.
-fn wrap(mut layout: crate::toolbar::Layout, width: f32, actions: f32, spacing: Spacing) -> crate::toolbar::Layout {
+fn wrap(
+    mut layout: crate::toolbar::Layout,
+    width: f32,
+    actions: f32,
+    spacing: Spacing,
+    balance_console: bool,
+) -> crate::toolbar::Layout {
     let has_modes = layout.has(Panel::Modes);
     let has_tools = layout.has(Panel::Tools);
     let slot = |panel: Panel| panel.slot(spacing, false, has_modes, has_tools).0;
@@ -381,7 +394,7 @@ fn wrap(mut layout: crate::toolbar::Layout, width: f32, actions: f32, spacing: S
     }
     // Keep small trailing action icons on row 0 whenever room remains, and anchor CPU/Memory
     // cleanly at the right edge of a wrapped second row instead of leaving the right half blank.
-    if rows.len() == 2 {
+    if balance_console && rows.len() == 2 {
         let mut used0: f32 = rows[0].iter().map(|&p| slot(p)).sum();
         let avail0 = width - actions;
         let r1 = std::mem::take(&mut rows[1]);
@@ -419,7 +432,7 @@ fn compact_scope(s: &State) -> bool {
 
 pub(super) fn placements(s: &State, width: f32) -> Vec<Placed> {
     let available=(width-s.toolbar_actions.width(s.vintage_2005)).max(0.);
-    let mut placed=place(display_layout(s),available,s.bar.editing,s.bar.spacing);
+    let mut placed=place(display_layout(s),available,s.bar.editing,spacing(s));
     if compact_scope(s) {
         let mut shift=0.;
         for p in placed.iter_mut().filter(|p| p.row==0) {
@@ -2419,7 +2432,8 @@ fn window_buttons(ui: &mut Ui, c: &Ctx, which: Range<usize>) -> bool {
         if r.right() > c.fit {
             return false;
         }
-        let hov = ui.hit(r, action.clone(), hint) || ui.down(r, action);
+        let down = ui.down(r, action);
+        let hov = ui.hit(r, action.clone(), hint) || down;
         let on = window_shortcut_open(c.s, action);
         if c.s.vintage_2005 && i < 5 {
             // FL4 orders Playlist, Rack, Piano Roll, Browser and Mixer.
@@ -2458,7 +2472,9 @@ fn window_buttons(ui: &mut Ui, c: &Ctx, which: Range<usize>) -> bool {
             }
             if on { ui.t.pill_text } else { ui.t.glyph }
         } else if !c.s.vintage_2005 && !c.s.graphite && !c.s.neon_3036 && !c.s.fl_aero {
-            if on {
+            if down {
+                super::tool_face(ui, r, super::Look::Hot)
+            } else if on {
                 ui.c.fill_rrect(r.inset(1.5), 3.0, ui.t.main());
                 os_theme::design::ink_on(ui.t.main())
             } else {

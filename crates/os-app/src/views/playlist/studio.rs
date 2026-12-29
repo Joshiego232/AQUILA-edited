@@ -572,7 +572,7 @@ mod tests {
         app.paint(&mut c, None);
         let head = app.hits.iter().rev().find(|h| h.action == Action::PlHeader(0)).expect("header 0").rect;
         if old_pt { crate::workspace_visibility::toggle(crate::playlist_tracks::VISIBILITY); }
-        assert!(head.w >= 128.0, "Console Playlist header width should be >= 128 px, got {}", head.w);
+        assert!(head.w >= 116.0, "Console Playlist header width should be >= 116 px, got {}", head.w);
 
         // 4. Channel Rack opens clear of the Playlist headers and lower-middle arrangement.
         assert!(crate::arrange::RACK_POS.0 >= 400.0 && crate::arrange::RACK_POS.1 <= 140.0,

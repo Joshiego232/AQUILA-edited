@@ -6755,7 +6755,7 @@ fn press_track(app: &mut App, grid: Rect, right: bool, track: u16, placement_edg
         // opens what on an audio clip is General ▸ Input ▸ Manage shortcuts' (`crate::shortcuts::clip_double_click`):
         // the clip's own settings are in the Studio skin's inspector, without which it is the channel; with neither
         // row's modifier (a row set to "(disabled)"), the second click is a plain one.
-        if !right && !resizing && !menu && !app.shift && !app.alt && matches!(tool, PlTool::Draw | PlTool::Paint | PlTool::Select) {
+        if !right && !resizing && !menu && !app.shift && matches!(tool, PlTool::Draw | PlTool::Paint | PlTool::Select) {
             let audio = audio_clip_row(s, &c);
             // An automation clip's channel opens its own window too.
             let auto = match c.source {
@@ -7366,6 +7366,7 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
                 }
                 orig = clone_clips(s, &orig);
                 if orig.is_empty() { app.drag = None; return; }
+                s.playlist.last_clip = None;
                 s.playlist.sel = orig.iter().map(|(index, _)| *index).collect();
                 app.drag = Some(Drag::Pl(PlDrag::Move {
                     x0, y0, scroll_x, track0, orig: orig.clone(), fresh: true, copy_on_move: false, alt_copy,
