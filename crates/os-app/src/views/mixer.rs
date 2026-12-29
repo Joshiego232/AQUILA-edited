@@ -1667,6 +1667,35 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
     // Its name plate stands at the foot: everything from the pan knob down moves up to make room.
     let up=if logic {26.}else{0.};
     let low=|y:f32|ly.y(y)-up;
+    let logic_head_end = ly.y(HEAD_Y0) + 33.;
+    let logic_track_y1 = bottom - 128.;
+    let logic_room = (logic_track_y1 - logic_head_end).max(0.);
+    // When the docked Studio mixer is short, keep controls inside [logic_head_end, logic_track_y1]
+    // and drop curve, inserts, stereo controls, fader, boxes, and pan cleanly rather than overlapping.
+    let logic_compact = logic && (low(RING_Y) + 16. > logic_track_y1 || low(PAN_Y) + 15. > logic_track_y1);
+    let logic_show_pan = !logic_compact || logic_room >= 30.;
+    let logic_show_boxes = !logic_compact || logic_room >= 46.;
+    let logic_show_fader = !logic_compact || logic_room >= 74.;
+    let logic_show_curve = !logic_compact || logic_room >= 148.;
+    let logic_inserts_h = if !logic_compact {
+        0.
+    } else {
+        let overhead = 46. + 48. + if logic_show_curve { 34. } else { 0. };
+        let avail = logic_room - overhead;
+        if avail >= 18. { avail.min(69.) } else { 0. }
+    };
+    let logic_curve_y = logic_head_end + 6.;
+    let logic_inserts_y = if logic_show_curve { logic_curve_y + 34. } else { logic_head_end + 4. };
+    let logic_mid_top = if logic_inserts_h > 0. {
+        logic_inserts_y + logic_inserts_h + 4.
+    } else if logic_show_curve {
+        logic_curve_y + 34.
+    } else {
+        logic_head_end + 2.
+    };
+    let logic_pan_y = logic_mid_top + 15.;
+    let logic_boxes_y = logic_pan_y + 17.;
+    let logic_fader_top = logic_boxes_y + 16.;
     let (mx,sx)=if logic {(kx+2.,kx-30.)}else if vertical {(kx+3.,(kx-if comfortable {35.}else{29.}).max(left+17.))}else if full {(kx+10.,kx-27.)}else{(kx+10.,kx-10.)};
 
 
@@ -1845,8 +1874,10 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
         Rect {h:meter.h+extra,..meter}
     } else {meter};
     // The Studio skin's strip: the equaliser's curve on top, then the inserts or, when asked for, the VU meter.
-    let curve = Rect::new(left+5., ly.y(HEAD_Y0)+39., width-10., 30.);
-    let boxed_h = if standard {
+    let curve = Rect::new(left+5., if logic_compact { logic_curve_y } else { ly.y(HEAD_Y0)+39. }, width-10., 30.);
+    let boxed_h = if logic_compact {
+        logic_inserts_h
+    } else if standard {
         (low(LED_Y)-ly.y(PANEL_Y0)-46.).max(40.)
     } else if logic {
         let room = (low(LED_Y) - 6. - (curve.bottom() + 4. + 8.)).max(0.);
@@ -1855,9 +1886,9 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
     } else {
         (ly.y(METER_Y1)-ly.y(METER_Y0)-26.).clamp(35.,69.)
     };
-    let boxed = Rect::new(left+5., curve.bottom()+4., width-10., boxed_h);
+    let boxed = Rect::new(left+5., if logic_compact { logic_inserts_y } else { curve.bottom()+4. }, width-10., boxed_h);
     let mut meter=if logic {boxed}else if standard {Rect::new(left+14.,ly.y(PANEL_Y0)+29.,width-28.,(ly.y(LED_Y)-ly.y(PANEL_Y0)-45.).max(40.))}else{meter};
-    if full && standard && let Some(track) = track.filter(|m| !m.clip_fx && crate::analog_console::preamp_visible()) {
+    if full && standard && !logic_compact && let Some(track) = track.filter(|m| !m.clip_fx && crate::analog_console::preamp_visible()) {
         let control = Rect::new(left + 3., meter.bottom() - 34., width - 6., 34.);
         meter.h = (control.y - 2. - meter.y).max(1.);
         compact_mic_pre(ui, s, track, control);
@@ -1866,11 +1897,13 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
         meter.x += CONSOLE_LAMP_GUTTER;
         meter.w -= CONSOLE_LAMP_GUTTER;
     }
-    if logic {strip_curve(ui, s, n, curve);}
+    if logic && logic_show_curve {strip_curve(ui, s, n, curve);}
     if logic && !(show_meters && s.mixer.peak_view.contains(&n)) {
-        strip_inserts(ui, s, n, meter);
-        if let Some(track) = console_lamp { console_slit(ui, s, track, meter); }
-    } else if show_meters {
+        if !logic_compact || logic_inserts_h >= 18. {
+            strip_inserts(ui, s, n, meter);
+            if let Some(track) = console_lamp { console_slit(ui, s, track, meter); }
+        }
+    } else if show_meters && (!logic_compact || logic_inserts_h >= 18.) {
         // Leave the control bank and balance geometry anchored to the original
         // bottom edge. Only the displayed meter trades places with the name.
         let meter = if aero_meter && !standard && ly.height>=620. {Rect {y:meter.y+20.,..meter}} else {meter};
@@ -1954,7 +1987,7 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
         fitted_center(ui.c, console_font(ui,s,12), label, name_c, &name);
     }
     }
-    if n==0 {
+    if n==0 && !logic_compact {
         let y=(meter.bottom()+if logic {10.}else{28.}).min(low(LED_Y)-95.);
         let short=low(LED_Y)-y<145.;
         headphones_controls(ui,s,Rect::new(left+8.,y,width-16.,80.),short);
@@ -1966,12 +1999,14 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
     let controls = Rect::new(left+4.,controls_top,width-8.,(controls_bottom-controls_top).max(0.));
     // A VU repaint must redraw the strip background but can retain the complete
     // dynamics/EQ control bank, including its hit targets and live readouts.
-    if full && !attached && n != 0 && !standard && controls.h >= 80. {
-        ui.part(crate::app::Seg::MixerControls(n), controls.outset(4.), |ui| {
+    if !logic_compact {
+        if full && !attached && n != 0 && !standard && controls.h >= 80. {
+            ui.part(crate::app::Seg::MixerControls(n), controls.outset(4.), |ui| {
+                channel_controls_style(ui, s, n, active, controls, full, false);
+            });
+        } else {
             channel_controls_style(ui, s, n, active, controls, full, false);
-        });
-    } else {
-        channel_controls_style(ui, s, n, active, controls, full, false);
+        }
     }
     if n != 0 && !standard && !logic {
         let switch = if ui.c.graphite && full {
@@ -1986,9 +2021,9 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
     let knob_scale=if full {mx::full_size(s).2}else{1.};
     let led_x=control_x+if full {23.*knob_scale}else{0.};
     let hit_radius=if full {8.5} else {7.};
-    let led_y=low(if full {PAN_Y}else{LED_Y});
+    let led_y=if logic_compact { logic_pan_y } else { low(if full {PAN_Y}else{LED_Y}) };
     if logic {
-        if n != 0 && !standard {
+        if logic_show_pan && n != 0 && !standard {
             let power = Rect::new(sx - 9., led_y - 9., 18., 18.);
             let on = !track.is_some_and(|m| m.strip_bypassed);
             let hover = ui.hit(power, Action::Mix(MHit::StripBypass(n)), if on { "Bypass the channel knobs, keeping their settings" } else { "Turn the channel knobs back on" });
@@ -2009,25 +2044,32 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
     channel_lock(ui, s, n, lock);
     if full && !logic {ui.c.text_center(console_font(ui,s,9),Rect::new(control_x-17.,low(PAN_Y)-14.*knob_scale-11.,34.,12.),if aero_full {t.text} else {Color::rgb(0xc5cccf)},&language.text("Pan").to_uppercase());}
     let pan = KnobId::MixPan(n);
-    let pan_hit=Rect::new(control_x-14.*knob_scale,low(PAN_Y)-14.*knob_scale,28.*knob_scale,28.*knob_scale);
-    ui.hit(pan_hit, Action::Knob(pan), s.knob_hint(pan));
+    let pan_y_center = if logic_compact { logic_pan_y } else { low(PAN_Y) };
+    let pan_hit=Rect::new(control_x-14.*knob_scale,pan_y_center-14.*knob_scale,28.*knob_scale,28.*knob_scale);
+    if logic_show_pan {
+        ui.hit(pan_hit, Action::Knob(pan), s.knob_hint(pan));
+    }
     if logic {
-        let y = low(PAN_Y) - 3.;
-        track::pan(ui, control_x, y, 13. * knob_scale.min(1.15), s.knob(pan), ui.hovering(pan_hit));
+        if logic_show_pan {
+            let y = if logic_compact { logic_pan_y } else { low(PAN_Y) - 3. };
+            track::pan(ui, control_x, y, 13. * knob_scale.min(1.15), s.knob(pan), ui.hovering(pan_hit));
+        }
         // What the fader and the meter read.
-        let (w, h) = ((width - 13.) / 2., 13.);
-        let boxes = Rect::new(left + 5., low(TRACK_Y0) - 14., width - 10., h);
-        ui.live(Live::Meter(n), boxes);
-        let volume = 20. * os_engine::laws::fader_gain(s.displayed_volume(n)).log10();
-        let peak = s.mixer.meters.get(usize::from(n)).filter(|_| show_meters).map_or(meters::SILENT, |m| m.hold[0].max(m.hold[1]));
-        for (k, (db, ink)) in [(volume as f32, t.text), (peak, track::lit_ink(Color::rgb(if peak >= 0. { 0xff453a } else { 0x30c04c }), t.sunken_dark))].into_iter().enumerate() {
-            let place = Rect::new(boxes.x + k as f32 * (w + 3.), boxes.y, w, h);
-            ui.c.fill_rrect(place, 3., t.sunken_dark);
-            if db > -90. {
-                let text = if db <= -10. { format!("{db:.0}") } else { format!("{db:.1}") };
-                ui.c.text_center(Font::new(9), place, ink, if text == "-0.0" { "0.0" } else { &text });
-            } else if k == 0 {
-                ui.c.text_center(Font::new(9), place, t.text_dim, "-∞");
+        if logic_show_boxes {
+            let (w, h) = ((width - 13.) / 2., 13.);
+            let boxes = Rect::new(left + 5., if logic_compact { logic_boxes_y } else { low(TRACK_Y0) - 14. }, width - 10., h);
+            ui.live(Live::Meter(n), boxes);
+            let volume = 20. * os_engine::laws::fader_gain(s.displayed_volume(n)).log10();
+            let peak = s.mixer.meters.get(usize::from(n)).filter(|_| show_meters).map_or(meters::SILENT, |m| m.hold[0].max(m.hold[1]));
+            for (k, (db, ink)) in [(volume as f32, t.text), (peak, track::lit_ink(Color::rgb(if peak >= 0. { 0xff453a } else { 0x30c04c }), t.sunken_dark))].into_iter().enumerate() {
+                let place = Rect::new(boxes.x + k as f32 * (w + 3.), boxes.y, w, h);
+                ui.c.fill_rrect(place, 3., t.sunken_dark);
+                if db > -90. {
+                    let text = if db <= -10. { format!("{db:.0}") } else { format!("{db:.1}") };
+                    ui.c.text_center(Font::new(9), place, ink, if text == "-0.0" { "0.0" } else { &text });
+                } else if k == 0 {
+                    ui.c.text_center(Font::new(9), place, t.text_dim, "-∞");
+                }
             }
         }
     } else if console {console_skin::knob(ui,pan,control_x,low(PAN_Y),10.5*knob_scale,s.knob(pan),Color::rgb(0xb5b7a7),ui.hovering(pan_hit));}else{mixer_knob(ui, pan, control_x, low(PAN_Y), 10.5, 15.0, s.knob(pan), Some(true));}
@@ -2041,10 +2083,12 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
     } else {
         (0.0, mx::MeterFaderBalance::new(0.0, ly.height, 0.0, 0.0))
     };
-    let top = if vertical { vertical_top + rack_reserve + rack_balance.offset } else { low(TRACK_Y0) };
+    let top = if vertical { vertical_top + rack_reserve + rack_balance.offset } else if logic_compact { logic_fader_top } else { low(TRACK_Y0) };
     let (sep_y, swap_y, ring_y) = if vertical {
         let polarity_y=low(PAN_Y)+30.;
         (polarity_y,polarity_y+20.,polarity_y+44.)
+    } else if logic_compact {
+        (top + 8., top + 25., top + 45.)
     } else {
         let control_top = top + if full { 5.0 } else { 0.0 };
         (control_top + SEP_Y - TRACK_Y0, control_top + SWAP_Y - TRACK_Y0,
@@ -2052,21 +2096,27 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
     };
     let ring_y=ring_y+8.*(knob_scale-1.);
     let pr = Rect::new(sx - 8.0, sep_y - 8.0, 16.0, 16.0);
-    let hp = ui.hit(pr, Action::Mix(MHit::Polarity(n)), "Reverse polarity");
-    if console {console_skin::signal_switch(ui,pr,pol,hp,false);} else {
-    let mut g = Glyph::new();
-    g.polygon(&[(sx - 5.0, sep_y - 1.5), (sx, sep_y - 6.0), (sx + 5.0, sep_y - 1.5)]);
-    g.polygon(&[(sx - 5.0, sep_y + 1.5), (sx, sep_y + 6.0), (sx + 5.0, sep_y + 1.5)]);
-    ui.c.glyph(if pol { ui.t.h(0xf3b234) } else if hp { ui.t.tx(0xffffff) } else { ui.t.tx(0xb7c3ca) }, &g);
+    let show_pol = !logic || (logic_show_fader && pr.y >= top && pr.bottom() <= logic_track_y1);
+    if show_pol {
+        let hp = ui.hit(pr, Action::Mix(MHit::Polarity(n)), "Reverse polarity");
+        if console {console_skin::signal_switch(ui,pr,pol,hp,false);} else {
+        let mut g = Glyph::new();
+        g.polygon(&[(sx - 5.0, sep_y - 1.5), (sx, sep_y - 6.0), (sx + 5.0, sep_y - 1.5)]);
+        g.polygon(&[(sx - 5.0, sep_y + 1.5), (sx, sep_y + 6.0), (sx + 5.0, sep_y + 1.5)]);
+        ui.c.glyph(if pol { ui.t.h(0xf3b234) } else if hp { ui.t.tx(0xffffff) } else { ui.t.tx(0xb7c3ca) }, &g);
+        }
     }
     let wr = Rect::new(sx - 8.0, swap_y - 8.0, 16.0, 16.0);
-    let hw = ui.hit(wr, Action::Mix(MHit::Swap(n)), "Swap left & right channels");
-    if console {console_skin::signal_switch(ui,wr,swp,hw,true);} else {
-    let mut g = Glyph::new();
-    g.polygon(&[(sx - 1.0, swap_y - 6.0), (sx - 7.0, swap_y), (sx - 1.0, swap_y + 6.0)]);
-    g.polygon(&[(sx + 1.5, swap_y - 6.0), (sx + 7.5, swap_y), (sx + 1.5, swap_y + 6.0)]);
-    ui.c.glyph(if swp { if ui.t.style.neon_3036 { ui.t.accent } else { Color::rgb(0x5fb6f0) } } else if hw { ui.t.tx(0xffffff) } else { ui.t.tx(0xb7c3ca) }, &g);
-    ui.c.fill_rect(Rect::new(sx - 0.5, swap_y - 6.0, 1.0, 12.0), ui.t.s(0x5a6266));
+    let show_swp = !logic || (logic_show_fader && wr.y >= top && wr.bottom() <= logic_track_y1);
+    if show_swp {
+        let hw = ui.hit(wr, Action::Mix(MHit::Swap(n)), "Swap left & right channels");
+        if console {console_skin::signal_switch(ui,wr,swp,hw,true);} else {
+        let mut g = Glyph::new();
+        g.polygon(&[(sx - 1.0, swap_y - 6.0), (sx - 7.0, swap_y), (sx - 1.0, swap_y + 6.0)]);
+        g.polygon(&[(sx + 1.5, swap_y - 6.0), (sx + 7.5, swap_y), (sx + 1.5, swap_y + 6.0)]);
+        ui.c.glyph(if swp { if ui.t.style.neon_3036 { ui.t.accent } else { Color::rgb(0x5fb6f0) } } else if hw { ui.t.tx(0xffffff) } else { ui.t.tx(0xb7c3ca) }, &g);
+        ui.c.fill_rect(Rect::new(sx - 0.5, swap_y - 6.0, 1.0, 12.0), ui.t.s(0x5a6266));
+        }
     }
     if !full || crate::workspace_visibility::shown(STEREO_SEPARATION) {
         let sep = KnobId::MixSep(n);
@@ -2077,23 +2127,27 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
         let hit_radius = if polished { radius + 2.0 } else { 11.0 * knob_scale };
         let knob_y = if polished { ring_y.max(wr.bottom() + hit_radius + 1.0 / ui.c.scale) } else { ring_y };
         let sep_hit = Rect::new(sx - hit_radius, knob_y - hit_radius, 2.0 * hit_radius, 2.0 * hit_radius);
-        ui.hit(if console { sep_hit } else { sep_hit.inset(2.0) }, Action::Knob(sep), s.knob_hint(sep));
-        if polished {
-            preview_stereo_knob(ui, sep, sx, knob_y, radius, sep_hit, s.knob(sep));
-        } else if console {
-            console_knob(ui, sep, sx, ring_y, 8.0*knob_scale, s.knob(sep), Color::rgb(0xa7c4bd), ui.hovering(sep_hit));
-            let ink = if logic { t.text_dim } else { Color::rgb(0xa7c4bd) };
-            for x in [sx - 2.0, sx + 2.0] {
-                ui.c.stroke_circle(x, ring_y + 14.0*knob_scale, 2.6, 0.8, ink);
+        let show_sep = !logic || (logic_show_fader && sep_hit.y >= top && sep_hit.bottom() <= logic_track_y1 && ring_y + 16.0 * knob_scale <= logic_track_y1);
+        if show_sep {
+            ui.hit(if console { sep_hit } else { sep_hit.inset(2.0) }, Action::Knob(sep), s.knob_hint(sep));
+            if polished {
+                preview_stereo_knob(ui, sep, sx, knob_y, radius, sep_hit, s.knob(sep));
+            } else if console {
+                console_knob(ui, sep, sx, ring_y, 8.0*knob_scale, s.knob(sep), Color::rgb(0xa7c4bd), ui.hovering(sep_hit));
+                let ink = if logic { t.text_dim } else { Color::rgb(0xa7c4bd) };
+                for x in [sx - 2.0, sx + 2.0] {
+                    ui.c.stroke_circle(x, ring_y + 14.0*knob_scale, 2.6, 0.8, ink);
+                }
+            } else {
+                mixer_knob(ui, sep, sx, ring_y, 6.0, 9.5, s.knob(sep), Some(true));
             }
-        } else {
-            mixer_knob(ui, sep, sx, ring_y, 6.0, 9.5, s.knob(sep), Some(true));
         }
     }
 
     // Fader: track, gain marks, handle (green on the selected strip, with the track lit below it).
     let track_y1 = bottom - if attached { 65. } else if vertical { 78. } else if logic { 128. } else { 105. };
     let attached_travel = (track_y1-top-20.).max(1.);
+    if logic_show_fader {
     let rail = Rect::new(mx - 2.0, top, 4.0, (track_y1 - top).max(0.0));
     if full && show_meters
         && crate::workspace_visibility::shown(mx::meter_appearance::FADER_PEAK)
@@ -2151,6 +2205,7 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
         ui.live(Live::Meter(n), r.outset(2.));
         clean::level_meter(ui, r, s.mixer.meters.get(usize::from(n)));
         for db in [0., -6., -12., -18., -24., -36., -48.] {
+            if logic_compact && r.h < 76. && !matches!(db, 0. | -12. | -48.) { continue; }
             ui.c.text_mid(console_font(ui, s, 7), r.right() + 3., clean::meter_y(r, db).round() + if db == 0. { 2. } else { 0. }, t.text_faint, &format!("{:.0}", db.abs()));
         }
         ui.hit(r, Action::Mix(MHit::Meter(n)), if s.mixer.peak_view.contains(&n) { "Show the inserts" } else { "Show the VU meter" });
@@ -2187,7 +2242,7 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
     // max/min, not clamp: a very short window gives track_y1 < top.
     let position = |value: f32| if attached {
         top + 10. + (1.-value.clamp(0.,1.))*attached_travel
-    } else if vertical || vintage_full {
+    } else if vertical || vintage_full || logic_compact {
         top + (1.0 - value.clamp(0.0, 1.0)) * (track_y1 - top).max(1.0)
     } else {
         low(HANDLE_0DB + (0.8 - value) * 274.0).min(track_y1 - 5.0).max(top + 5.0)
@@ -2213,7 +2268,7 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
     }
     let wide_cap=aero_full && rail.h>=32.;
     let reach=if wide_cap {15.} else if console {11.} else {9.};
-    let margin=if vertical {13.}else if wide_cap {6.}else{5.};
+    let margin=if vertical {13.}else if wide_cap {6.}else if logic_compact {2.}else{5.};
     let hov = ui.hit(Rect::new(mx-reach,top-margin,2.*reach,track_y1-top+2.*margin), Action::Fader(n), mx::level_text("Volume", f64::from(v)));
     if attached { ui.live(Live::AttachedFader(n), Rect::new(mx-11.,top+10.,22.,attached_travel)); }
     if wide_cap {
@@ -2227,6 +2282,7 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
     } else if polished {
         flat::preview_fader(ui, mx, hy, selected, hov);
     } else if console {console_skin::fader(ui,mx,hy,selected,hov);}else{fader_handle(ui, mx, hy, selected, hov);}
+    }
 
     // The strip deck keeps recording/FX on the right, clear of the long fader and routing controls.
     let master = n == 0;
@@ -2853,6 +2909,75 @@ fn stereo_lanes(meter: Rect, scale: f32) -> [Rect; 2] {
     let bar = ((width - gap) * 0.5).floor().max(1.);
     let start = left + ((width - 2. * bar - gap) * 0.5).floor();
     [start, start + bar + gap].map(|x| Rect::new(x / scale, meter.y, bar / scale, meter.h))
+}
+
+#[cfg(test)]
+#[test]
+fn short_studio_mixer_has_no_overlapping_controls() {
+    use crate::app::App;
+    use os_theme::appearance::Mixer;
+    use os_theme::design::Design;
+    use os_ui::Canvas;
+    crate::transport::headless();
+    let mut app = App::new(None);
+    crate::prefs::set_check(&crate::dock::ONE_WINDOW, true);
+    app.set_design(Design::Lemon, false);
+    app.theme.colors.appearance.mixer = Some(Mixer::CleanModern);
+    *app.state.project = crate::app::test_project();
+    app.state.project.mixer[1].name = Some("Simple Bass P Line".into());
+    app.state.project.mixer[1].channel_layout = 1;
+    app.state.mixer.meters.resize(12, Default::default());
+    app.state.mixer.layout = mx::WIDE;
+    app.state.startup_layout_pending = false;
+    app.state.cables.borrow_mut().animate(false);
+    let shot_dir = std::env::var_os("AQUILA_SHOTS").map(std::path::PathBuf::from);
+    if let Some(dir) = &shot_dir { let _ = std::fs::create_dir_all(dir); }
+    for dpi in [1.0f32, 1.2, 1.5] {
+        let w = 1280.0f32;
+        let total_h = 800.0f32;
+        app.state.screen = (w, total_h);
+        let mut canvas = Canvas::new((w * dpi).round() as u32, (total_h * dpi).round() as u32, dpi).unwrap();
+        app.paint(&mut canvas, None);
+        if !crate::dock::active(&app.state) || !app.state.shown(Win::Mixer) {
+            app.act(Action::ToggleWin(Win::Mixer));
+            app.paint(&mut canvas, None);
+        }
+        assert!(crate::dock::active(&app.state), "Mixer must be docked at the bottom");
+        for height in [240.0f32, 283.0, 340.0, 420.0, 560.0] {
+            crate::dock::drag(&mut app.state, total_h - height);
+            app.paint(&mut canvas, None);
+            if let Some(dir) = &shot_dir {
+                let path = dir.join(format!("mixer-h{height:.0}-s{:.0}.png", dpi * 100.0));
+                let _ = canvas.pixmap.save_png(&path);
+            }
+            for track in [0u16, 1] {
+                let controls: Vec<_> = app.hits.iter().filter(|h| matches!(
+                    h.action,
+                    Action::Knob(KnobId::MixPan(n) | KnobId::MixSep(n))
+                        | Action::Mix(MHit::Polarity(n) | MHit::Swap(n) | MHit::Effects(n) | MHit::Disk(n) | MHit::Led(n) | MHit::Solo(n) | MHit::StripBypass(n))
+                        | Action::Fader(n)
+                        if n == track
+                ) || (track == 0 && matches!(h.action, Action::Mix(MHit::AllEffects)))).map(|h| (h.action.clone(), h.rect)).collect();
+                let name_rect = app.live_rect(Live::MixerName(track));
+                for i in 0..controls.len() {
+                    for j in i + 1..controls.len() {
+                        // A fader handle may sit beside polarity/swap/sep? No, check vertical overlap against switches strictly.
+                        let inter = controls[i].1.intersect(&controls[j].1);
+                        assert!(inter.w <= 0.5 || inter.h <= 0.5,
+                            "dpi={dpi} h={height} track={track}: {:?} {:?} overlaps {:?} {:?}",
+                            controls[i].0, controls[i].1, controls[j].0, controls[j].1);
+                    }
+                    if let Some(nr) = name_rect {
+                        let inter = controls[i].1.intersect(&nr);
+                        assert!(inter.w <= 0.5 || inter.h <= 0.5,
+                            "dpi={dpi} h={height} track={track}: {:?} {:?} overlaps MixerName {:?}",
+                            controls[i].0, controls[i].1, nr);
+                    }
+                }
+            }
+        }
+    }
+    crate::prefs::set_check(&crate::dock::ONE_WINDOW, false);
 }
 
 #[cfg(test)]
