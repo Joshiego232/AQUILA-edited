@@ -78,8 +78,14 @@ pub(crate) struct SetlistUi {
     /// Preloaded next song (at most one song held in memory beyond the current one).
     pub prepared: Option<PreparedSong>,
     pub preloading: Option<PreloadJob>,
+    /// The decoded audio of the song on the stage: its clips find it here instead of on the disk.
+    pub samples: Vec<(PathBuf, Arc<os_engine::Sample>)>,
+    /// The open project came from the setlist: nobody is asked about it when the next song takes its place.
+    pub holds: bool,
     /// Last painted panel rect for drag hit-testing.
     panel: std::cell::Cell<Rect>,
+    /// How far the rows are scrolled.
+    scroll: std::cell::Cell<f32>,
 }
 
 impl SetlistUi {
@@ -101,17 +107,20 @@ impl SetlistUi {
         self.prepared = None;
         self.preloading = None;
         self.list.move_song(from, to);
-        self.current = self.current.map(|cur| {
-            if cur == from {
+        let moved = |at: usize| {
+            if at == from {
                 to
-            } else if from < cur && cur <= to {
-                cur - 1
-            } else if to <= cur && cur < from {
-                cur + 1
+            } else if from < at && at <= to {
+                at - 1
+            } else if to <= at && at < from {
+                at + 1
             } else {
-                cur
+                at
             }
-        });
+        };
+        self.current = self.current.map(moved);
+        self.preparing = self.preparing.map(moved);
+        for at in &mut self.prepare_queue { *at = moved(*at); }
     }
 
     pub fn remove_song(&mut self, index: usize) {
@@ -119,6 +128,8 @@ impl SetlistUi {
         self.prepared = None;
         self.preloading = None;
         self.list.songs.remove(index);
+        self.prepare_queue.retain(|&at| at != index);
+        for at in &mut self.prepare_queue { if *at > index { *at -= 1; } }
         self.current = match self.current {
             Some(cur) if cur == index => None,
             Some(cur) if cur > index => Some(cur - 1),
@@ -140,14 +151,18 @@ impl SetlistUi {
         };
         self.list.songs.push(song);
         self.list.check_assets(Self::exists);
+        self.scroll.set(f32::MAX);
         None
     }
+
+    /// The row of `index` is in the drawer the next time it is open.
+    pub fn reveal(&self, index: usize) { self.scroll.set((index as f32 - 2.0).max(0.0) * ROW_H); }
 
     pub fn row_at(&self, _x: f32, y: f32) -> Option<usize> {
         let panel = self.panel.get();
         if self.list.songs.is_empty() || panel.h <= 0.0 { return None; }
         let top = panel.y + HEAD_H;
-        let idx = ((y - top) / ROW_H).floor() as isize;
+        let idx = ((y - top + self.scroll.get()) / ROW_H).floor() as isize;
         if idx < 0 { return Some(0); }
         let idx = (idx as usize).min(self.list.songs.len().saturating_sub(1));
         Some(idx)
@@ -466,6 +481,16 @@ pub(crate) fn load_from(app: &mut App, path: PathBuf) {
     app.invalidate();
 }
 
+/// The wheel over the open drawer scrolls its rows.
+pub(crate) fn wheel(app: &mut App, dy: f32) -> bool {
+    let (x, y) = app.mouse;
+    let Some(stage) = app.state.stage.as_deref().filter(|stage| stage.setlist.open && stage.setlist.panel.get().contains(x, y)) else { return false };
+    if app.modal_open() || app.state.playlist.popup.is_some() { return false; }
+    stage.setlist.scroll.set(stage.setlist.scroll.get() - dy * ROW_H);
+    app.invalidate();
+    true
+}
+
 pub(crate) fn drag_start(app: &mut App, i: usize) {
     if let Some(stage) = app.state.stage.as_deref_mut() {
         if i < stage.setlist.list.songs.len() {
@@ -516,17 +541,20 @@ pub(crate) fn paint(ui: &mut Ui, _s: &State, setlist: &SetlistUi, top_y: f32, w:
     // Rows.
     let list_top = panel.y + HEAD_H;
     let list_h = (panel.h - HEAD_H - FOOT_H).max(ROW_H);
-    ui.c.push_clip(Rect::new(panel.x, list_top, panel.w, list_h));
+    let seen = Rect::new(panel.x, list_top, panel.w, list_h);
+    let most = (setlist.list.songs.len() as f32 * ROW_H - list_h).max(0.0);
+    setlist.scroll.set(setlist.scroll.get().clamp(0.0, most));
+    ui.c.push_clip(seen);
     if setlist.list.songs.is_empty() {
         ui.c.text_center(Font::new(13), Rect::new(panel.x + 16.0, list_top + 12.0, panel.w - 32.0, 28.0), LIGHT.with_alpha(140), language.text("Add saved songs, own files or folders"));
     }
     for (i, song) in setlist.list.songs.iter().enumerate() {
-        let ry = list_top + i as f32 * ROW_H;
-        if ry + ROW_H < list_top || ry > list_top + list_h { continue; }
+        let ry = list_top + i as f32 * ROW_H - setlist.scroll.get();
+        if ry + ROW_H <= list_top || ry >= list_top + list_h { continue; }
         let row = Rect::new(panel.x + 8.0, ry + 2.0, panel.w - 16.0, ROW_H - 4.0);
         let active = setlist.current == Some(i);
         let hovered_drag = setlist.drag.is_some_and(|(_, to)| to == i);
-        let hot = ui.hit(row, Action::Stage(Act::Setlist(SAct::Row(i))), song.title.clone());
+        let hot = ui.hit(row.intersect(&seen), Action::Stage(Act::Setlist(SAct::Row(i))), song.title.clone());
         let alpha = if active { 48 } else if hovered_drag { 38 } else if hot { 24 } else { 0 };
         if alpha > 0 { ui.c.fill_rrect(row, 10.0, LIGHT.with_alpha(alpha)); }
         let status = setlist.status(i);
@@ -544,11 +572,15 @@ pub(crate) fn paint(ui: &mut Ui, _s: &State, setlist: &SetlistUi, top_y: f32, w:
             ui.c.text_mid(Font::new(12).bold(), row.right() - 62.0, row.cy(), WARM, &tr);
         }
         let rm = Rect::new(row.right() - 30.0, row.cy() - 12.0, 24.0, 24.0);
-        let rm_hot = ui.hit(rm, Action::Stage(Act::Setlist(SAct::Remove(i))), language.text("Remove"));
+        let rm_hot = ui.hit(rm.intersect(&seen), Action::Stage(Act::Setlist(SAct::Remove(i))), language.text("Remove"));
         if rm_hot { ui.c.fill_circle(rm.cx(), rm.cy(), 11.0, LIGHT.with_alpha(30)); }
         glyphs::draw(ui, &glyphs::CLOSE, rm, 10.0, LIGHT.with_alpha(170));
     }
     ui.c.pop_clip();
+    if most > 0.0 {
+        let long = (list_h * list_h / (list_h + most)).max(24.0);
+        ui.c.fill_rrect(Rect::new(panel.right() - 6.0, list_top + (list_h - long) * setlist.scroll.get() / most, 3.0, long), 1.5, LIGHT.with_alpha(70));
+    }
 
     // Footer buttons.
     let fy = panel.bottom() - FOOT_H + 8.0;

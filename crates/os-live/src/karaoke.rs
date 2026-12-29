@@ -31,7 +31,8 @@ pub fn is_backing_name(path: &Path) -> bool {
     let lower = stem.to_lowercase();
     let spaced: String = lower.chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
     let tokens: Vec<&str> = spaced.split_whitespace().collect();
-    if tokens.iter().any(|w| BACKING_WORDS.contains(w)) { return true; }
+    // Ace of Base is a band.
+    if tokens.iter().enumerate().any(|(at, w)| BACKING_WORDS.contains(w) && !(at > 0 && tokens[at - 1] == "of")) { return true; }
     tokens.windows(2).any(|pair| pair == ["minus", "one"])
 }
 
@@ -339,5 +340,16 @@ mod tests {
         assert_eq!(loaded.next_playable(Some(0), exists), Some(2));
         // Only .lmn, never .zip.
         assert!(song_from_paths(&[PathBuf::from("show.zip")]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    #[test]
+    fn a_band_called_ace_of_base_is_no_backing_track() {
+        assert!(!is_backing_name(Path::new("Ace of Base - Song.mp3")));
+        assert!(is_backing_name(Path::new("Song (base).mp3")) && is_backing_name(Path::new("Base - Song.mp3")));
     }
 }

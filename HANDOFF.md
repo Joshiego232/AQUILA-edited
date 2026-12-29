@@ -1977,3 +1977,14 @@ Nato da `2bb9a21c` (`lavoro/bassa-latenza`). Tutta la logica senza interfaccia (
 - **Setlist (`60d62405`):** `crates/os-app/src/stage_setlist.rs`, estensione retrocompatibile `project`, `stem`, `lyrics_file` in `AQUILA-SETLIST 1` (solo `.lmn`, niente `.zip`), stati pronta/in preparazione/mancante/da preparare, trascinamento righe, conferma sovrascrittura tramite `FileDlg`.
 - **Next senza buchi (`4b2e84f7`):** precaricamento in background solo della prossima canzone (massimo attuale + successiva in memoria), cambio brano senza chiudere microfono, autotune o uscite (`device::opens()` invariato, `holes() == 0`), trasposizione per canzone, salto dei brani con file mancanti. Corretto anche un underflow in `stage::listened` con `pitches.is_empty()`. Misura con 4 stem WAV da 4 minuti: **451–876 ms** (sotto i 2 s).
 - **Prepare (`88d49acf`):** coda in background in una cartella scelta una volta, salvataggio `.lmn` univoco senza sovrascritture (`safe_project_path`), pausa automatica mentre si canta o suona.
+
+## 71. Rilettura di bassa latenza e scaletta (ramo `lavoro/30-2`, per la 31.1)
+
+Riletto da chi non l'aveva scritto. Le prove nuove cadevano prima delle correzioni.
+
+- **Progetto non salvato:** la prima canzone della scaletta e **Prepare** passano da `App::ask_discard` (`Next::SetlistSong`, `Next::SetlistPrepare`). Da canzone a canzone non si chiede niente (`SetlistUi::holds`).
+- **Ogni canzone ha il suo progetto:** `stage::setlist_song` apre i `.lmn` con `App::open` (plug-in compresi) e le altre in un progetto vuoto senza file: Salva non scrive più sulla canzone di prima. Il cantante originale viene ascoltato e abbassato anche dopo Next.
+- **Prepare:** un progetto nuovo per ogni canzone, salvato con `App::save_to`. Una separazione non riuscita non risulta più pronta. Sta fermo finché una canzone della scaletta è sul palco; si riprende premendo Prepare.
+- **Righe spostate o tolte** durante Prepare: la coda le segue.
+- **Buffer:** se si alza da solo, vince anche su uno più corto scelto in Settings (`audio_cfg::while_singing`).
+- **Scaletta lunga:** si scorre con la rotella. "Ace of Base" non è una base.

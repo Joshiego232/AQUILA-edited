@@ -171,10 +171,10 @@ pub(crate) struct Stage {
 enum PrepareStep {
     #[default]
     Idle,
-    Splitting(usize),
-    Listening(usize),
-    Transcribing(usize),
-    Saving(usize),
+    Splitting,
+    Listening,
+    Transcribing,
+    Saving,
 }
 
 impl Drop for Stage {
@@ -205,6 +205,12 @@ fn low_latency_pref() -> bool { crate::prefs::text(LOW_LATENCY).is_some_and(|v| 
 fn set_low_latency_pref(on: bool) { crate::prefs::set_text(LOW_LATENCY, if on { "1" } else { "0" }); }
 fn wanted_block() -> u32 { if low_latency_pref() { SUPER_LOW_BLOCK } else { BLOCK } }
 fn effective_block(stage: Option<&Stage>) -> u32 { wanted_block().max(stage.map_or(0, |stage| stage.floor_block)) }
+
+/// Asks for the buffers the stage wants. Whether they were others.
+fn shorten(app: &App) -> bool {
+    let stage = app.state.stage.as_deref();
+    crate::audio_cfg::short(Some(effective_block(stage)), stage.map_or(0, |stage| stage.floor_block))
+}
 
 fn next_block(current: u32) -> Option<u32> {
     match current {
@@ -371,7 +377,7 @@ fn go(app: &mut App) {
 fn close(app: &mut App) {
     if !std::mem::take(&mut app.on_stage) { return; }
     live_voice::voice().stop();
-    if crate::audio_cfg::short(None) { app.transport.reopen(); }
+    if crate::audio_cfg::short(None, 0) { app.transport.reopen(); }
     let _ = app.sync_input_monitor();
 }
 
@@ -413,7 +419,7 @@ pub(crate) fn song(app: &mut App, path: PathBuf) {
         return own_files(app, &files);
     }
     let Some(clip) = crate::new_tracks::import_song(app, &path) else { return };
-    if let Some(stage) = stage(app) { (stage.splitting, stage.alone, stage.own) = (true, false, false); }
+    if let Some(stage) = stage(app) { (stage.splitting, stage.alone, stage.own, stage.setlist.holds) = (true, false, false, false); }
     crate::stem_separation::selected(app, clip, crate::stem_separation::practice_options());
     app.invalidate();
 }
@@ -450,7 +456,7 @@ pub(crate) fn own_files(app: &mut App, paths: &[PathBuf]) {
         return say(app, "No audio files found");
     }
     if app.state.stage.is_none() { enter(app); }
-    if let Some(stage) = stage(app) { (stage.splitting, stage.alone, stage.own, stage.writing, stage.wanted) = (false, false, true, None, None); }
+    if let Some(stage) = stage(app) { (stage.splitting, stage.alone, stage.own, stage.writing, stage.wanted, stage.setlist.holds) = (false, false, true, None, None, false); }
     let lyrics = match classified {
         OwnFiles::Backing { audio, lyrics } => {
             if crate::new_tracks::import_song(app, &audio).is_none() { return; }
@@ -458,7 +464,7 @@ pub(crate) fn own_files(app: &mut App, paths: &[PathBuf]) {
             lyrics
         }
         OwnFiles::Stems { audio, lyrics } => {
-            let imported = crate::new_tracks::import_own_stems(app, &audio);
+            let imported = crate::new_tracks::import_own_stems(app, &audio, None);
             if imported.is_empty() { return; }
             let vocal_hits = os_live::karaoke::vocal_stem_indices(&audio);
             if vocal_hits.len() == 1 {
@@ -512,8 +518,15 @@ fn original(s: &State) -> Option<(u16, Clip)> {
     }).max_by_key(|(_, clip)| clip.length)
 }
 
-/// There is a song: its singer is listened to (or restored from the saved project cache), and the microphone opened.
+/// There is a song: its singer is listened to, and the microphone opened.
 fn arrive(app: &mut App) {
+    hear_singer(app);
+    singer(app);
+    open_voice(app);
+}
+
+/// What the song's own singer sings, as the project remembers it or heard anew.
+fn hear_singer(app: &mut App) {
     let found = original(&app.state);
     if let Some(stage) = stage(app) { stage.original = found.clone(); }
     if let Some((index, _)) = found
@@ -529,10 +542,7 @@ fn arrive(app: &mut App) {
                 notes: kv.notes,
                 phrases: kv.phrases.into_iter().map(|(start, end)| Phrase { start, end }).collect(),
             };
-            listened(app, index, sig, heard);
-            singer(app);
-            open_voice(app);
-            return;
+            return listened(app, index, sig, heard);
         }
         let (tell, heard) = mpsc::channel();
         std::thread::spawn(move || {
@@ -541,8 +551,6 @@ fn arrive(app: &mut App) {
         });
         if let Some(stage) = stage(app) { stage.listening = Some(heard); }
     }
-    singer(app);
-    open_voice(app);
 }
 
 /// What a voice sings, and when.
@@ -647,7 +655,7 @@ fn listen_to(app: &mut App, input: crate::capture::Input) {
     if app.audio_rec.is_some() { return; }
     crate::capture::set_last_input(&input);
     app.on_stage = true;
-    if crate::audio_cfg::short(Some(effective_block(app.state.stage.as_deref()))) { app.transport.reopen(); }
+    if shorten(app) { app.transport.reopen(); }
     if let Some(stage) = stage(app) { (stage.microphone, stage.stream) = (Some(input.clone()), None); }
     if let Some(insert) = app.state.stage.as_ref().and_then(|stage| stage.insert) {
         arm(app, insert, &input);
@@ -832,8 +840,7 @@ fn toggle_low_latency(app: &mut App) {
 }
 
 fn reopen_stage_block(app: &mut App) {
-    let target = effective_block(app.state.stage.as_deref());
-    if crate::audio_cfg::short(Some(target)) { app.transport.reopen(); }
+    if shorten(app) { app.transport.reopen(); }
     if let Some(input) = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone()) {
         if app.state.stage.as_ref().is_some_and(|stage| stage.insert.is_none()) && !input.asio && !crate::transport::is_headless() {
             if let Some(stage) = stage(app) { stage.stream = None; }
@@ -1317,191 +1324,96 @@ pub(crate) fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) {
     }
 }
 
-/// Switches to setlist song `index` while staying on stage: microphone, autotune and outputs never close.
-/// Never asks to save changes and never modifies a prepared `.lmn` project on disk.
+/// What was known of the song on the stage goes; the microphone, the voice and its outputs stay as they are.
+fn clear(stage: &mut Stage) {
+    (stage.insert, stage.was, stage.original, stage.listening, stage.writing, stage.wanted) = (None, None, None, None, None, None);
+    (stage.pending_lyrics, stage.taps, stage.dressed, stage.at) = (None, None, None, None);
+    (stage.splitting, stage.alone, stage.own, stage.sings, stage.over, stage.kept) = (false, false, true, false, false, false);
+    (stage.asked, stage.met, stage.before) = (0.0, 0.0, 0.0);
+    stage.heard = Heard::default();
+    stage.notes.clear();
+    stage.trail.clear();
+    stage.setlist.samples.clear();
+}
+
+/// A song of the setlist. The first one takes the place of whatever was open, which is asked about if nobody saved it;
+/// from song to song nothing is asked: they are the setlist's, and a take stays a file.
 pub(crate) fn select_setlist_song(app: &mut App, index: usize) {
-    let (Some(song), prev_idx) = app.state.stage.as_ref()
-        .map_or((None, None), |s| (s.setlist.list.songs.get(index).cloned(), s.setlist.current))
-    else { return };
-    // Save the outgoing song's transpose so it never leaks into the next singer's song.
-    if let Some(prev) = prev_idx && prev != index {
-        let cur_tr = i32::from(crate::practice::semitones());
-        if let Some(stage) = stage(app) && let Some(s) = stage.setlist.list.songs.get_mut(prev) {
-            s.transpose = cur_tr;
-        }
+    if app.state.stage.as_ref().is_none_or(|stage| index >= stage.setlist.list.songs.len()) { return; }
+    if app.state.stage.as_ref().is_some_and(|stage| stage.setlist.holds) { return setlist_song(app, index); }
+    app.ask_discard("opening another project", crate::dialog::Next::SetlistSong(index));
+}
+
+/// The same without asking: the microphone, the autotune and the outputs never close.
+pub(crate) fn setlist_song(app: &mut App, index: usize) {
+    let Some(stage) = app.state.stage.as_ref() else { return };
+    let Some(song) = stage.setlist.list.songs.get(index).cloned() else { return };
+    let status = stage.setlist.status(index);
+    let previous = stage.setlist.current.filter(|&at| at != index);
+    if status == os_live::karaoke::SongStatus::Missing { return say(app, "A file for this song is missing"); }
+    if let Some(path) = &song.project && let Err((reason, _)) = os_session::project_io::read(std::path::Path::new(path)) {
+        return say(app, format!("Could not open {}: {reason}", song.title));
     }
-    let status = app.state.stage.as_ref().map(|s| s.setlist.status(index)).unwrap_or(os_live::karaoke::SongStatus::Missing);
-    if status == os_live::karaoke::SongStatus::Missing {
-        return say(app, "A file for this song is missing");
+    stop_preparing(app);
+    // Its last word comes in a moment; until then it needs the project it works in.
+    if app.stem_job.is_some() { return; }
+    // The outgoing song remembers how it was transposed, and the next one is not.
+    if let Some(at) = previous {
+        let semitones = i32::from(crate::practice::semitones());
+        if let Some(song) = stage_song(app, at) { song.transpose = semitones; }
     }
     if app.transport.state() != Moves::Stopped { app.act(Action::Stop); }
-    // Keep the microphone feeding `live_voice` continuously before swapping the project out from under any armed insert.
-    if app.state.stage.as_ref().is_some_and(|s| s.stream.is_none() && s.microphone.is_some())
-        && let Some(input) = app.state.stage.as_ref().and_then(|s| s.microphone.clone())
+    // The track that brought the microphone goes with its project: from here on it comes by itself.
+    if app.state.stage.as_ref().is_some_and(|stage| stage.stream.is_none())
+        && let Some(input) = app.state.stage.as_ref().and_then(|stage| stage.microphone.clone())
         && !input.asio && !crate::transport::is_headless()
-    {
-        if let Ok(stream) = crate::capture::open_input(&input.device) {
-            if let Some(stage) = stage(app) { stage.stream = Some(stream); }
-        }
+        && let Ok(stream) = crate::capture::open_input(&input.device)
+        && let Some(stage) = self::stage(app) { stage.stream = Some(stream); }
+    let mut prepared = self::stage(app).and_then(|stage| stage.setlist.take_prepared(index));
+    if let Some(stage) = self::stage(app) {
+        clear(stage);
+        (stage.setlist.current, stage.setlist.holds, stage.setlist.open) = (Some(index), true, false);
+        stage.setlist.reveal(index);
+        stage.setlist.samples = prepared.as_mut().map(|song| std::mem::take(&mut song.samples)).unwrap_or_default();
     }
-    let prepared = stage(app).and_then(|s| s.setlist.take_prepared(index));
-    let target_tr = song.transpose.clamp(-12, 12) as i8;
-    // Reset per-song stage state WITHOUT closing microphone, live_voice, or audio outputs.
-    if let Some(stage) = stage(app) {
-        stage.setlist.current = Some(index);
-        stage.insert = None;
-        stage.original = None;
-        stage.listening = None;
-        stage.heard = Heard::default();
-        stage.notes.clear();
-        stage.trail.clear();
-        stage.writing = None;
-        stage.wanted = None;
-        stage.pending_lyrics = None;
-        stage.taps = None;
-        stage.splitting = false;
-        stage.alone = false;
-        stage.own = true;
-        stage.sings = false;
-        stage.over = false;
-        stage.dressed = None;
-        stage.asked = 0.0;
-        stage.met = 0.0;
-        stage.at = None;
-        stage.before = 0.0;
-        stage.kept = false;
-        stage.setlist.open = false;
-    }
-
-    if let Some(proj_path) = song.project.as_deref() {
-        let loaded = prepared.and_then(|p| p.project).or_else(|| {
-            let p = PathBuf::from(proj_path);
-            os_session::project_io::read(&p).ok().map(|(file, project, _)| (p, file, project))
-        });
-        if let Some((path, file, project)) = loaded {
-            os_session::project_io::open_in(&mut app.state.session, file, project, path);
-            app.state.tempo = app.state.project.tempo.unwrap_or(120.0);
-            app.state.song_mode = true;
-            app.state.playlist.pos = 0;
-            app.state.piano.dirty = true;
-            crate::harmony::restore(&mut app.state);
-            // Reuse cached vocal notes synchronously without spawning a listening thread.
-            let found = original(&app.state);
-            if let Some(stage) = stage(app) { stage.original = found.clone(); }
-            if let Some((idx, _)) = found
-                && let Some(path) = app.state.project.channel(idx).and_then(|ch| ch.sample_path.clone())
-            {
-                let p = PathBuf::from(crate::plugins::resolve_sample(&path));
-                let sig = vocal_sig(&p);
-                if let Some(kv) = app.state.project.karaoke_vocal.as_ref().filter(|kv| kv.channel == Some(idx) && sig.is_some() && kv.file_sig == sig && !kv.notes.is_empty()).cloned() {
-                    let heard = Heard { notes: kv.notes, phrases: kv.phrases.into_iter().map(|(s, e)| Phrase { start: s, end: e }).collect() };
-                    listened(app, idx, sig, heard);
-                }
-            }
-        }
+    if let Some(path) = &song.project {
+        app.open(PathBuf::from(path));
+        app.state.message = None;
     } else {
-        // Clear song tracks/clips cleanly in place while leaving the live voice running.
-        os_session::project_io::leave_in(&mut app.state.session);
-        {
-            let p = app.state.session.project.get_mut();
-            p.channels.clear();
-            p.karaoke_vocal = None;
-            p.harmony = None;
-            if let Some(arr) = p.arrangements.first_mut() {
-                arr.clips.clear();
-                arr.tracks = Vec::new();
-                arr.visible_tracks = Some(0);
-                arr.timeline.lyrics.clear();
-            }
+        // A project of its own: saved, it is never written over the song before.
+        app.start_no_tracks();
+        app.state.message = None;
+        let paths: Vec<PathBuf> = song.backing_track.iter().chain(&song.stems).map(PathBuf::from).collect();
+        let imported = crate::new_tracks::import_own_stems(app, &paths, prepared.as_ref().map(|song| (song.bpm, song.key)));
+        let singers = os_live::karaoke::vocal_stem_indices(&paths);
+        let channel = (paths.len() > 1 && singers.len() == 1).then(|| imported.iter().find(|(_, path)| *path == paths[singers[0]]).map(|(channel, _)| *channel)).flatten();
+        let heard = prepared.as_mut().and_then(|song| song.heard.take());
+        app.state.project.karaoke_vocal = Some(os_model::KaraokeVocal {
+            channel,
+            file_sig: prepared.as_ref().and_then(|song| song.vocal_sig),
+            phrases: heard.as_ref().map(|heard| heard.phrases.iter().map(|phrase| (phrase.start, phrase.end)).collect()).unwrap_or_default(),
+            notes: heard.map(|heard| heard.notes).unwrap_or_default(),
+        });
+        // After the tempo: their times are ticks of the song.
+        match prepared.and_then(|song| song.lyrics) {
+            Some(read) => { let lines = in_ticks(&app.state, &read); pl::arr_mut(&mut app.state).timeline.lyrics = lines; }
+            None => if let Some(path) = &song.lyrics_file { words_file(app, std::path::Path::new(path)); }
         }
-        app.state.song_mode = true;
-        app.state.playlist.pos = 0;
-        app.state.piano.dirty = true;
-
-        let mut audio_paths: Vec<PathBuf> = if let Some(b) = &song.backing_track {
-            vec![PathBuf::from(b)]
-        } else {
-            song.stems.iter().map(PathBuf::from).collect()
-        };
-        if let Some(prep) = prepared {
-            // Keep preloaded Arc<Sample> alive across drop_audio_clip so zero disk decoding happens here.
-            let _keep_alive = &prep.samples;
-            if let Some(bpm) = prep.bpm {
-                app.state.tempo = bpm;
-                app.state.project.tempo = Some(bpm);
-            }
-            if let Some((root, scale)) = prep.key {
-                app.state.project.harmony = Some((root, scale, 0));
-                crate::harmony::restore(&mut app.state);
-            }
-            let bpm = app.state.tempo.max(20.0);
-            let ppq = f64::from(app.state.project.ppq.max(1));
-            let mut imported_ch = Vec::new();
-            for (row, path) in audio_paths.iter().enumerate() {
-                let row = row as u16;
-                let arr = pl::arr_mut(&mut app.state);
-                arr.visible_tracks = Some(arr.visible_tracks.unwrap_or(0).max(row + 1));
-                if let Ok(clip_idx) = pl::drop_audio_clip(&mut app.state, &path.to_string_lossy(), row, 0) {
-                    if let Some(ClipSource::Channel(ch)) = pl::clips(&app.state).get(clip_idx).map(|c| c.source) {
-                        imported_ch.push(ch);
-                        if let Some(stem_name) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) {
-                            if let Some(c) = app.state.project.channels.iter_mut().find(|c| c.index == ch) { c.name = Some(stem_name.clone()); }
-                            if let Some(t) = pl::arr_mut(&mut app.state).tracks.get_mut(usize::from(row)) { t.name = Some(stem_name); }
-                        }
-                        if let Some((_, sample)) = prep.samples.iter().find(|(p, _)| p == path) {
-                            let secs = sample.frames() as f64 / f64::from(sample.rate.max(1));
-                            if let Some(clip) = pl::arr_mut(&mut app.state).clips.get_mut(clip_idx) {
-                                clip.position = 0;
-                                clip.length = (secs * bpm / 60.0 * ppq).round().max(1.0) as u32;
-                            }
-                        }
-                    }
-                }
-            }
-            if let Some(v_idx) = prep.vocal_idx && let Some(&ch) = imported_ch.get(v_idx) && let Some(heard) = prep.heard {
-                app.state.project.karaoke_vocal = Some(os_model::KaraokeVocal {
-                    channel: Some(ch),
-                    file_sig: prep.vocal_sig,
-                    notes: heard.notes.clone(),
-                    phrases: heard.phrases.iter().map(|ph| (ph.start, ph.end)).collect(),
-                });
-                let found = original(&app.state);
-                if let Some(stage) = stage(app) { stage.original = found; }
-                listened(app, ch, prep.vocal_sig, heard);
-            }
-            if let Some(read) = prep.lyrics {
-                let lines = in_ticks(&app.state, &read);
-                pl::arr_mut(&mut app.state).timeline.lyrics = lines;
-            }
-        } else {
-            // Unpreloaded fallback: import files directly without calling open_voice/let_out so live_voice stays untouched.
-            if audio_paths.len() == 1 {
-                crate::new_tracks::import_song(app, &audio_paths[0]);
-            } else if !audio_paths.is_empty() {
-                let imported = crate::new_tracks::import_own_stems(app, &audio_paths);
-                let hits = os_live::karaoke::vocal_stem_indices(&audio_paths);
-                if hits.len() == 1 && let Some(&(ch, _)) = imported.get(hits[0]) {
-                    app.state.project.karaoke_vocal = Some(os_model::KaraokeVocal { channel: Some(ch), ..Default::default() });
-                }
-            }
-            if let Some(l) = song.lyrics_file.clone() {
-                words_file(app, &PathBuf::from(l));
-            }
-            let found = original(&app.state);
-            if let Some(stage) = stage(app) { stage.original = found; }
-        }
-        if status == os_live::karaoke::SongStatus::NeedsPrepare {
-            say(app, "Song not prepared yet — open Setlist and click Prepare");
-        }
+        if status == os_live::karaoke::SongStatus::NeedsPrepare { say(app, "Song not prepared yet — open Setlist and click Prepare"); }
     }
-
-    // Apply this song's own transpose without restarting the live voice stream.
-    let delta = target_tr - crate::practice::semitones();
-    if delta != 0 { crate::practice::step_key(delta); }
+    app.state.song_mode = true;
+    app.state.playlist.pos = 0;
+    app.state.piano.dirty = true;
+    hear_singer(app);
+    singer(app);
+    let steps = song.transpose.clamp(-12, 12) as i8 - crate::practice::semitones();
+    if steps != 0 { crate::practice::step_key(steps); }
     sound(app);
-    if let Some(stage) = stage(app) { stage.setlist.tick_preload(); }
+    if let Some(stage) = self::stage(app) { stage.setlist.tick_preload(); }
     app.invalidate();
 }
+
+fn stage_song(app: &mut App, index: usize) -> Option<&mut os_live::Song> { stage(app)?.setlist.list.songs.get_mut(index) }
 
 pub(crate) fn next_setlist_song(app: &mut App) {
     let next = app.state.stage.as_ref().and_then(|s| s.setlist.next_playable());
@@ -1524,105 +1436,87 @@ pub(crate) fn prepare_setlist(app: &mut App) {
     }
 }
 
+/// Each song that is prepared needs the project for itself: what is open and not saved is asked about first.
 pub(crate) fn prepare_setlist_in(app: &mut App, dir: PathBuf) {
-    let count = stage(app).map_or(0, |s| s.setlist.start_prepare(dir));
-    if count == 0 {
-        say(app, "All songs are already ready");
-    } else {
-        say(app, format!("Preparing {count} song(s)..."));
-    }
+    if app.state.stage.as_ref().is_some_and(|stage| stage.setlist.holds) { return start_preparing(app, dir); }
+    app.ask_discard("opening another project", crate::dialog::Next::SetlistPrepare(dir));
+}
+
+pub(crate) fn start_preparing(app: &mut App, dir: PathBuf) {
+    stop_preparing(app);
+    let Some(stage) = stage(app) else { return };
+    let count = stage.setlist.start_prepare(dir);
+    if count == 0 { return say(app, "All songs are already ready"); }
+    stage.setlist.current = None;
+    say(app, format!("Preparing {count} song(s)..."));
     tick_prepare(app);
 }
 
+/// The song that was being prepared waits for its turn again.
+fn stop_preparing(app: &mut App) {
+    if app.state.stage.as_ref().is_none_or(|stage| stage.prepare_step == PrepareStep::Idle) { return; }
+    if app.stem_job.is_some() { crate::stem_separation::cancel(app); }
+    let Some(stage) = stage(app) else { return };
+    (stage.writing, stage.wanted, stage.listening, stage.splitting, stage.prepare_step) = (None, None, None, false, PrepareStep::Idle);
+    if let Some(at) = stage.setlist.preparing { stage.setlist.requeue_prepare(at); }
+}
+
+/// One song after the other, each in a project of its own: separated, its singer listened to, its words written, saved.
+/// Not while somebody sings, nor while a song of the setlist waits on the stage for its singer.
 fn tick_prepare(app: &mut App) {
-    let singing = app.transport.playing() || app.audio_rec.is_some() || app.state.stage.as_ref().is_some_and(|s| s.sings);
-    let step = app.state.stage.as_ref().map_or(PrepareStep::Idle, |s| s.prepare_step);
-    if singing {
-        if step != PrepareStep::Idle {
-            if app.stem_job.is_some() { crate::stem_separation::cancel(app); }
-            if let Some(idx) = match step { PrepareStep::Splitting(i) | PrepareStep::Listening(i) | PrepareStep::Transcribing(i) | PrepareStep::Saving(i) => Some(i), PrepareStep::Idle => None } {
-                if let Some(stage) = stage(app) {
-                    (stage.writing, stage.wanted, stage.prepare_step) = (None, None, PrepareStep::Idle);
-                    stage.setlist.requeue_prepare(idx);
-                }
-            }
-        } else if let Some(stage) = stage(app) {
-            let _ = stage.setlist.next_to_prepare(true);
-        }
+    let Some(on) = app.state.stage.as_deref() else { return };
+    let (step, at) = (on.prepare_step, on.setlist.preparing);
+    let singing = app.transport.playing() || app.audio_rec.is_some() || on.sings;
+    if step != PrepareStep::Idle && (singing || at.is_none()) { return stop_preparing(app); }
+    if singing || on.setlist.current.is_some() {
+        if let Some(stage) = stage(app) { let _ = stage.setlist.next_to_prepare(true); }
         return;
     }
-    match step {
+    if app.stem_job.is_some() || app.modal_open() { return; }
+    let busy = on.splitting || on.listening.is_some() || on.wanted.is_some() || on.writing.is_some();
+    let next = match step {
         PrepareStep::Idle => {
-            if app.stem_job.is_some() { return; }
-            let next = stage(app).and_then(|s| s.setlist.next_to_prepare(false));
-            let Some(idx) = next else { return };
-            let Some(audio) = app.state.stage.as_ref()
-                .and_then(|s| s.setlist.list.songs.get(idx))
-                .and_then(|song| song.backing_track.clone())
-                .map(PathBuf::from)
-            else {
-                if let Some(stage) = stage(app) { stage.setlist.preparing = None; }
-                return;
-            };
-            if let Some(clip) = crate::new_tracks::import_song(app, &audio) {
-                if let Some(stage) = stage(app) {
-                    (stage.splitting, stage.alone, stage.own, stage.prepare_step) = (true, false, false, PrepareStep::Splitting(idx));
-                }
-                crate::stem_separation::selected(app, clip, crate::stem_separation::practice_options());
-            } else if let Some(stage) = stage(app) {
-                stage.setlist.preparing = None;
-            }
+            let Some(at) = stage(app).and_then(|stage| stage.setlist.next_to_prepare(false)) else { return };
+            let audio = app.state.stage.as_ref().and_then(|stage| stage.setlist.list.songs.get(at)).and_then(|song| song.backing_track.clone());
+            if let Some(stage) = stage(app) { clear(stage); stage.setlist.holds = true; }
+            app.start_no_tracks();
+            app.state.message = None;
+            let Some(clip) = audio.and_then(|audio| crate::new_tracks::import_song(app, std::path::Path::new(&audio))) else { return not_prepared(app, at) };
+            if let Some(stage) = stage(app) { (stage.splitting, stage.own, stage.prepare_step) = (true, false, PrepareStep::Splitting); }
+            return crate::stem_separation::selected(app, clip, crate::stem_separation::practice_options());
         }
-        PrepareStep::Splitting(idx) => {
-            if app.stem_job.is_none() && !app.modal_open() {
-                if let Some(stage) = stage(app) {
-                    stage.splitting = false;
-                    stage.prepare_step = PrepareStep::Listening(idx);
-                }
-                arrive(app);
-            }
-        }
-        PrepareStep::Listening(idx) => {
-            let busy_listen = app.state.stage.as_ref().is_some_and(|s| s.listening.is_some());
-            if busy_listen { return; }
-            if words(&app.state).is_empty() && heard_words::installed() {
-                write(app, 0);
-                if let Some(stage) = stage(app) { stage.prepare_step = PrepareStep::Transcribing(idx); }
-            } else if let Some(stage) = stage(app) {
-                stage.prepare_step = PrepareStep::Saving(idx);
-            }
-        }
-        PrepareStep::Transcribing(idx) => {
-            let busy_write = app.state.stage.as_ref().is_some_and(|s| s.writing.is_some());
-            if !busy_write && let Some(stage) = stage(app) {
-                stage.prepare_step = PrepareStep::Saving(idx);
-            }
-        }
-        PrepareStep::Saving(idx) => {
-            let (Some(dir), Some(title)) = (
-                app.state.stage.as_ref().and_then(|s| s.setlist.prepare_dir.clone()),
-                app.state.stage.as_ref().and_then(|s| s.setlist.list.songs.get(idx).map(|song| song.title.clone())),
-            ) else {
-                if let Some(stage) = stage(app) { stage.prepare_step = PrepareStep::Idle; stage.setlist.preparing = None; }
-                return;
-            };
+        _ if busy => return,
+        // Without its singer apart it is no karaoke, unless somebody said to use it as it is.
+        PrepareStep::Splitting => match (on.original.is_some() || on.own, at) {
+            (false, Some(at)) => return not_prepared(app, at),
+            _ => PrepareStep::Listening,
+        },
+        // `listened` writes the words by itself, when there is something to write them with.
+        PrepareStep::Listening => PrepareStep::Transcribing,
+        PrepareStep::Transcribing => PrepareStep::Saving,
+        PrepareStep::Saving => {
+            let (Some(at), Some(dir)) = (at, on.setlist.prepare_dir.clone()) else { return };
+            let title = on.setlist.list.songs.get(at).map(|song| song.title.clone()).unwrap_or_default();
             let _ = std::fs::create_dir_all(&dir);
             let target = crate::stage_setlist::safe_project_path(&dir, &title);
-            let before = app.state.session.project.clone();
-            let (res, _) = os_session::project_io::write_in(&mut app.state.session, &target, before, Vec::new(), &mut |_| {});
-            if let Some(stage) = stage(app) {
-                stage.prepare_step = PrepareStep::Idle;
-                match res {
-                    Ok(_) => stage.setlist.finish_prepared(idx, target),
-                    Err(e) => {
-                        stage.setlist.preparing = None;
-                        app.state.message = Some(format!("Could not save prepared song: {e}"));
-                    }
-                }
-            }
+            app.save_to(target.clone());
+            if !target.is_file() { return not_prepared(app, at); }
+            if let Some(stage) = stage(app) { stage.setlist.finish_prepared(at, target); }
             app.invalidate();
+            PrepareStep::Idle
         }
+    };
+    if let Some(stage) = stage(app) { stage.prepare_step = next; }
+}
+
+/// Song `index` could not be prepared: the others are, unless they need what is not on this computer.
+fn not_prepared(app: &mut App, index: usize) {
+    let title = stage_song(app, index).map(|song| song.title.clone()).unwrap_or_default();
+    if let Some(stage) = stage(app) {
+        (stage.prepare_step, stage.setlist.preparing) = (PrepareStep::Idle, None);
+        if !crate::stem_separation::at_hand() { stage.setlist.prepare_queue.clear(); }
     }
+    say(app, format!("Could not prepare {title}"));
 }
 
 fn head(ui: &mut Ui, s: &State, stage: &Stage, w: f32) {

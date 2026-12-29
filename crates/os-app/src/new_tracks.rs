@@ -172,9 +172,13 @@ pub(crate) fn split_song(app: &mut App, path: std::path::PathBuf) {
 /// The same without the sheet: its clip.
 pub(crate) fn import_song(app: &mut App, path: &std::path::Path) -> Option<usize> { import(app, path).map(|(clip, _)| clip) }
 
+/// Tempo, and root and scale.
+pub(crate) type Known = (Option<f64>, Option<(u8, u8)>);
+
 /// Imports multiple user-supplied stems at bar 1 on tracks of their own, detects tempo and key without heavy models,
 /// aligns MP3 encoder priming silence when mixed with non-MP3 stems, and returns `(channel_index, path)` for each stem.
-pub(crate) fn import_own_stems(app: &mut App, paths: &[std::path::PathBuf]) -> Vec<(u16, std::path::PathBuf)> {
+/// `known`: their tempo and key were found before (`stage_setlist::preload_song`).
+pub(crate) fn import_own_stems(app: &mut App, paths: &[std::path::PathBuf], known: Option<Known>) -> Vec<(u16, std::path::PathBuf)> {
     if paths.is_empty() { return Vec::new(); }
     app.state.song_mode = true;
     let before = app.state.history.begin_sequence();
@@ -232,7 +236,7 @@ pub(crate) fn import_own_stems(app: &mut App, paths: &[std::path::PathBuf]) -> V
             }
             // Accumulate up to 90 s into a lightweight mix for BPM and key detection (nearest-rate resampling).
             if mix_rate == 0 { mix_rate = rate; }
-            let cap = (u64::from(mix_rate) * 90) as usize;
+            let cap = if known.is_some() { 0 } else { (u64::from(mix_rate) * 90) as usize };
             let src_len = total_frames.saturating_sub(delay_frames);
             let mapped_len = ((src_len as f64 * f64::from(mix_rate) / f64::from(rate)) as usize).min(cap);
             if mix_l.len() < mapped_len {
@@ -249,17 +253,19 @@ pub(crate) fn import_own_stems(app: &mut App, paths: &[std::path::PathBuf]) -> V
         imported.push(Imported { clip_idx, channel: ch_id, path: path.clone(), delay_ms, total_ms, effective_secs });
     }
 
-    if mix_rate > 0 && !mix_l.is_empty() {
+    let known = known.or_else(|| (mix_rate > 0 && !mix_l.is_empty()).then(|| {
         let facts = detect_song_facts_lr(&mix_l, &mix_r, mix_rate);
-        if let Some(bpm) = facts.bpm.filter(|b| b.is_finite() && (30.0..=300.0).contains(b)) {
+        (facts.bpm.filter(|b| b.is_finite() && (30.0..=300.0).contains(b)), facts.key.map(|(root, mode, _)| (root, if mode == 2 { 73u8 } else { 67u8 })))
+    }));
+    if let Some((bpm, key)) = known {
+        if let Some(bpm) = bpm {
             let s = &mut app.state;
             crate::history::record(s, "Tempo", crate::history::Snap::Tempo(old_tempo));
             s.tempo = bpm;
             s.project.tempo = Some(bpm);
             s.playlist.pos = 0;
         }
-        if let Some((root, mode, _)) = facts.key {
-            let scale = if mode == 2 { 73u8 } else { 67u8 };
+        if let Some((root, scale)) = key {
             let s = &mut app.state;
             crate::history::record(s, "Key", crate::history::Snap::Harmony(old_harmony));
             s.project.harmony = Some((root, scale, 0));

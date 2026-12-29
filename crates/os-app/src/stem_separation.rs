@@ -397,6 +397,9 @@ pub(crate) fn stem_color(stem: &str) -> Option<os_model::Rgb> {
     Some(os_model::Rgb::new((hex >> 16) as u8, (hex >> 8) as u8, hex as u8))
 }
 
+/// Whether what `practice_options` separates with is on this computer.
+pub(crate) fn at_hand() -> bool { root().is_ok_and(|root| installed(&root, practice_options().model)) }
+
 pub(crate) fn practice_options() -> Options {
     Options { model: Model::Four, route: true, grouped: true, source: SourceAction::MuteClip, ..Options::default() }
 }

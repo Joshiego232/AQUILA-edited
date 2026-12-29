@@ -9,7 +9,7 @@
         "Karaoke adds My own files: load a backing track with optional lyrics or a folder of stems from bar 1 with tempo and key detection, and without starting separation, transcription or downloads. Dropping multiple files or a folder onto the empty stage works the same way, and MP3 stems align with WAV and FLAC stems.",
         "Vocal stems named vocals, vocal, voice, vox, voce, voci, lead or acapella are recognized automatically (or asked once with None when ambiguous), and their melody notes are saved in the project so reopening skips re-listening.",
         "Use it as it is stops separation and keeps a song unchanged; single backing tracks named instrumental, karaoke, backing, minus one or base, or paired with a matching .lrc, skip separation automatically.",
-        "Karaoke now has a Setlist drawer for saved .lmn projects, own files and folders with drag-to-reorder, readiness badges, safe save/load, a background Prepare queue that pauses while you sing, and gapless Next switching that keeps your microphone, autotune and outputs open with per-song transpose."
+        "Karaoke now has a Setlist drawer for saved .lmn projects, own files and folders with drag-to-reorder, readiness badges, safe save/load, a background Prepare queue that pauses while you sing, and Next, which keeps your microphone, autotune and outputs open with per-song transpose. Work you have not saved is asked about before the first song replaces it."
       ]
     },
     {

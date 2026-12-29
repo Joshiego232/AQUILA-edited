@@ -908,3 +908,148 @@ fn prepare_pauses_while_singing_and_never_overwrites_saved_projects() {
     assert_eq!(sl.status(0), os_live::karaoke::SongStatus::Ready);
     assert_eq!(sl.next_to_prepare(false), Some(1));
 }
+
+/// What nobody saved is asked about before the first song of the setlist takes its place; from song to song nothing is.
+#[test]
+fn the_setlist_asks_before_it_replaces_unsaved_work() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = studio();
+    app.act(Action::Stage(Act::Open));
+    for name in ["One karaoke.wav", "Two karaoke.wav"] {
+        let path = dir.path().join(name);
+        singer_in(&path);
+        crate::stage_setlist::add_paths(&mut app, &[path]);
+    }
+    app.state.tempo = 99.0;
+    assert!(app.unsaved());
+    crate::dialog::fake::live(true);
+    next_setlist_song(&mut app);
+    assert!(app.modal_open() && app.state.tempo == 99.0, "asked, and nothing is gone yet");
+    app.dialog_click(crate::dialog::DHit::Button(2));
+    assert!(!app.modal_open() && app.state.tempo == 99.0, "Cancel keeps the project");
+    next_setlist_song(&mut app);
+    app.dialog_click(crate::dialog::DHit::Button(1));
+    let current = |app: &App| app.state.stage.as_ref().unwrap().setlist.current;
+    assert_eq!(current(&app), Some(0));
+    next_setlist_song(&mut app);
+    assert!(!app.modal_open() && current(&app) == Some(1), "no question in the middle of a party");
+    crate::dialog::fake::live(false);
+}
+
+/// Every song that is prepared is saved with nothing of the songs before it.
+#[test]
+fn every_prepared_song_is_alone_in_its_project() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("prepared");
+    let (mut app, _) = studio();
+    app.act(Action::Stage(Act::Open));
+    for name in ["First", "Second"] {
+        let path = dir.path().join(format!("{name}.wav"));
+        singer_in(&path);
+        crate::stage_setlist::add_paths(&mut app, &[path]);
+    }
+    prepare_setlist_in(&mut app, out.clone());
+    let until = Instant::now() + std::time::Duration::from_secs(60);
+    while app.state.stage.as_ref().unwrap().setlist.list.songs.iter().any(|song| song.project.is_none()) {
+        if app.state.stage.as_ref().unwrap().splitting {
+            // The network that separates is not here: the song is its own singer.
+            app.state.dialogs.clear();
+            let Some(ClipSource::Channel(singer)) = pl::clips(&app.state).last().map(|clip| clip.source) else { panic!("no song") };
+            app.state.project.karaoke_vocal = Some(os_model::KaraokeVocal { channel: Some(singer), ..Default::default() });
+        }
+        tick(&mut app);
+        assert!(Instant::now() < until, "never prepared: {:?}", app.state.message);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    for name in ["First", "Second"] {
+        let (_, project, _) = os_session::project_io::read(&out.join(format!("{name}.lmn"))).unwrap();
+        let songs: Vec<_> = project.channels.iter().filter_map(|channel| channel.sample_path.clone()).collect();
+        assert!(songs.len() == 1 && songs[0].contains(name), "{name}: {songs:?}");
+        assert!(project.karaoke_vocal.is_some_and(|vocal| !vocal.notes.is_empty()), "{name}: what its singer sings is kept");
+    }
+}
+
+/// A song without a file is not saved over the one before it, and its own singer keeps quiet.
+#[test]
+fn the_next_song_has_no_file_and_a_quiet_singer() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let saved = dir.path().join("Saved.lmn");
+    let whole = dir.path().join("whole.wav");
+    singer_in(&whole);
+    {
+        let (mut app, _) = studio();
+        crate::new_tracks::import_song(&mut app, &whole).unwrap();
+        app.save_to(saved.clone());
+    }
+    let before = std::fs::read(&saved).unwrap();
+    let stems = dir.path().join("Stems");
+    std::fs::create_dir_all(&stems).unwrap();
+    for name in ["Bass.wav", "Lead Vox.wav"] { singer_in(&stems.join(name)); }
+    let (mut app, _) = studio();
+    app.act(Action::Stage(Act::Open));
+    crate::stage_setlist::add_paths(&mut app, std::slice::from_ref(&saved));
+    crate::stage_setlist::add_paths(&mut app, &[stems]);
+    next_setlist_song(&mut app);
+    assert_eq!(app.state.session.path.as_deref(), Some(saved.as_path()));
+    next_setlist_song(&mut app);
+    assert_eq!(app.state.session.path, None, "Save would write this song over the one before");
+    assert_eq!(std::fs::read(&saved).unwrap(), before);
+    let until = Instant::now() + std::time::Duration::from_secs(30);
+    while app.state.stage.as_ref().unwrap().notes.is_empty() {
+        tick(&mut app);
+        assert!(Instant::now() < until, "nobody listened to the singer");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let (index, _) = app.state.stage.as_ref().unwrap().original.clone().unwrap();
+    let insert = app.state.project.channel(index).unwrap().mixer_track;
+    assert!(insert > 0 && crate::mixer::track(&app.state, insert).unwrap().volume == Some(SINGERS[0]), "insert {insert}");
+    let others = app.state.project.channels.iter().filter(|channel| channel.index != index && channel.mixer_track == insert).count();
+    assert_eq!(others, 0, "only the singer is quiet");
+}
+
+/// Rows that are moved or taken away while songs are being prepared stay with their own files.
+#[test]
+fn rows_that_move_keep_what_is_being_prepared() {
+    let mut list = crate::stage_setlist::SetlistUi::default();
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["a", "b", "c", "d"] {
+        let path = dir.path().join(format!("{name}.wav"));
+        singer_in(&path);
+        assert_eq!(list.add_paths(&[path]), None);
+    }
+    let title = |list: &crate::stage_setlist::SetlistUi, at: Option<usize>| at.map(|at| list.list.songs[at].title.clone());
+    assert_eq!(list.start_prepare(dir.path().to_owned()), 4);
+    list.next_to_prepare(false);
+    assert_eq!(title(&list, list.preparing).as_deref(), Some("a"));
+    list.move_song(0, 3);
+    assert_eq!(title(&list, list.preparing).as_deref(), Some("a"));
+    list.remove_song(0);
+    assert_eq!(title(&list, list.preparing).as_deref(), Some("a"));
+    list.preparing = None;
+    let next = list.next_to_prepare(false);
+    assert_eq!(title(&list, next).as_deref(), Some("c"), "b is gone, c is next");
+}
+
+/// A long evening's songs are all reached: the wheel scrolls the drawer, and a row beyond it takes no click.
+#[test]
+fn a_long_setlist_scrolls() {
+    let _lock = crate::capture::TEST_RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut app, mut canvas) = studio();
+    app.act(Action::Stage(Act::Open));
+    let setlist = &mut app.state.stage.as_mut().unwrap().setlist;
+    setlist.open = true;
+    for n in 0..30 { setlist.list.songs.push(os_live::Song { title: format!("Song {n}"), ..Default::default() }); }
+    app.paint(&mut canvas, None);
+    let row = |app: &App, n: usize| there(app, Act::Setlist(crate::stage_setlist::SAct::Row(n)));
+    let first = row(&app, 0).expect("the first row");
+    assert!(row(&app, 29).is_none(), "beyond the drawer");
+    app.mouse = (first.cx(), first.cy());
+    app.wheel(0.0, -100.0, false, false);
+    app.paint(&mut canvas, None);
+    let last = row(&app, 29).expect("the last row");
+    assert!(row(&app, 0).is_none());
+    assert_eq!(app.state.stage.as_ref().unwrap().setlist.row_at(last.cx(), last.cy()), Some(29), "dragging finds the row that is seen");
+}

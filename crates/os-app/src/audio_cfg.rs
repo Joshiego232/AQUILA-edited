@@ -92,9 +92,17 @@ static CURRENT: Mutex<Option<AudioCfg>> = Mutex::new(None);
 /// The longest buffer while somebody hears himself sing (0: as it was chosen).
 static SHORT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-/// Asks for buffers no longer than `frames` until it is called with `None`. Whether that changes anything.
-pub(crate) fn short(frames: Option<u32>) -> bool {
+/// And the shortest, once shorter ones crackled (0: any).
+static FLOOR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The buffer to ask for: `chosen` in Settings, no longer than `short`, no shorter than `floor`.
+fn while_singing(chosen: Option<u32>, short: u32, floor: u32) -> u32 { chosen.map_or(short, |buffer| buffer.min(short)).max(floor) }
+
+/// Asks for buffers no longer than `frames` and no shorter than `floor` until it is called with `None`. Whether that
+/// changes anything.
+pub(crate) fn short(frames: Option<u32>, floor: u32) -> bool {
     let before = AudioCfg::current().buffer;
+    FLOOR.store(if frames.is_some() { floor } else { 0 }, std::sync::atomic::Ordering::Relaxed);
     SHORT.store(frames.unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
     AudioCfg::current().buffer != before
 }
@@ -105,7 +113,7 @@ impl AudioCfg {
         let mut c = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
         let mut cfg = c.get_or_insert_with(load).clone();
         let short = SHORT.load(std::sync::atomic::Ordering::Relaxed);
-        if short > 0 && !cfg.asio && !cfg.jack && cfg.buffer != Some(SMALLEST) { cfg.buffer = Some(cfg.buffer.map_or(short, |buffer| buffer.min(short))); }
+        if short > 0 && !cfg.asio && !cfg.jack && cfg.buffer != Some(SMALLEST) { cfg.buffer = Some(while_singing(cfg.buffer, short, FLOOR.load(std::sync::atomic::Ordering::Relaxed))); }
         cfg
     }
 
@@ -687,6 +695,15 @@ mod tests {
         let want = if cfg!(target_os = "linux") { Some(512) } else { None };
         assert_eq!(AudioCfg::default().buffer, want);
         assert_eq!(AudioCfg::parse("rate=48000\n").buffer, want, "a settings file without a buffer length");
+    }
+
+    #[test]
+    fn a_buffer_that_was_raised_beats_a_shorter_one_in_settings() {
+        assert_eq!(while_singing(None, 128, 0), 128);
+        assert_eq!(while_singing(Some(64), 128, 0), 64);
+        assert_eq!(while_singing(Some(512), 32, 0), 32);
+        assert_eq!(while_singing(Some(32), 64, 64), 64, "32 crackled");
+        assert_eq!(while_singing(Some(32), 128, 128), 128);
     }
 
     #[test]

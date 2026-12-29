@@ -266,6 +266,9 @@ pub enum Next {
     /// A project dropped on the window.
     Open(PathBuf),
     Draft(PathBuf),
+    /// Karaoke: this song of the setlist, or its songs prepared into this folder (`crate::stage`).
+    SetlistSong(usize),
+    SetlistPrepare(PathBuf),
     /// FILE ▸ Import ▸ MIDI file with Start new project: the import of this file (`crate::midi_file`).
     ImportMidi(PathBuf),
     /// FILE ▸ Revert to last backup: this backup opened as the project (`crate::project_files`).

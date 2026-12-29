@@ -3411,6 +3411,8 @@ impl App {
             Next::OpenDialog => self.open_dialog(),
             Next::Open(p) => self.open(p),
             Next::Draft(p) => { self.load_draft_copy(p); }
+            Next::SetlistSong(index) => crate::stage::setlist_song(self, index),
+            Next::SetlistPrepare(dir) => crate::stage::start_preparing(self, dir),
             Next::CollaborationJoin(invite,name) => crate::collaboration::join(self,invite,name),
             Next::ImportMidi(p) => self.import_pending(p),
             Next::Revert(b) => self.revert_from(b),
@@ -13316,7 +13318,7 @@ impl App {
             }
             return;
         }
-        if crate::plugin_picker::wheel(self,dy) { return; }
+        if crate::plugin_picker::wheel(self,dy) || crate::stage_setlist::wheel(self, dy) { return; }
         if self.drag.is_none() && self.state.playlist.popup.is_none()
             && self.top_hit(self.mouse.0, self.mouse.1).is_some_and(|hit| matches!(hit.action, Action::Harmony(crate::harmony::HCmd::Card(_))))
         {
