@@ -42,7 +42,9 @@ int lemon_tune_latency(void* p) noexcept { return static_cast<LemonTune*>(p)->en
 void lemon_tune_process(void* p, float* interleaved, int frames, float strength,
                         int key, int scale, int voice, bool learn, LemonPitch* pitch) noexcept {
     auto& t = *static_cast<LemonTune*>(p);
-    t.settings.voice = voice == 1 ? snaptune::VoiceType::soprano : snaptune::VoiceType::lowMale;
+    t.settings.voice = voice == 1 ? snaptune::VoiceType::soprano
+        : voice == 2 ? snaptune::VoiceType::instrument
+        : snaptune::VoiceType::lowMale;
     t.settings.key = std::clamp(key, 0, 11);
     t.settings.scale = static_cast<snaptune::Scale>(std::clamp(scale, 0, 12));
     t.settings.amount = std::clamp(strength, 0.0f, 1.0f);
