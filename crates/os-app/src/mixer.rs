@@ -1326,7 +1326,7 @@ pub(crate) fn individually_locked(s: &State, track: u16) -> bool {
         .or_else(|| self::track(s, track)).is_some_and(|m| m.edit_locked)
 }
 
-fn protected_routes(s: &State, t: u16) -> bool {
+pub(crate) fn protected_routes(s: &State, t: u16) -> bool {
     locked(s, t)
         || track(s, t).is_some_and(|m| m.routes.iter().any(|&dst| locked(s, dst)))
         || s.project.mixer.iter().any(|m| m.routes.contains(&t) && locked(s, m.index))

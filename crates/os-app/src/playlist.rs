@@ -8609,6 +8609,73 @@ pub fn commit_edit(s: &mut State) {
 // ---------------------------------------------------------------------------------------------------------
 // Commands
 
+fn target_uses_insert(id: u32, n: u16) -> bool {
+    use os_model::target::Target::*;
+    match os_model::target::decode(id) {
+        MixerVolume(t)
+        | MixerPan(t)
+        | MixerSeparation(t)
+        | MixerEq(t, ..)
+        | MixerStrip(t, ..)
+        | SlotOn(t, ..)
+        | SlotMix(t, ..)
+        | SlotParam(t, ..) => t == n,
+        MixerSend(t, dst) => t == n || dst == n,
+        _ => false,
+    }
+}
+
+/// Instrument channel indices and mixer inserts owned exclusively by `rows` in the current arrangement.
+fn unused_links_for_deleted_rows(s: &State, rows: &[u16]) -> (Vec<u16>, Vec<u16>) {
+    let Some(arr_num) = s.project.arrangement().map(|a| a.number) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut channels: Vec<u16> = rows.iter()
+        .filter_map(|&row| crate::playlist_links::instrument(s, row))
+        .filter_map(|ch_row| s.project.channels.get(ch_row).map(|c| c.index))
+        .collect();
+    channels.sort_unstable();
+    channels.dedup();
+    channels.retain(|&ch_idx| {
+        !s.project.channels.iter().any(|c| c.kind == ChannelKind::Layer && c.layer_children.contains(&ch_idx))
+            && !s.project.patterns.iter().any(|p| p.notes.iter().any(|n| n.channel == ch_idx))
+            && !s.project.arrangements.iter().any(|a| {
+                a.clips.iter()
+                    .chain(a.tracks.iter().filter_map(|t| t.frozen.as_deref()).flatten())
+                    .any(|c| !(a.number == arr_num && rows.contains(&c.track)) && c.source == ClipSource::Channel(ch_idx))
+            })
+            && !s.project.instrument_lanes.iter().any(|v| v.0 == ch_idx && !(v.1 == arr_num && rows.contains(&v.2)))
+            && !s.project.automations.iter().any(|a| a.channel == ch_idx)
+    });
+    if channels.len() >= s.project.channels.len() {
+        channels.clear();
+    }
+
+    let mut inserts: Vec<u16> = rows.iter()
+        .filter_map(|&row| track_info(s, row).and_then(|t| t.attached_mixer))
+        .chain(channels.iter().filter_map(|&ch_idx| s.project.channel(ch_idx).map(|c| c.mixer_track)))
+        .collect();
+    inserts.sort_unstable();
+    inserts.dedup();
+    inserts.retain(|&n| {
+        n > 0
+            && n <= crate::mixer::inserts(s)
+            && !crate::mixer::protected_routes(s, n)
+            && !crate::mixer::group_shift_locked(s, n)
+            && !s.project.channels.iter().any(|c| !channels.contains(&c.index) && c.mixer_track == n)
+            && !s.project.arrangements.iter().any(|a| {
+                a.tracks.iter().enumerate().any(|(i, t)| {
+                    !(a.number == arr_num && rows.contains(&(i as u16)))
+                        && (t.attached_mixer == Some(n) || t.comp == Some(n))
+                })
+            })
+            && !s.project.mixer.iter().any(|m| m.index != n && m.routes.contains(&n))
+            && !s.project.peak_links.iter().any(|l| l.source == n || crate::peak_link::mixer_target(l.target) == Some(n))
+            && !s.project.automations.iter().flat_map(|a| &a.targets).any(|&id| target_uses_insert(id, n))
+    });
+    (channels, inserts)
+}
+
 pub(crate) fn delete_playlist_rows(app: &mut App, selected: Option<u16>) -> Option<String> {
     let grid = app.pl_grid();
     let s = &mut app.state;
@@ -8632,11 +8699,41 @@ pub(crate) fn delete_playlist_rows(app: &mut App, selected: Option<u16>) -> Opti
     if clips(s).iter().any(|clip| rows.contains(&clip.track) && clip_position_locked(s, clip)) {
         return Some(CLIP_LOCK_MESSAGE.into());
     }
-    if crate::attached_mixer::active(s) {
-        if let Some(message) = crate::attached_mixer::delete_lanes(app, &rows) { return Some(message); }
+    let (unused_channels, unused_inserts) = unused_links_for_deleted_rows(s, &rows);
+    let attached = crate::attached_mixer::active(s);
+    let mirror = crate::attached_mixer::mirror_structure(s);
+    let compound = !unused_channels.is_empty() || (!unused_inserts.is_empty() && !(attached && mirror));
+    let previous = compound.then(|| app.state.history.begin_sequence());
+    if attached {
+        if let Some(message) = crate::attached_mixer::delete_lanes(app, &rows) {
+            if let Some(previous) = previous {
+                let _ = crate::history::take_sequence_snaps(&mut app.state, previous);
+            }
+            return Some(message);
+        }
     } else {
+        let s = &mut app.state;
         snapshot_as(s, "Delete Playlist tracks");
         for row in rows.into_iter().rev() { delete_track(s, row); }
+    }
+    if !unused_inserts.is_empty() && !(attached && mirror) {
+        if let Err(message) = crate::mixer::delete_with_lanes(app, unused_inserts, Vec::new()) {
+            if let Some(previous) = previous {
+                crate::history::end_sequence(&mut app.state, previous, "Delete Playlist tracks");
+            }
+            return Some(message);
+        }
+    }
+    if !unused_channels.is_empty() {
+        let rem_rows: Vec<usize> = app.state.project.channels.iter().enumerate()
+            .filter_map(|(r, c)| unused_channels.contains(&c.index).then_some(r))
+            .collect();
+        if !rem_rows.is_empty() {
+            crate::rack::delete_step(app, &rem_rows);
+        }
+    }
+    if let Some(previous) = previous {
+        crate::history::end_sequence(&mut app.state, previous, "Delete Playlist tracks");
     }
     let s = &mut app.state;
     s.playlist.track = s.playlist.track.min(track_count(s).saturating_sub(1));
@@ -11715,5 +11812,57 @@ mod tests {
         app.mouse = (grid.right() - 40.0, rect.cy());
         press_grid(&mut app, grid, false);
         assert!(matches!(app.drag, Some(Drag::Pl(PlDrag::Marquee { .. }))), "dragging empty grid draws a marquee");
+    }
+
+    #[test]
+    fn deleting_track_removes_unused_instrument_and_mixer_insert_in_one_undo() {
+        let mut app = app();
+        let arr_num = arr_mut(&mut app.state).number;
+        let bass_ch = app.state.project.channels[1].index;
+        app.state.project.channels[0].mixer_track = 1;
+        app.state.project.channels[1].mixer_track = 2;
+        app.state.project.channels[1].name = Some("Bass".into());
+        app.state.project.patterns.iter_mut().for_each(|p| p.notes.clear());
+        app.state.project.mixer[2].name = Some("Bass Bus".into());
+        app.state.project.instrument_lanes = vec![(app.state.project.channels[0].index, arr_num, 0, 1), (bass_ch, arr_num, 1, 1)];
+        let arr = arr_mut(&mut app.state);
+        arr.tracks[1].attached_mixer = Some(2);
+        arr.tracks[1].name = Some("Bass".into());
+        arr.visible_tracks = Some(3);
+        let before_channels = app.state.project.channels.len();
+
+        assert!(delete_playlist_rows(&mut app, Some(1)).is_none());
+        assert_eq!(app.state.project.channels.len(), before_channels - 1, "unused instrument must be removed with its track");
+        assert!(app.state.project.channels.iter().all(|c| c.name.as_deref() != Some("Bass")));
+        assert!(app.state.project.mixer.iter().all(|m| m.name.as_deref() != Some("Bass Bus")),
+            "unused mixer insert must be removed with its track");
+
+        crate::history::undo(&mut app.state).unwrap();
+        assert_eq!(app.state.project.channels.len(), before_channels, "one undo restores instrument");
+        assert!(app.state.project.channels.iter().any(|c| c.name.as_deref() == Some("Bass")));
+        assert_eq!(app.state.project.mixer[2].name.as_deref(), Some("Bass Bus"), "one undo restores mixer insert");
+        assert_eq!(app.state.project.arrangement().unwrap().tracks[1].name.as_deref(), Some("Bass"));
+    }
+
+    #[test]
+    fn deleting_track_keeps_instrument_and_mixer_insert_when_still_used() {
+        let mut app = app();
+        let arr_num = arr_mut(&mut app.state).number;
+        let bass_ch = app.state.project.channels[1].index;
+        app.state.project.channels[0].mixer_track = 1;
+        app.state.project.channels[1].mixer_track = 2;
+        app.state.project.channels[1].name = Some("Bass".into());
+        app.state.project.mixer[2].name = Some("Shared Bus".into());
+        app.state.project.patterns[0].notes.push(os_model::Note::step(bass_ch, 0));
+        app.state.project.instrument_lanes = vec![(bass_ch, arr_num, 1, 1)];
+        let arr = arr_mut(&mut app.state);
+        arr.tracks[1].attached_mixer = Some(2);
+        arr.tracks[2].attached_mixer = Some(2);
+        arr.visible_tracks = Some(3);
+        let before_channels = app.state.project.channels.len();
+
+        assert!(delete_playlist_rows(&mut app, Some(1)).is_none());
+        assert_eq!(app.state.project.channels.len(), before_channels, "instrument used by a pattern must stay");
+        assert_eq!(app.state.project.mixer[2].name.as_deref(), Some("Shared Bus"), "mixer insert still used must stay");
     }
 }
