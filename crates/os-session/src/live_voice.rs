@@ -308,9 +308,12 @@ impl LiveVoice {
         let mut holes = 0u64;
         for part in stereo.chunks_mut(2 * MOST) {
             let frames = part.len() / 2;
-            let (h1, own1) = chains.first.process_block(frames, &self.ring, from);
+            let h1 = chains.first.analyze_block(frames, &self.ring, from);
             if let Some(sec) = chains.second.as_mut() {
-                let (h2, own2) = sec.process_block(frames, &self.ring2, from);
+                let h2 = sec.analyze_block(frames, &self.ring2, from);
+                let duck = bleed_targets(&chains.first, sec);
+                let own1 = chains.first.finish_block(frames, duck[0]);
+                let own2 = sec.finish_block(frames, duck[1]);
                 if split {
                     for ((out, v1), v2) in part.chunks_exact_mut(2)
                         .zip(chains.first.pair[..2 * frames].chunks_exact(2))
@@ -333,6 +336,7 @@ impl LiveVoice {
                 }
                 holes += h1 + h2;
             } else {
+                let own1 = chains.first.finish_block(frames, 1.0);
                 for (out, v1) in part.chunks_exact_mut(2).zip(chains.first.pair[..2 * frames].chunks_exact(2)) {
                     for k in 0..2 { out[k] = soft(out[k] + v1[k]); }
                 }
@@ -396,6 +400,9 @@ struct Chain {
     pitch: [f32; 2],
     unvoiced: u32,
     peak: f32,
+    env: f32,
+    block_rms: f32,
+    duck: f32,
 }
 
 impl Chain {
@@ -408,15 +415,25 @@ impl Chain {
             rate: hz, sound, read: Reader::default(), low: Svf::default(), low_cut: Tuning::flat(85.0, f64::from(rate)), clean, howl: Howl::new(hz),
             tune: SnapTune::new(rate, [u16::MAX, sound.key.into(), sound.scale.into(), 2], 1), squeeze: Squeeze::default(), space: Space::new(hz), room: Room::new(hz),
             gain: [0.0; 2], mono: vec![0.0; MOST], other: vec![0.0; MOST], pair: vec![0.0; 2 * MOST], pitch: [0.0; 2], unvoiced: 0, peak: 0.0,
+            env: 0.0, block_rms: 0.0, duck: 1.0,
         }
     }
 
-    fn process_block(&mut self, frames: usize, ring: &Ring, from: u32) -> (u64, f32) {
+    fn analyze_block(&mut self, frames: usize, ring: &Ring, from: u32) -> u64 {
         let mono = &mut self.mono[..frames];
         let hole = u64::from(self.read.take(mono, ring, f64::from(from) / f64::from(self.rate)));
         if self.sound.open { self.room.hear(mono); }
         self.peak = mono.iter().fold(self.peak * (-(frames as f32) / (0.15 * self.rate)).exp(), |peak, x| peak.max(x.abs()));
-        for x in mono.iter_mut() { *x = self.low.high(&self.low_cut, f64::from(*x)) as f32; }
+        let mut sq = 0.0f32;
+        for x in mono.iter_mut() {
+            let hp = self.low.high(&self.low_cut, f64::from(*x)) as f32;
+            *x = hp;
+            sq += hp * hp;
+        }
+        self.block_rms = (sq / frames.max(1) as f32).sqrt();
+        let dt = frames as f32 / self.rate;
+        let coeff = if self.block_rms > self.env { (dt / 0.005).min(1.0) } else { (dt / 0.04).min(1.0) };
+        self.env += (self.block_rms - self.env) * coeff;
         let other = &mut self.other[..frames];
         other.fill(0.0);
         self.clean.process(mono, other, None, None);
@@ -431,22 +448,50 @@ impl Chain {
             None => {}
         }
         if self.unvoiced as f32 > 0.05 * self.rate { self.pitch = [0.0; 2]; }
+        hole
+    }
+
+    fn finish_block(&mut self, frames: usize, duck_target: f32) -> f32 {
         let level = self.sound.level * self.sound.level * 1.6;
         let most = if self.sound.open { self.room.most(level * LIFT) } else { 1.0 };
         let wanted = if self.sound.heard { [level * most, self.sound.echo * self.sound.echo] } else { [0.0; 2] };
         let glide = 1.0 / (0.02 * self.rate);
+        let duck_down = 1.0 / (0.015 * self.rate);
+        let duck_up = 1.0 / (0.002 * self.rate);
         self.space.beat(self.sound.beat);
         let mut own = 0.0;
-        for two in pair.chunks_exact_mut(2) {
+        for two in self.pair[..2 * frames].chunks_exact_mut(2) {
             for (gain, wanted) in self.gain.iter_mut().zip(wanted) { *gain += (wanted - *gain).clamp(-glide, glide); }
-            let dry = self.squeeze.even(two[0], self.rate) * self.gain[0];
+            if duck_target < self.duck {
+                self.duck = (self.duck - duck_down).max(duck_target);
+            } else if duck_target > self.duck {
+                self.duck = (self.duck + duck_up).min(duck_target);
+            }
+            let input = if self.duck == 1.0 { two[0] } else { two[0] * self.duck };
+            let dry = self.squeeze.even(input, self.rate) * self.gain[0];
             let wet = self.space.around(dry);
             let voice = wet.map(|wet| dry + wet * self.gain[1]);
             own += (voice[0] * voice[0] + voice[1] * voice[1]) * 0.5;
             two[0] = voice[0];
             two[1] = voice[1];
         }
-        (hole, own)
+        own
+    }
+}
+
+/// Ducks a microphone that sits at least 10 dB below the other while following the same note (bleed).
+/// Releases immediately once its singer attacks (consonant or different pitch).
+fn bleed_targets(a: &Chain, b: &Chain) -> [f32; 2] {
+    const TEN_DB: f32 = 0.316_227_77;
+    const MIN_SINGING: f32 = 0.005;
+    let same_pitch = a.pitch[0] > 0.0 && b.pitch[0] > 0.0 && (a.pitch[0] - b.pitch[0]).abs() < 0.85;
+    if !same_pitch { return [1.0, 1.0]; }
+    if a.env > MIN_SINGING && b.block_rms <= a.env * TEN_DB && b.env <= a.env * TEN_DB {
+        [1.0, 0.1]
+    } else if b.env > MIN_SINGING && a.block_rms <= b.env * TEN_DB && a.env <= b.env * TEN_DB {
+        [0.1, 1.0]
+    } else {
+        [1.0, 1.0]
     }
 }
 
@@ -1250,5 +1295,55 @@ mod tests {
         // With the song (`aside == false`): split ignored, both centered.
         let (l_song, r_song) = run(false, true, 0);
         assert!(rms(&l_song[..RATE as usize / 3]) > 0.05 && rms(&r_song[..RATE as usize / 3]) > 0.05);
+    }
+
+    #[test]
+    fn bleeding_mic_ducks_and_restores_quickly_when_singer_enters() {
+        let v = LiveVoice::new();
+        // Split on own output lets us measure mic 2 (R) directly without mic 1 (L) masking it.
+        v.start_duet(&input(), Some(1), RATE, Sound { tune: 1.0, echo: 0.0, level: 0.8, split: true, ..Sound::default() });
+        v.aside(true);
+        let mut right = Vec::new();
+        for from in (0..RATE as usize).step_by(64) {
+            let t_mid = RATE as usize / 2;
+            v.push(false, RATE, 64, None, |ch, k| {
+                let n = from + k;
+                if ch == 0 {
+                    // Singer 1 sings continuously at 240 Hz.
+                    sung(n, 240.0)
+                } else if n < t_mid {
+                    // Before 0.5 s: mic 2 hears only Singer 1 bleeding at -14 dB (0.2x).
+                    sung(n, 240.0) * 0.2
+                } else {
+                    // At 0.5 s: Singer 2 attacks with their own full voice.
+                    sung(n, 240.0)
+                }
+            });
+            let mut stereo = [0.0f32; 128];
+            v.add_aside(&mut stereo, None);
+            for two in stereo.chunks_exact(2) { right.push(two[1]); }
+        }
+        let bleeding = rms(&right[RATE as usize / 4..RATE as usize / 2 - 400]);
+        let recovered = rms(&right[RATE as usize / 2 + 480..RATE as usize / 2 + 4_800]); // 10..100 ms after attack
+        let early = rms(&right[RATE as usize / 2 + 120..RATE as usize / 2 + 960]); // 2.5..20 ms after attack
+        assert!(recovered > bleeding * 8.0, "mic 2 must duck while bleeding and restore: bleed={bleeding}, recovered={recovered}");
+        assert!(early > recovered * 0.45, "mic 2 must recover within a few ms: early={early}, recovered={recovered}");
+
+        // Singing a different pitch at -14 dB must NOT be ducked.
+        let v_harm = LiveVoice::new();
+        v_harm.start_duet(&input(), Some(1), RATE, Sound { tune: 1.0, echo: 0.0, level: 0.8, split: true, ..Sound::default() });
+        v_harm.aside(true);
+        let mut r_harm = Vec::new();
+        for from in (0..RATE as usize / 2).step_by(64) {
+            v_harm.push(false, RATE, 64, None, |ch, k| {
+                let n = from + k;
+                if ch == 0 { sung(n, 240.0) } else { sung(n, 360.0) * 0.2 }
+            });
+            let mut stereo = [0.0f32; 128];
+            v_harm.add_aside(&mut stereo, None);
+            for two in stereo.chunks_exact(2) { r_harm.push(two[1]); }
+        }
+        let harm = rms(&r_harm[RATE as usize / 4..RATE as usize / 2 - 400]);
+        assert!(harm > bleeding * 4.0, "different pitch must not duck: harm={harm}, bleed={bleeding}");
     }
 }
