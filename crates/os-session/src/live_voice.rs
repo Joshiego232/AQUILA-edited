@@ -1205,6 +1205,43 @@ mod tests {
         assert!(left > -7.5, "with no song: {left:.1} dB");
     }
 
+    /// Just sing on speakers (no backing track inside AQUILA, music from another device in the room):
+    /// external music must not be mistaken for the voice loudspeaker and pull the voice away.
+    #[test]
+    fn just_sing_with_external_music_on_speakers_keeps_the_voice() {
+        let external = |sound: Sound, near: f32| {
+            let (ways, elsewhere) = (room(5), room(9));
+            let voice = LiveVoice::new();
+            voice.start(&input(), RATE, sound);
+            voice.aside(false);
+            let (n, mut seed) = (16 * RATE as usize, 11);
+            let music: Vec<f32> = (0..n).map(band).collect();
+            let (mut sent, mut out) = (Vec::with_capacity(n), Vec::with_capacity(n));
+            for from in (0..n).step_by(128) {
+                let come: Vec<f32> = (from..from + 128).map(|n: usize| {
+                    let heard = |of: &[f32], ways: &[(usize, f32)]| ways.iter().filter(|(late, _)| n >= *late).map(|(late, a)| of[n - late] * a).sum::<f32>();
+                    let back = heard(&sent, &ways) * near;
+                    let room_music = heard(&music, &elsewhere) * 0.25;
+                    (phrases(n) + back + room_music + 0.0004 * noise(&mut seed)).clamp(-1.0, 1.0)
+                }).collect();
+                voice.push(false, RATE, 128, None, |_, k| come[k]);
+                let mut stereo = vec![0.0f32; 256];
+                voice.add(&mut stereo, None);
+                for two in stereo.chunks_exact(2) {
+                    sent.push(two[0]);
+                    out.push(two[0]);
+                }
+            }
+            rms(&out[10 * RATE as usize..])
+        };
+        let base = Sound { tune: 1.0, echo: 0.0, ..Sound::default() };
+        let free = external(Sound { open: false, ..base }, 0.0);
+        for (name, near) in [("a yard away", 0.15f32), ("close", 0.4)] {
+            let left = 20.0 * (external(Sound { open: true, ..base }, near) / free).log10();
+            assert!(left > -7.5, "Just sing, {name}, external music: {left:.1} dB");
+        }
+    }
+
     /// Held by the loudspeaker the voice stands over the song all the same: the song goes down.
     #[test]
     fn the_song_makes_room_for_a_voice_that_is_held() {
