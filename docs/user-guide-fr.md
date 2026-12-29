@@ -733,6 +733,7 @@ Dans le menu Playlist, activez le panneau Afficher le sélecteur de clip. Ses on
 Cliquez sur l'icône Lecture sur la droite pour boucler un clip audio ou un motif pris en charge. Cliquez sur Arrêter sur la même ligne ou lancez un autre aperçu. Pour un modèle qui repose sur un instrument tiers hébergé, rendez-le en audio avant de l'auditionner ici.
 Dans l’onglet Audio, les découpes d’un enregistrement dont la hauteur ou le rythme a été travaillé sont regroupées sous le clip d’origine. Le nombre indique combien d’autres découpes sont rattachées au clip. Cliquez sur la flèche pour déplier ou replier le groupe. Cliquez sur un nom pour sélectionner ce clip seul. Chaque découpe conserve ses propres réglages de hauteur et de rythme. Les groupes sont repliés à l’ouverture du projet.
 Pour afficher une liste sans groupes, désactivez **Group audio slices in Clip Picker** dans **Paramètres > Visibilité > Playlist**. Vous pouvez aussi y afficher ou masquer les boutons de préécoute.
+Lorsqu'une ligne est sélectionnée dans le sélecteur de clips, appuyez sur **Suppr** pour la retirer ; AQUILA demande confirmation uniquement si cette source est utilisée dans le morceau. Vous pouvez aussi supprimer le dernier clip d'automatisation restant, et Annuler le rétablit.
 
 ### Import, trim and fade audio
 <!-- article-id: Import, trim and fade audio -->
@@ -1095,7 +1096,9 @@ Vous pouvez aussi tirer un motif hors de sa case, celle de l'afficheur ou celle 
 
 Choisir **Fichier > New from Template > Empty (no tracks)** pour commencer avec une Playlist vierge et juste le Master dans le Mixer. **Empty** ouvre toujours le modèle original. Vous pouvez également choisir **Empty (no tracks)** comme modèle par défaut dans les paramètres généraux.
 
-Faites un clic droit sur un en-tête de piste et choisissez **Delete track**, **Delete selected tracks** ou **Delete all Playlist tracks**. La dernière option demande une confirmation. La suppression enlève ces voies et leurs clips de l'arrangement actuel. Enregistrer le projet pour conserver cette mise en page, ou utiliser Undo pour restaurer l'édition. Les pistes verrouillées ou gelées doivent être déverrouillées ou dégelées avant leur suppression.
+Faites un clic droit sur un en-tête de piste et choisissez **Delete track**, **Delete selected tracks** ou **Delete all Playlist tracks**, ou sélectionnez un ou plusieurs en-têtes de piste puis appuyez sur **Suppr**. La dernière option demande une confirmation. La suppression enlève ces voies et leurs clips de l'arrangement actuel, ainsi que tout instrument ou insert Mixer lié qui n'est utilisé par aucun autre clip, motif, piste, routage ou automatisation ; ce qui est encore utilisé reste. Enregistrer le projet pour conserver cette mise en page, ou utiliser Undo pour tout restaurer en une seule étape. Les pistes verrouillées ou gelées doivent être déverrouillées ou dégelées avant leur suppression.
+
+Lorsque vous supprimez un seul clip Playlist, AQUILA sélectionne le clip suivant sur la même piste, ou le précédent s'il n'y en a pas. Supprimer plusieurs clips ensemble ne laisse rien de sélectionné. En apparence Studio, l'outil Sélection affiche le curseur de redimensionnement sur les bords des clips déverrouillés.
 
 Cliquez sur **+** sous les en-têtes de piste pour ajouter une voie. Sur une Playlist complètement vide, le bouton est toujours disponible. Lorsque le Mixer est attaché, ajouter une voie ajoute également un insert Mixer lié. L'enregistrement à partir d'un insert Mixer armé peut créer sa propre voie de destination même si vous commencez par zéro pistes Playlist.
 

@@ -647,6 +647,7 @@ In the Playlist menu, enable Show clip picker panel. Its tabs separate patterns,
 Click the Play icon on the right to loop an audio clip or supported pattern. Click Stop on the same row or start another preview. For a pattern that relies on a hosted third-party instrument, render it to audio before auditioning it here.
 The Audio tab groups slices of a tuned or warped recording under its original clip. The number beside the name counts the other slices. Click the arrow to expand or collapse them. Click a name to select just that clip. Each slice keeps its own pitch and timing edits. Groups start collapsed when you open the project.
 To see a flat list, turn off **Group audio slices in Clip Picker** in **Settings > Visibility > Playlist**. You can also show or hide the preview buttons there.
+With a row selected in the Clip Picker, press **Delete** to remove it; AQUILA asks for confirmation only when that source is used in the song. You can delete the last remaining automation clip as well, and Undo restores it.
 
 ### Import, trim and fade audio
 Keywords: sample drag wav mp3 audio clip fades crop stretch
@@ -971,7 +972,9 @@ You can also pull a pattern out of its box, the one in the display or the one ab
 
 Choose **File > New from Template > Empty (no tracks)** to start with a blank Playlist and just the Master in the Mixer. **Empty** still opens the original template. You can also choose **Empty (no tracks)** as your default template in General settings.
 
-Right-click a track header and choose **Delete track**, **Delete selected tracks**, or **Delete all Playlist tracks**. The last option asks for confirmation. Deletion removes those lanes and their clip placements from the current arrangement. Save the project to keep that layout, or use Undo to restore the edit. Locked or frozen tracks must be unlocked or unfrozen before deletion.
+Right-click a track header and choose **Delete track**, **Delete selected tracks**, or **Delete all Playlist tracks**, or select one or more track headers and press **Delete**. The last option asks for confirmation. Deletion removes those lanes and their clip placements from the current arrangement, along with any linked instrument or Mixer insert that no other clip, pattern, track, route, or automation uses; anything still used stays. Save the project to keep that layout, or use Undo to restore the whole edit in one step. Locked or frozen tracks must be unlocked or unfrozen before deletion.
+
+When you delete a single Playlist clip, AQUILA selects the next clip on the same track, or the previous one if there is no next clip. Deleting several clips together leaves nothing selected. In Studio skin, the Select tool shows the resize cursor on unlocked clip edges.
 
 Click **+** below the track headers to add a lane. On a completely empty Playlist the button is always available. When the Mixer is attached, adding a lane also adds a linked Mixer insert. Recording from an armed Mixer insert can create its own destination lane even if you start with zero Playlist tracks.
 
