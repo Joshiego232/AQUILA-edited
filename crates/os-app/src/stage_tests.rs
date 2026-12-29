@@ -1052,6 +1052,7 @@ fn a_long_setlist_scrolls() {
     let last = row(&app, 29).expect("the last row");
     assert!(row(&app, 0).is_none());
     assert_eq!(app.state.stage.as_ref().unwrap().setlist.row_at(last.cx(), last.cy()), Some(29), "dragging finds the row that is seen");
+}
 
 #[test]
 fn second_microphone_only_offers_same_device_channels_and_survives_next() {
