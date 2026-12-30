@@ -72,7 +72,10 @@ pub(crate) fn source_active(source: Source) -> bool {
 #[cfg(test)]
 pub(crate) fn active() -> bool {
     let state = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    if cfg!(target_os = "linux") { state.karaoke || state.live } else { state.hold.is_some() }
+    #[cfg(target_os = "linux")]
+    { state.karaoke || state.live }
+    #[cfg(not(target_os = "linux"))]
+    { state.hold.is_some() }
 }
 
 #[cfg(target_os = "macos")]
