@@ -4,6 +4,17 @@
   "sections": [
     {
       "date": "2026-12-30",
+      "title": "AQUILA · issue #5 fixes (Studio Mixer pan, browser Instruments, automation)",
+      "changes": [
+        "In the Studio Mixer across tall and medium heights (including when Master Assist is visible), the pan knob now stays clear of the 0.0 dB readout box and the channel-strip power button aligns with the pan knob center.",
+        "The browser's piano-keys tab now lists only instruments under the label Instruments instead of mixing third-party effects into the list; effects remain in Effects.",
+        "Automation Slide editing now starts off by default so dragging a point does not shift points to its right unless you enable it (saved choices are preserved).",
+        "Dragging an automation curve tension handle upward now raises the curve on both rising and falling segments.",
+        "On Linux, keep_awake now checks want and clears the worker alive flag under one lock so reopening Karaoke or Live during shutdown cannot leave the screen un-inhibited."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "AQUILA · Linux Karaoke/Live close freeze, sample window polish, and word fixes",
       "changes": [
         "Fixed a UI freeze on Linux when closing Karaoke or Live (issue #4, reported by Oddbrother): closing no longer waits on the desktop sleep-inhibit portal in Drop, stops on both stop signals and disconnected channels, caps each portal request and close at 10 seconds, and reuses one worker across rapid open/close toggles.",
