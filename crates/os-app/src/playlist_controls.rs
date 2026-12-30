@@ -25,7 +25,7 @@ impl Default for Controls {
         Self {
             shown: match sf::get("playlist_clip_controls").as_deref() { Some("audio") => Some(PickKind::Audio), Some("automation") => Some(PickKind::Automation), Some("pattern") => Some(PickKind::Pattern), _ => None },
             fades: sf::flag("playlist_fade_controls", true), zero_crossing: sf::flag("playlist_zero_crossing", false),
-            step: sf::flag("playlist_auto_step", false), slide: sf::flag("playlist_auto_slide", true),
+            step: sf::flag("playlist_auto_step", false), slide: sf::flag("playlist_auto_slide", false),
             note_color: sf::get("playlist_note_color").and_then(|v| v.parse().ok()).unwrap_or(2).min(2),
         }
     }
