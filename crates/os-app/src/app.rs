@@ -4711,6 +4711,26 @@ impl App {
                         let _ = (row, x, y);
                         continue;
                     }
+                    Request::MakeUnique(row) => {
+                        if let Some(index) = self.state.session.project.channels.get(row)
+                            .filter(|ch| ch.kind == ChannelKind::AudioClip)
+                            .map(|ch| ch.index)
+                        {
+                            let arr_clips = crate::playlist::clips(&self.state);
+                            let target = self.state.playlist.sel.iter().copied()
+                                .find(|&ci| arr_clips.get(ci).is_some_and(|c| c.source == os_model::ClipSource::Channel(index)))
+                                .or_else(|| arr_clips.iter().position(|c| c.source == os_model::ClipSource::Channel(index)));
+                            if let Some(ci) = target
+                                && let Some(new_row) = crate::playlist::make_unique_audio_clip(self, ci)
+                            {
+                                self.state.playlist.sel = vec![ci];
+                                self.state.rack.select_only(new_row);
+                                self.state.pending_open = Some(new_row);
+                                self.focus_channel(new_row);
+                            }
+                        }
+                        continue;
+                    }
                     Request::Menu(row, x, y) => {
                         let Some((_, detached)) = self.editors.window_of(row) else { continue };
                         let (lx, ly) = self.screen_to_canvas(x, y);
@@ -17621,6 +17641,17 @@ pub(crate) fn channel_info(p: &Project, row: usize) -> Option<crate::plugin_wind
         misc: Some(crate::misc::vals_of(ch)),
         icon: None,
         sidechain: None,
+        shared_file: shares_audio_clip(p, row),
+    })
+}
+
+/// Whether two or more clips in the active arrangement use this audio-clip channel.
+pub(crate) fn shares_audio_clip(p: &Project, row: usize) -> bool {
+    let Some(ch) = p.channels.get(row) else { return false };
+    if ch.kind != ChannelKind::AudioClip { return false; }
+    let index = ch.index;
+    p.arrangement().is_some_and(|arr| {
+        arr.clips.iter().filter(|c| c.source == os_model::ClipSource::Channel(index)).count() >= 2
     })
 }
 

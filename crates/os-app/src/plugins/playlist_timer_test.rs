@@ -51,7 +51,7 @@ fn playlist_redraw_keeps_stock_eq_timers_and_paints_alive() {
         assert!(!owner.is_null());
         app.plugins.owner = owner as isize;
         let info = ChannelInfo { named_midi: None, quick_sidechain: None, midi: None, name: LEMON_EQ.into(), target: "Master".into(), sidechain: None,
-            enabled: true, volume: 1., pan: 0., pitch_cents: 0, range: 2, track: 0, max_track: 125, misc: None, icon: None };
+            enabled: true, volume: 1., pan: 0., pitch_cents: 0, range: 2, track: 0, max_track: 125, misc: None, icon: None, shared_file: false };
         app.editors.open_window(&mut app.state.session.plugins, key, info).unwrap();
         let frame = app.editors.editors[&key].window.as_ref().unwrap();
         ShowWindow(frame.hwnd() as HWND, SW_SHOWNOACTIVATE);

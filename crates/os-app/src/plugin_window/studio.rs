@@ -109,6 +109,14 @@ pub(super) fn title(c: &mut Canvas, st: &State, w: f32) {
         middle(c, Font::new(12), r.cx(), r.cy(), os_theme::design::ink_on(p.main()), tr("Export MP4"));
         end = r.x;
     }
+    if let Some(r) = make_unique_rect(st) {
+        let label = tr("Make unique");
+        face(c, r, p.button);
+        c.stroke_rrect(r, RADIUS, 1.0, p.main().with_alpha(180));
+        let f = c.fit_font(Font::new(11).bold(), label, r.w - 10.0);
+        middle(c, f, r.cx(), r.cy(), p.text, label);
+        end = r.x;
+    }
     if st.show_detach {
         // A window that leaves its place.
         let r = detach_rect(st);

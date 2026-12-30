@@ -622,6 +622,8 @@ pub struct ChannelInfo {
     /// The channel's Misc tab values (`None`: no channel behind the window, e.g. mixer effects: no Misc tab, and the
     /// strip's PAN / VOL do nothing; ON bypasses the slot).
     pub misc: Option<crate::misc_page::MiscVals>,
+    /// True when two or more clips in the active arrangement use this audio-clip channel (shows "Make unique").
+    pub shared_file: bool,
 }
 
 /// What the user did in the frame, for the app to apply to the channel.
@@ -654,6 +656,7 @@ pub enum FrameEvent {
     /// The menu arrow was clicked: the app opens the window menu at this screen point.
     Menu(i32, i32),
     ExportMp4(i32, i32),
+    MakeUnique,
     /// The Presets box was clicked: the app opens the preset list at this screen point (spec: plugins/presets.md).
     Presets(i32, i32),
     /// The Presets box arrows (or the wheel over the box): next (+1) / previous (-1) preset.
@@ -1182,6 +1185,7 @@ enum Part {
     /// The Presets box and its previous / next arrows (spec: plugins/presets.md).
     Presets,
     ExportMp4,
+    MakeUnique,
     PresetPrev,
     PresetNext,
     /// Page tab `i`; `i == pages.len()` is the Misc tab.
@@ -1214,18 +1218,17 @@ fn track_name(t: u16) -> String {
     if t == 0 { "Master".into() } else { format!("Bus {t}") }
 }
 
-/// The RANGE box's live part and the TRACK box (window coordinates). Classic: FL's measured places, the PITCH knob
-/// covering the RANGE box's left end. Lemon: RANGE gets its own place right of the knob, both boxes centred over their
-/// captions (spec: ui/plugin-window.md "OpenStudio").
+/// The RANGE box's live part and the TRACK box (window coordinates). Keep RANGE clear of the PITCH knob in both
+/// Studio and Console so the knob never covers the readout box.
 fn range_rect(dx: f32) -> Rect {
-    if lemon_look() { Rect::new(474.0 + dx, 35.0, 34.0, 23.0) } else { Rect::new(470.0 + dx, 35.0, 28.0, 23.0) }
+    if lemon_look() { Rect::new(474.0 + dx, 35.0, 34.0, 23.0) } else { Rect::new(473.0 + dx, 35.0, 36.0, 23.0) }
 }
 fn track_rect(dx: f32) -> Rect {
     if lemon_look() { Rect::new(516.0 + dx, 35.0, 42.0, 23.0) } else { Rect::new(517.0 + dx, 35.0, 41.0, 23.0) }
 }
-/// The whole RANGE box as drawn (classic: it runs on under the PITCH knob).
+/// The whole RANGE box as drawn.
 fn range_box(dx: f32) -> Rect {
-    if lemon_look() { range_rect(dx) } else { Rect::new(455.0 + dx, 35.0, 43.0, 23.0) }
+    range_rect(dx)
 }
 fn lemon_look() -> bool {
     os_ui::kit::lemon::on(&os_theme::current())
@@ -1239,7 +1242,7 @@ fn strip_off(st: &State, w: f32) -> Vec<(Rect, &'static str)> {
     if !st.channel() {
         v.push((Rect::new(383.0 + dx - 14.0, 33.0, 28.0, 28.0), "Panning"));
         v.push((Rect::new(417.0 + dx - 14.0, 33.0, 28.0, 28.0), "Volume"));
-        v.push((Rect::new(455.0 + dx - 14.0, 33.0, 28.0, 28.0), "Channel pitch"));
+        v.push((Rect::new(451.0 + dx - 14.0, 33.0, 28.0, 28.0), "Channel pitch"));
         v.push((range_rect(dx), "Pitch range"));
         v.push((track_rect(dx), "Mixer track number"));
     }
@@ -1259,6 +1262,7 @@ fn parts(st: &State) -> Vec<(Rect, Part)> {
         }
     }
     if let Some(r) = export_rect(st) { v.push((r, Part::ExportMp4)); }
+    if let Some(r) = make_unique_rect(st) { v.push((r, Part::MakeUnique)); }
     if max_w(st) > 0.0 {
         v.push((if studio::on(st) { studio::maximize(st) } else { Rect::new(w - 42.0, 7.0, 17.0, 17.0) }, Part::Maximize));
     }
@@ -1300,8 +1304,7 @@ fn parts(st: &State) -> Vec<(Rect, Part)> {
         v.extend(strip_off(st, w).into_iter().map(|(r, name)| (r, Part::Off(name))));
         if st.on_visible() { v.push((if studio::on(st) { Rect::new(336.0 + dx, 35.0, 26.0, 23.0) } else { Rect::new(340.0 + dx, 38.0, 18.0, 18.0) }, Part::On)); }
         if st.channel() {
-            let pitch = if studio::on(st) { 451.0 } else { 455.0 };
-            for (i, x) in [383.0, 417.0, pitch].into_iter().enumerate() {
+            for (i, x) in [383.0, 417.0, 451.0].into_iter().enumerate() {
                 v.push((Rect::new(x + dx - 14.0, 33.0, 28.0, 28.0), Part::Knob(i as u8)));
             }
             v.push((range_rect(dx), Part::Range));
@@ -1411,6 +1414,15 @@ fn presets_rect(st: &State) -> Rect {
 fn export_rect(st: &State) -> Option<Rect> {
     (st.visual_export && crate::workspace_visibility::shown(crate::visualizer_video::VISIBILITY))
         .then(|| Rect::new(presets_rect(st).x - 106., 6., 97., 19.))
+}
+
+/// Title-bar "Make unique" button: shown only when more than one clip uses this audio-clip channel.
+fn make_unique_rect(st: &State) -> Option<Rect> {
+    if !st.info.shared_file { return None; }
+    let right = export_rect(st).map_or_else(|| presets_rect(st).x, |r| r.x) - 6.0;
+    let (w, y, h, min_x) = if studio::on(st) { (78.0, 4.0, 20.0, studio::LEAD) } else { (78.0, 6.0, 19.0, GEAR_RECT.right() + 4.0) };
+    let x = right - w;
+    (x >= min_x).then_some(Rect::new(x, y, w, h))
 }
 
 /// The room the maximize button takes in the title bar: a resizable editor's frame has one.
@@ -1730,7 +1742,7 @@ fn title_bar(c: &mut Canvas, st: &State, w: f32) {
         crate::icons::draw(c, i, Rect::new(nx, 8.0, 15.0, 15.0), c_text());
         nx += 21.0;
     }
-    let text_end = export_rect(st).map_or(p.x, |r| r.x) - 8.;
+    let text_end = make_unique_rect(st).or_else(|| export_rect(st)).map_or(p.x, |r| r.x) - 8.;
     if let Some(ink) = brand_ink.filter(|_| text_end - nx >= 36.0) {
         os_ui::kit::lemon::lemon_mark(c, nx + 5.5, 14.0, 5.0, ink);
         nx += 15.0;
@@ -1782,6 +1794,14 @@ fn title_bar(c: &mut Canvas, st: &State, w: f32) {
         c.fill_rrect(rect, 4., palette.accent.shade(-0.48));
         c.stroke_rrect(rect, 4., 1., palette.accent.shade(-0.10));
         c.text_center(Font::new(13), rect, palette.text, "Export MP4");
+    }
+    if let Some(rect) = make_unique_rect(st) {
+        let palette = os_theme::current();
+        let label = crate::prefs::language::Language::current().text("Make unique");
+        let f = c.fit_font(Font::new(11).bold(), label, rect.w - 8.0);
+        c.fill_rrect(rect, 3.0, palette.main().mix(c_frame(), 0.35));
+        c.stroke_rrect(rect, 3.0, 1.0, palette.main());
+        c.text_center(f, rect, palette.text, label);
     }
     // Presets box: the loaded preset's name, or "Presets" (spec: plugins/presets.md).
     if st.info.target != "ML Patch" {
@@ -1861,18 +1881,17 @@ fn strip(c: &mut Canvas, st: &State, w: f32) {
     }
     let at = |r: Rect| Rect::new(r.x, r.y - 35.0 + 32.0 + dy, r.w, r.h);
     value_box(c, at(range_box(dx)), &st.info.range.to_string());
-    for (k, x, cap) in [(Knob::Pan, 383.0, "PAN"), (Knob::Vol, 417.0, "VOL"), (Knob::Pitch, 455.0, "PITCH")] {
+    for (k, x, cap) in [(Knob::Pan, 383.0, "PAN"), (Knob::Vol, 417.0, "VOL"), (Knob::Pitch, 451.0, "PITCH")] {
         // Indicator dots: pan teal, volume green, pitch red.
         let dot = os_theme::current().a(match k { Knob::Pan => 0x43aebd, Knob::Vol => 0x47f49a, _ => 0xbb465f });
         knob(c, x + dx, 43.0 + dy, st.knob_value(k), k != Knob::Vol, dot);
-        caption(c, if k == Knob::Pitch { x + dx - 3.0 } else { x + dx }, cap);
+        caption(c, x + dx, cap);
     }
-    let lemon = lemon_look();
-    caption(c, if lemon { range_rect(dx).cx() } else { 484.0 + dx }, "RANGE");
+    caption(c, range_rect(dx).cx(), "RANGE");
     let track = st.displayed_track();
     let track = if track == 0 { "---".to_string() } else { track.to_string() };
     value_box(c, at(track_rect(dx)), &track);
-    caption(c, if lemon { track_rect(dx).cx() } else { 537.0 + dx }, "TRACK");
+    caption(c, if lemon_look() { track_rect(dx).cx() } else { 537.0 + dx }, "TRACK");
     // Greyed out (`strip_off`): PAN and the remaining channel controls in an effect window.
     if !st.channel() {
         c.fill_rect(Rect::span(365.0 + dx, 561.0 + dx, TITLE_H + 2.0, TITLE_H + STRIP_H - 1.0), c_strip().with_alpha(crate::app::OFF_VEIL));
@@ -1954,7 +1973,7 @@ fn value_box(c: &mut Canvas, r: Rect, s: &str) {
     let w = c.text_width(f, s);
     let lh = c.line_height(f);
     let ink = if lemon { p.text } else { Color::rgb(0xe8dfe2) };
-    let x = if lemon { (r.cx() - w / 2.0).round() } else { r.right() - 11.0 - w };
+    let x = if lemon || r.w <= 38.0 { (r.cx() - w / 2.0).round() } else { r.right() - 11.0 - w };
     c.text(f, x, (r.cy() - lh / 2.0).round(), ink, s);
 }
 
@@ -2105,6 +2124,11 @@ impl State {
                     self.events.push(FrameEvent::ExportMp4(sx, sy));
                     os_clap::wake();
                 }
+                return Reply::None;
+            }
+            Some(Part::MakeUnique) => {
+                self.events.push(FrameEvent::MakeUnique);
+                os_clap::wake();
                 return Reply::None;
             }
             Some(Part::Presets) => {
@@ -2772,7 +2796,7 @@ mod tests {
     }
 
     fn state(strip: bool, target: &str) -> State {
-        let info = ChannelInfo { named_midi: None, quick_sidechain: None, midi: None, name: "Keys".into(), target: target.into(), enabled: true, volume: 0.78, pan: 0.0, pitch_cents: 0, range: 2, track: 0, max_track: 125, sidechain: None, misc: Some(Default::default()), icon: None };
+        let info = ChannelInfo { named_midi: None, quick_sidechain: None, midi: None, name: "Keys".into(), target: target.into(), enabled: true, volume: 0.78, pan: 0.0, pitch_cents: 0, range: 2, track: 0, max_track: 125, sidechain: None, misc: Some(Default::default()), icon: None, shared_file: false };
         State { strip, ..State::new(info, (480.0, 270.0), false) }
     }
 
@@ -3452,6 +3476,13 @@ mod tests {
         };
         for (name, st) in [
             ("frame_strip.png", state(true, "Master")),
+            ("frame_strip_unique.png", {
+                let mut st = state(true, "Master");
+                st.info.name = "ML Sampler".into();
+                st.editor = (560.0, 320.0);
+                st.info.shared_file = true;
+                st
+            }),
             ("frame_bare.png", state(false, "Master")),
             ("frame_effect.png", effect()),
             ("frame_misc.png", misc(true)),
@@ -3473,6 +3504,13 @@ mod tests {
             ("frame_misc_lemon.png", misc(true)),
             ("frame_misc_plugin_lemon.png", misc(false)),
             ("frame_strip_lemon.png", boxes(48, 1)),
+            ("frame_strip_lemon_unique.png", {
+                let mut st = boxes(2, 1);
+                st.info.name = "ML Sampler".into();
+                st.editor = (560.0, 320.0);
+                st.info.shared_file = true;
+                st
+            }),
             ("frame_strip_lemon2.png", boxes(2, 0)),
             ("frame_strip_lemon3.png", boxes(12, 107)),
         ] {
@@ -3484,6 +3522,40 @@ mod tests {
         os_theme::set_current(&os_theme::Palette::default());
     }
 
+    #[test]
+    fn console_pitch_and_range_clear_and_make_unique_only_when_shared() {
+        os_theme::set_current(&os_theme::Palette::default());
+        let mut st = state(true, "Master");
+        st.editor = (560.0, 320.0);
+        let (w, _) = st.size();
+        let dx = w - STRIP_RIGHT;
+        // Console PITCH halo (center 451, radius 15 => right 466) must clear the drawn RANGE box.
+        assert!(451.0 + dx + 15.0 < range_box(dx).x, "PITCH halo overlaps RANGE box");
+        assert!(range_box(dx).right() < track_rect(dx).x, "RANGE box overlaps TRACK box");
+        assert!(make_unique_rect(&st).is_none(), "Make unique stays hidden for unshared channels");
+        st.info.shared_file = true;
+        let btn = make_unique_rect(&st).expect("Make unique shown when shared");
+        assert!(btn.right() < presets_rect(&st).x);
+        st.left_down(btn.cx(), btn.cy(), false, &|x, y| (x as i32, y as i32));
+        assert_eq!(st.events, vec![FrameEvent::MakeUnique]);
+
+        // End-to-end check on a real audio clip: 1 clip -> false, 2 clips -> true, make unique -> false.
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("Shared.wav");
+        os_engine::wav::write_f32_stereo(&mut std::fs::File::create(&wav).unwrap(), 48_000, &[0.2; 48_000]).unwrap();
+        let mut app = crate::app::App::new(None);
+        crate::playlist::add_audio_clip(&mut app.state, &wav.to_string_lossy(), 0, 0).unwrap();
+        let row = app.state.session.project.channels.len() - 1;
+        assert!(!crate::app::shares_audio_clip(&app.state.session.project, row));
+        let first = crate::playlist::clips(&app.state).last().unwrap().clone();
+        crate::playlist::arr_mut(&mut app.state).clips.push(os_model::Clip::new(96, first.length, 1, first.source));
+        assert!(crate::app::shares_audio_clip(&app.state.session.project, row));
+        let last_idx = crate::playlist::clips(&app.state).len() - 1;
+        let new_row = crate::playlist::make_unique_audio_clip(&mut app, last_idx).unwrap();
+        assert!(!crate::app::shares_audio_clip(&app.state.session.project, new_row));
+        assert!(!crate::app::shares_audio_clip(&app.state.session.project, row));
+    }
+
     /// Strip controls that do nothing yet are greyed out: RANGE / TRACK, and PAN / VOL / PITCH of an effect.
     #[test]
     fn dead_strip_controls_are_off() {
@@ -3493,14 +3565,14 @@ mod tests {
         assert_eq!(part_at(&st, 383.0 + dx, 47.0), Some(Part::Knob(0)), "PAN works");
         assert_eq!(part_at(&st, 417.0 + dx, 47.0), Some(Part::Knob(1)), "VOL works");
         assert_eq!(part_at(&st, 349.0 + dx, 47.0), Some(Part::On));
-        assert_eq!(part_at(&st, 455.0 + dx, 47.0), Some(Part::Knob(2)), "PITCH works");
-        assert_eq!(part_at(&st, 485.0 + dx, 47.0), Some(Part::Range), "RANGE works");
+        assert_eq!(part_at(&st, 451.0 + dx, 47.0), Some(Part::Knob(2)), "PITCH works");
+        assert_eq!(part_at(&st, 491.0 + dx, 47.0), Some(Part::Range), "RANGE works");
         assert_eq!(part_at(&st, 537.0 + dx, 47.0), Some(Part::Track), "TRACK works");
         let mut fx = state(true, "Master");
         fx.info.misc = None;
         assert_eq!(part_at(&fx, 383.0 + dx, 47.0), Some(Part::Off("Panning")));
         assert_eq!(part_at(&fx, 349.0 + dx, 47.0), Some(Part::On));
-        assert_eq!(part_at(&fx, 485.0 + dx, 47.0), Some(Part::Off("Pitch range")));
+        assert_eq!(part_at(&fx, 491.0 + dx, 47.0), Some(Part::Off("Pitch range")));
         assert_eq!(part_at(&fx, 537.0 + dx, 47.0), Some(Part::Off("Mixer track number")));
         let on=fx.info.enabled;
         fx.left_down(349.0+dx,47.0,false,&|x,y|(x as i32,y as i32));
@@ -3670,7 +3742,7 @@ mod tests {
         let mut st = state(true, "Bus 1");
         let (w, _) = st.size();
         let dx = w - STRIP_RIGHT;
-        for (k, x, reset) in [(Knob::Pan, 383.0, FrameEvent::Pan(0.0)), (Knob::Vol, 417.0, FrameEvent::Volume(0.78125)), (Knob::Pitch, 455.0, FrameEvent::PitchCents(0))] {
+        for (k, x, reset) in [(Knob::Pan, 383.0, FrameEvent::Pan(0.0)), (Knob::Vol, 417.0, FrameEvent::Volume(0.78125)), (Knob::Pitch, 451.0, FrameEvent::PitchCents(0))] {
             st.events.clear();
             st.right_down(x + dx, 47.0, &screen);
             assert_eq!(st.events, [FrameEvent::KnobMenu(k, (x + dx) as i32, 47)]);

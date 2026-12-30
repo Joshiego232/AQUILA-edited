@@ -249,7 +249,7 @@ pub fn run(args: &[String]) -> i32 {
             println!("{name}: no editor");
             continue;
         }
-        let info = ChannelInfo { named_midi: None, quick_sidechain: None, midi: None, name: name.clone(), target: "Bus 1".into(), enabled: true, volume: 0.78, pan: 0.0, pitch_cents: 0, range: 2, track: 1, max_track: 125, sidechain: None, misc: None, icon: None };
+        let info = ChannelInfo { named_midi: None, quick_sidechain: None, midi: None, name: name.clone(), target: "Bus 1".into(), enabled: true, volume: 0.78, pan: 0.0, pitch_cents: 0, range: 2, track: 1, max_track: 125, sidechain: None, misc: None, icon: None, shared_file: false };
         host.set_detached(&mut pl, row, !docked);
         let opened = host.open_window(&mut pl, row, info);
         if let Err(e) = opened {

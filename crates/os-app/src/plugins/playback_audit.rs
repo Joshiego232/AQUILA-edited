@@ -127,7 +127,7 @@ fn linux_stock_editors_open_in_the_host() {
             quick_sidechain: None, midi: None,
             name: name.clone(), target: "Insert 1".into(), enabled: true,
             volume: 0.78, pan: 0.0, pitch_cents: 0, range: 2, track: 1, max_track: 125,
-            sidechain: None, misc: None, icon: None,
+            sidechain: None, misc: None, icon: None, shared_file: false,
         };
         match host.open_window(&mut plugins, key, info) {
             Ok(()) => {
@@ -163,7 +163,7 @@ fn linux_drums_missing_glx_preserves_host() {
         named_midi: None,
         quick_sidechain: None, midi: None,
         name, target: "Insert 1".into(), enabled: true, volume: 0.78, pan: 0.0,
-        pitch_cents: 0, range: 2, track: 1, max_track: 125, sidechain: None, misc: None, icon: None,
+        pitch_cents: 0, range: 2, track: 1, max_track: 125, sidechain: None, misc: None, icon: None, shared_file: false,
     };
     let error = host.open_window(&mut plugins, 0, info("ML Drums".into())).unwrap_err();
     assert!(error.contains("OpenGL"), "{error}");

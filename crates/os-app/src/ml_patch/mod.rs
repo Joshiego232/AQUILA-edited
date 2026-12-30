@@ -939,6 +939,7 @@ fn open_child(app: &mut App) {
         max_track: 0,
         misc: None,
         icon: None,
+        shared_file: false,
     };
     let pos = crate::plugin_window::first_position(owner, scale, true);
     #[cfg(target_os = "linux")]

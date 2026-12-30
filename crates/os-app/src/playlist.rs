@@ -4125,6 +4125,18 @@ pub fn make_unique(s: &mut State, i: usize) -> Option<u16> {
     Some(next)
 }
 
+/// Makes audio clip `i` unique with an undo step, copying any unsaved Lemon Sampler edits into the new channel.
+pub(crate) fn make_unique_audio_clip(app: &mut App, i: usize) -> Option<usize> {
+    let live = live_sampler_state(&app.state.session.plugins, &app.state, i);
+    snapshot_unique(&mut app.state);
+    let new_id = make_unique(&mut app.state, i)?;
+    let row = app.state.project.channels.iter().position(|c| c.index == new_id)?;
+    if let Some(st) = live {
+        crate::plugins::store_sampler(&mut app.state.project.channels[row], &st);
+    }
+    Some(row)
+}
+
 /// One undo step includes newly created channels/patterns as well as clip references.
 fn snapshot_unique(s: &mut State) {
     use crate::history::{Snap,Tail};

@@ -195,6 +195,7 @@ pub enum Request {
     /// The menu arrow was clicked: open the window menu at this screen point.
     Menu(usize, i32, i32),
     ExportMp4(usize, i32, i32),
+    MakeUnique(usize),
     SidechainMenu(usize,i32,i32),
     SidechainStep(usize, i32),
     /// The title-bar Presets box was clicked: open the preset list at this screen point (spec: plugins/presets.md).
@@ -1131,6 +1132,7 @@ impl EditorHost {
                             Request::SetSidechainPort(row, value as usize),
                         FrameEvent::Menu(x, y) => Request::Menu(row, x, y),
                         FrameEvent::ExportMp4(x, y) => Request::ExportMp4(row, x, y),
+                        FrameEvent::MakeUnique => Request::MakeUnique(row),
                         FrameEvent::Presets(x, y) => Request::Presets(row, x, y),
                         FrameEvent::PresetStep(d) => Request::PresetStep(row, d),
                         FrameEvent::DropFile(p) => Request::DropFile(row, p),
@@ -1335,7 +1337,7 @@ mod frame_tests {
     fn info(name: &str) -> ChannelInfo {
         ChannelInfo {
             name: name.into(), target: "Bus 1".into(), enabled: true, volume: 0.78, pan: 0.0, pitch_cents: 0, range: 2, track: 1, max_track: 125,
-            icon: None, sidechain: None, quick_sidechain: None, midi: None, named_midi: None, misc: None,
+            icon: None, sidechain: None, quick_sidechain: None, midi: None, named_midi: None, misc: None, shared_file: false,
         }
     }
 
