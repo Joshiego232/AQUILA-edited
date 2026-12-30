@@ -18,7 +18,7 @@ pub(crate) const HEAD: f32 = pane::BAR + SEARCH;
 
 const KEYS: [(usize, &TablerIcon, &str); 5] = [
     (0, &glyphs::WAVE, "Samples"),
-    (library::PLUGINS, &glyphs::KEYS, "Instruments and effects"),
+    (library::PLUGINS, &glyphs::KEYS, "Instruments"),
     (library::EFFECTS, &glyphs::EFFECT, "Effects"),
     (3, &glyphs::STAR, "Favorites"),
     (library::RECENT, &glyphs::CLOCK, "Recent"),

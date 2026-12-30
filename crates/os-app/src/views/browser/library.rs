@@ -806,7 +806,7 @@ fn source_group(s: &State, e: &crate::plugin_db::Entry) -> usize {
 fn local_plugins(s: &State, out: &mut Vec<Row>) {
     let mut groups: [Vec<_>; 3] = Default::default();
     for effect in [false, true] {
-        if !effect && s.browser_tab == EFFECTS {
+        if (!effect && s.browser_tab == EFFECTS) || (effect && s.browser_tab == PLUGINS) {
             continue;
         }
         for e in plugins(s, effect) {
@@ -983,7 +983,7 @@ pub(super) fn collections(s: &State) -> impl Iterator<Item = (usize, &str)> {
 pub(super) fn sections(s: &State) -> Vec<(usize, Icon, &'static str)> {
     let mut sections = vec![
         (ALL, Icon::Browser, "All"),
-        (PLUGINS, Icon::Plug, "Plugins"),
+        (PLUGINS, Icon::Plug, "Instruments"),
         (EFFECTS, Icon::Speaker, "Effects"),
         (0, Icon::Wave, "Samples"),
         (1, Icon::Page, "Current project"),
@@ -1140,7 +1140,8 @@ pub fn paint(ui: &mut Ui, s: &State) {
             }
             let count = match id {
                 ALL => samples.map(|n| n + plugin_count + project_count(s)),
-                PLUGINS | 2 => Some(plugin_count),
+                PLUGINS => Some(s.plugdb.lists.gens.len()),
+                2 => Some(plugin_count),
                 EFFECTS => Some(s.plugdb.lists.fx.len()),
                 0 => samples,
                 1 => Some(project_count(s)),
@@ -1576,5 +1577,28 @@ mod tests {
         assert!(app.state.browser_library.scroll > 0.);
         leave(&mut app);
         assert!(!app.state.browser_library.open);
+    }
+
+    #[test]
+    fn plugins_tab_separates_instruments_from_effects() {
+        let mut app = App::new(None);
+        app.set_design(os_theme::Design::Lemon, false);
+        app.state.startup_layout_pending = false;
+        app.state.plugins.available.push(crate::plugin_db::fake("Test Synth", os_host::Kind::Instrument));
+        app.state.plugins.effects.push(crate::plugin_db::fake("Test Soft Limit", os_host::Kind::Effect));
+        app.state.plugdb.rebuild(&app.state.session.plugins);
+        // Open Third-party Plugins in both tabs (collapsed by default).
+        app.state.browser_open.insert(format!("{PLUGINS}:source/1"));
+        app.state.browser_open.insert(format!("{EFFECTS}:source/1"));
+        // Piano-keys tab (library::PLUGINS): instruments only, no effects mixed in.
+        app.browser_act(&Action::BrowserTab(PLUGINS));
+        let rows = crate::views::browser::rows(&app.state);
+        assert!(rows.iter().any(|r| r.label == "Test Synth"), "instrument missing from Instruments tab");
+        assert!(rows.iter().all(|r| r.label != "Test Soft Limit"), "effect leaked into Instruments tab");
+        // Effects tab (library::EFFECTS): effects only, no instruments mixed in.
+        app.browser_act(&Action::BrowserTab(EFFECTS));
+        let fx_rows = crate::views::browser::rows(&app.state);
+        assert!(fx_rows.iter().any(|r| r.label == "Test Soft Limit"), "effect missing from Effects tab");
+        assert!(fx_rows.iter().all(|r| r.label != "Test Synth"), "instrument leaked into Effects tab");
     }
 }
