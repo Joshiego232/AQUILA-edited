@@ -4,6 +4,17 @@
   "sections": [
     {
       "date": "2026-12-30",
+      "title": "AQUILA · Linux Karaoke/Live close freeze, sample window polish, and word fixes",
+      "changes": [
+        "Fixed a UI freeze on Linux when closing Karaoke or Live (issue #4, reported by Oddbrother): closing no longer waits on the desktop sleep-inhibit portal in Drop, stops on both stop signals and disconnected channels, caps each portal request and close at 10 seconds, and reuses one worker across rapid open/close toggles.",
+        "The plugin window title bar now shows a Make unique button when two or more clips in the active arrangement share the same audio-clip channel, creating an independent copy with live ML Sampler settings preserved and one Undo step.",
+        "In Console skin, the plugin window PITCH knob and RANGE readout box no longer overlap, and RANGE digits are centered.",
+        "New MCP setup files use the name AQUILA and server key aquila while keeping --ai-mcp and existing connection files compatible for already-connected assistants.",
+        "Cleaned up Italian menu and glossary labels (Tool/Strumento, Move right/Sposta a destra, Freeze/Congela, Piano Roll, and sample)."
+      ]
+    },
+    {
+      "date": "2026-12-30",
       "title": "AQUILA · bug-fix pass (group B: gestures, UI, and Audio settings)",
       "changes": [
         "Double-clicking an audio clip now opens its channel settings (ML Sampler) by default, while Alt+double-click opens the clip's own properties in the Studio inspector (existing Manage shortcuts choices are preserved).",
