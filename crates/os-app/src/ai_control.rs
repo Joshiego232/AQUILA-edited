@@ -491,6 +491,10 @@ pub fn forget(app: &mut App) {
     }
     app.state.ai.status = "Assistant forgotten. New connections will need your approval.".into();
 }
+fn setup_config(exe: &std::path::Path, connection: &std::path::Path) -> Value {
+    json!({"mcpServers":{"aquila":{"command":exe,"args":["--ai-mcp",connection]}}})
+}
+
 pub fn setup(app: &mut App) {
     let result = (|| -> Result<PathBuf, String> {
         if app.ai_runtime.is_none() {
@@ -508,7 +512,7 @@ pub fn setup(app: &mut App) {
         } else {
             "Personal MCP.json"
         });
-        let config = json!({"mcpServers":{"ml-studio":{"command":exe,"args":["--ai-mcp",root()?.join("connection.json")]}}});
+        let config = setup_config(&exe, &root()?.join("connection.json"));
         std::fs::write(&path, serde_json::to_string_pretty(&config).unwrap())
             .map_err(|e| e.to_string())?;
         std::fs::write(
@@ -1538,5 +1542,17 @@ mod tests {
         )
         .is_err());
         disable(&mut a);
+    }
+
+    #[test]
+    fn mcp_setup_uses_aquila_branding_and_keeps_adapter_flag() {
+        let setup = include_str!("../assets/ai-setup.txt");
+        assert!(setup.contains("AQUILA AI CONTROL"));
+        assert!(!setup.to_ascii_lowercase().contains("ml studio"));
+        let config = setup_config(std::path::Path::new("aquila"), std::path::Path::new("connection.json"));
+        assert!(config["mcpServers"].get("aquila").is_some());
+        assert!(config["mcpServers"].get("ml-studio").is_none());
+        assert_eq!(config["mcpServers"]["aquila"]["args"][0], "--ai-mcp");
+        assert_eq!(config["mcpServers"]["aquila"]["args"][1], "connection.json");
     }
 }
