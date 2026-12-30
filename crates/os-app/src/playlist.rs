@@ -7554,8 +7554,12 @@ pub fn drag_move(app: &mut App, d: PlDrag, grid: Rect) {
             app.hint = Cow::Owned(value_text(&app.state, ch, v));
         }
         PlDrag::Tension { ch, i, y0, t0 } => {
-            if let Some(p) = s.project.automation_mut(ch).and_then(|a| a.points.get_mut(i)) {
-                p.tension = (t0 + (y0 - y) / 80.0).clamp(-1.0, 1.0);
+            if let Some(a) = s.project.automation_mut(ch)
+                && i < a.points.len()
+            {
+                // Flip the sign on falling segments so dragging the midpoint handle up always raises the curve.
+                let sign = if i > 0 && a.points[i].value < a.points[i - 1].value { -1.0 } else { 1.0 };
+                a.points[i].tension = (t0 + sign * (y0 - y) / 80.0).clamp(-1.0, 1.0);
                 s.piano.dirty = true;
             }
         }
@@ -12411,6 +12415,62 @@ mod tests {
             assert_eq!(clips(&app.state).len(), 2, "{tool:?}: Option/Alt+drag must duplicate");
             assert_eq!(clips(&app.state)[0].position, bar, "{tool:?}: original stays put");
             assert_eq!(clips(&app.state)[1].position, bar * 3, "{tool:?}: Option/Alt copy snaps to bar");
+        }
+    }
+
+    #[test]
+    fn tension_drag_follows_cursor_for_rising_and_falling_segments() {
+        for (v0, v1, label) in [(0.2_f64, 0.8_f64, "rising"), (0.8_f64, 0.2_f64, "falling")] {
+            let mut app = App::new(None);
+            app.set_design(os_theme::Design::Lemon, false);
+            app.state.startup_layout_pending = false;
+            if !app.state.shown(crate::app::Win::Playlist) {
+                app.act(crate::app::Action::ToggleWin(crate::app::Win::Playlist));
+            }
+            app.state.raise(crate::app::Win::Playlist);
+            let ch = create_automation(&mut app.state, os_model::target::TEMPO, "Tempo", v0);
+            {
+                let a = app.state.session.project.automation_mut(ch).unwrap();
+                a.points[0].value = v0;
+                a.points[1].value = v1;
+                a.points[1].tension = 0.0;
+            }
+            let mut c = os_ui::Canvas::new(1920, 1080, 1.0).unwrap();
+            app.paint(&mut c, None);
+            let grid = app.pl_grid().unwrap();
+            let g = PGeom::new(&app.state, grid);
+            let ci = clips(&app.state).iter().position(|cl| cl.source == ClipSource::Channel(ch)).unwrap();
+            let cl = clips(&app.state)[ci].clone();
+            let body = g.body(&cl);
+            let mid_tick = cl.position as f32 + {
+                let a = app.state.session.project.automation(ch).unwrap();
+                ((a.points[0].beat + a.points[1].beat) * 0.5 * f64::from(g.ppq)) as f32
+            };
+            let hx = g.x_of(mid_tick);
+            let hy = value_y(body, 0.5);
+            // Drag the midpoint handle UP by 30 px: midpoint value must go UP (> 0.5).
+            app.mouse_move(hx, hy);
+            app.mouse_down();
+            app.mouse_move(hx, hy - 30.0);
+            app.mouse_up();
+            let up_mid = {
+                let a = app.state.session.project.automation(ch).unwrap();
+                os_model::curve::segment_value(&a.points, 1, 0.5)
+            };
+            assert!(up_mid > 0.55, "{label}: dragging tension handle UP should raise curve midpoint (got {up_mid})");
+            // Reset tension and drag DOWN by 30 px: midpoint value must go DOWN (< 0.5).
+            app.state.session.project.automation_mut(ch).unwrap().points[1].tension = 0.0;
+            app.state.playlist.last_clip = None;
+            app.paint(&mut c, None);
+            app.mouse_move(hx, hy);
+            app.mouse_down();
+            app.mouse_move(hx, hy + 30.0);
+            app.mouse_up();
+            let down_mid = {
+                let a = app.state.session.project.automation(ch).unwrap();
+                os_model::curve::segment_value(&a.points, 1, 0.5)
+            };
+            assert!(down_mid < 0.45, "{label}: dragging tension handle DOWN should lower curve midpoint (got {down_mid})");
         }
     }
 }
