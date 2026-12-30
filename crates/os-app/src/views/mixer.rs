@@ -2019,9 +2019,12 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
     let control_x=if vertical {sx}else if n==0 || logic || (ui.c.graphite && full) {kx}else{kx+6.};
     let enabled = mx::audible(s, n);
     let knob_scale=if full {mx::full_size(s).2}else{1.};
+    let pan_r = 13. * knob_scale.min(1.15);
+    let logic_boxes_y_pos = if logic_compact { logic_boxes_y } else { low(TRACK_Y0) - 14. };
+    let logic_pan_center = if logic_compact { logic_pan_y } else { (low(PAN_Y) - 3.).min(logic_boxes_y_pos - pan_r - 3.) };
     let led_x=control_x+if full {23.*knob_scale}else{0.};
     let hit_radius=if full {8.5} else {7.};
-    let led_y=if logic_compact { logic_pan_y } else { low(if full {PAN_Y}else{LED_Y}) };
+    let led_y=if logic { logic_pan_center } else { low(if full {PAN_Y}else{LED_Y}) };
     if logic {
         if logic_show_pan && n != 0 && !standard {
             let power = Rect::new(sx - 9., led_y - 9., 18., 18.);
@@ -2044,20 +2047,19 @@ fn strip_body(ui:&mut Ui,s:&State,n:u16,left:f32,bottom:f32,active:Option<KnobId
     channel_lock(ui, s, n, lock);
     if full && !logic {ui.c.text_center(console_font(ui,s,9),Rect::new(control_x-17.,low(PAN_Y)-14.*knob_scale-11.,34.,12.),if aero_full {t.text} else {Color::rgb(0xc5cccf)},&language.text("Pan").to_uppercase());}
     let pan = KnobId::MixPan(n);
-    let pan_y_center = if logic_compact { logic_pan_y } else { low(PAN_Y) };
+    let pan_y_center = if logic { logic_pan_center } else { low(PAN_Y) };
     let pan_hit=Rect::new(control_x-14.*knob_scale,pan_y_center-14.*knob_scale,28.*knob_scale,28.*knob_scale);
     if logic_show_pan {
         ui.hit(pan_hit, Action::Knob(pan), s.knob_hint(pan));
     }
     if logic {
         if logic_show_pan {
-            let y = if logic_compact { logic_pan_y } else { low(PAN_Y) - 3. };
-            track::pan(ui, control_x, y, 13. * knob_scale.min(1.15), s.knob(pan), ui.hovering(pan_hit));
+            track::pan(ui, control_x, logic_pan_center, pan_r, s.knob(pan), ui.hovering(pan_hit));
         }
         // What the fader and the meter read.
         if logic_show_boxes {
             let (w, h) = ((width - 13.) / 2., 13.);
-            let boxes = Rect::new(left + 5., if logic_compact { logic_boxes_y } else { low(TRACK_Y0) - 14. }, width - 10., h);
+            let boxes = Rect::new(left + 5., logic_boxes_y_pos, width - 10., h);
             ui.live(Live::Meter(n), boxes);
             let volume = 20. * os_engine::laws::fader_gain(s.displayed_volume(n)).log10();
             let peak = s.mixer.meters.get(usize::from(n)).filter(|_| show_meters).map_or(meters::SILENT, |m| m.hold[0].max(m.hold[1]));
@@ -4502,6 +4504,112 @@ fn console_knob(ui: &mut Ui, id: KnobId, x:f32, y:f32, r:f32, value:f32, color:C
 mod short_docked_tests {
     use super::*;
     use crate::app::App;
+
+    fn luma(p: tiny_skia::PremultipliedColorU8) -> i32 {
+        (i32::from(p.red()) + i32::from(p.green()) + i32::from(p.blue())) / 3
+    }
+
+    #[test]
+    fn studio_mixer_pan_and_power_clear_readout_at_all_heights() {
+        let mut app = App::new(None);
+        app.set_design(os_theme::Design::Lemon, false);
+        app.state.startup_layout_pending = false;
+        app.state.project.mixer[1].channel_layout = 1;
+        app.state.project.mixer[1].volume = Some(0.8);
+        app.state.project.mixer[0].volume = Some(0.8);
+        if !app.state.shown(Win::Mixer) {
+            app.act(Action::ToggleWin(Win::Mixer));
+        }
+        app.state.native_view = Some(Win::Mixer);
+        let shots = std::env::var_os("AQUILA_SHOTS").map(std::path::PathBuf::from);
+        if let Some(dir) = &shots {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let mut failures = Vec::new();
+        for scale in [1.0_f32, 1.2, 1.5] {
+            for mixer_h in [240.0_f32, 283.0, 340.0, 420.0, 560.0, 680.0, 760.0, 860.0, 960.0] {
+                let mut c = os_ui::Canvas::new((1100.0 * scale) as u32, (mixer_h * scale) as u32, scale).unwrap();
+                app.paint(&mut c, None);
+                if let Some(dir) = &shots {
+                    if scale == 1.0 || (scale == 1.2 && matches!(mixer_h as u32, 340 | 560 | 680 | 860)) {
+                        let name = format!("mixer-h{}-s{}.png", mixer_h as u32, (scale * 100.0).round() as u32);
+                        let _ = c.pixmap.save_png(dir.join(name));
+                    }
+                }
+                if crate::master_assistant::AVAILABLE && mixer_h >= 680.0 {
+                    if !app.hits.iter().any(|h| h.action == Action::Mix(MHit::MasterAssistant)) {
+                        failures.push(format!("scale={scale} h={mixer_h}: Master Assistant button missing"));
+                    }
+                }
+                let Some(pan_hit) = app.hits.iter().rev().find(|h| h.action == Action::Knob(KnobId::MixPan(1))).map(|h| h.rect) else {
+                    continue;
+                };
+                let Some(fader_hit) = app.hits.iter().rev().find(|h| h.action == Action::Fader(1)).map(|h| h.rect) else {
+                    continue;
+                };
+                let Some(power_hit) = app.hits.iter().rev().find(|h| h.action == Action::Mix(MHit::StripBypass(1))).map(|h| h.rect) else {
+                    failures.push(format!("scale={scale} h={mixer_h}: StripBypass(1) hit missing while pan is shown"));
+                    continue;
+                };
+                // Measure the actual top row of the dark "0.0" readout box directly below the pan knob
+                // at x left of the knob disc (so it is never occluded by the knob itself).
+                let probe_x = ((pan_hit.cx() - 18.0) * scale).round() as u32;
+                let y_start = (pan_hit.cy() * scale).round() as u32;
+                let y_end = (fader_hit.y * scale).round().max(y_start as f32) as u32;
+                let box_top = (y_start..y_end).find(|&y| {
+                    let p = c.pixmap.pixel(probe_x, y).unwrap();
+                    p.red() < 28 && p.green() < 28 && p.blue() < 32
+                });
+                let Some(box_top) = box_top else {
+                    continue;
+                };
+                // Find the pan knob's actual top pixel (outer arc/pointer rim) along its vertical centerline.
+                let cx = (pan_hit.cx() * scale).round() as u32;
+                let scan_top = ((pan_hit.y - 6.0).max(0.0) * scale).round() as u32;
+                let panel_bg = luma(c.pixmap.pixel(probe_x, box_top.saturating_sub(2)).unwrap());
+                // Find the vertical center of the pan disc from the bottom-most bright pointer/arc gap or top rim.
+                // Find the vertical center of the pan disc from the centered white needle (search +/-1 px for fractional HiDPI rounding).
+                let needle_ys: Vec<u32> = (scan_top..box_top)
+                    .filter(|&y| {
+                        (cx.saturating_sub(1)..=(cx + 1).min(c.pixmap.width() - 1)).any(|x| {
+                            let p = c.pixmap.pixel(x, y).unwrap();
+                            p.red() > 150 && p.green() > 150 && p.blue() > 150
+                        })
+                    })
+                    .collect();
+                let (Some(&needle_top), Some(&needle_bot)) = (needle_ys.first(), needle_ys.last()) else {
+                    failures.push(format!("scale={scale} h={mixer_h}: could not locate pan needle (panel_bg={panel_bg})"));
+                    continue;
+                };
+                // track::pan: disc = r - width - 1, needle from 0.35*disc to disc - 1.
+                let knob_r = 13.0 * mx::full_size(&app.state).2.min(1.15);
+                let width_px = (knob_r * 0.2).clamp(1.6, 2.8);
+                let disc = knob_r - width_px - 1.0;
+                let p0 = disc * 0.35;
+                let p1 = (disc - 1.0).max(1.0);
+                let needle_mid_logical = (needle_top + needle_bot) as f32 / (2.0 * scale);
+                let pan_cy = needle_mid_logical + (p0 + p1) / 2.0;
+                let pan_bottom = pan_cy + knob_r;
+                let box_top_logical = box_top as f32 / scale;
+                // Check: the pan knob's outer ring must not be clipped by or touch the "0.0" box.
+                if pan_bottom > box_top_logical {
+                    failures.push(format!(
+                        "scale={scale} h={mixer_h}: pan knob overlaps \"0.0\" box (pan_cy={pan_cy:.2}, pan_bottom={pan_bottom:.2} > box_top={box_top_logical:.2}, diff={:.2} px)",
+                        pan_bottom - box_top_logical
+                    ));
+                }
+                // Check: Track 1's power button center aligns with the pan knob center (within 1.0 px).
+                let power_cy = power_hit.cy();
+                if (power_cy - pan_cy).abs() > 1.0 {
+                    failures.push(format!(
+                        "scale={scale} h={mixer_h}: power button misaligned with pan knob (power_cy={power_cy:.2}, pan_cy={pan_cy:.2}, diff={:+.2} px)",
+                        power_cy - pan_cy
+                    ));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
 
     #[test]
     fn short_docked_mixer_fader_clears_readout_box() {
