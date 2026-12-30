@@ -16,10 +16,20 @@ pub(crate) enum Source {
 struct State {
     karaoke: bool,
     live: bool,
+    #[cfg(not(target_os = "linux"))]
     hold: Option<PlatformHold>,
+    #[cfg(target_os = "linux")]
+    portal: portal::Controller,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { karaoke: false, live: false, hold: None });
+static STATE: Mutex<State> = Mutex::new(State {
+    karaoke: false,
+    live: false,
+    #[cfg(not(target_os = "linux"))]
+    hold: None,
+    #[cfg(target_os = "linux")]
+    portal: portal::Controller::new(),
+});
 
 /// Updates whether `source` needs the display and computer kept awake.
 pub(crate) fn set(source: Source, on: bool) {
@@ -29,10 +39,21 @@ pub(crate) fn set(source: Source, on: bool) {
         Source::Live => state.live = on,
     }
     let want = state.karaoke || state.live;
-    if want && state.hold.is_none() {
-        state.hold = PlatformHold::acquire();
-    } else if !want {
-        state.hold = None;
+    #[cfg(target_os = "linux")]
+    {
+        if crate::transport::is_headless() {
+            state.portal.set_without_spawn(want);
+        } else {
+            state.portal.set(want, linux_portal_worker);
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        if want && state.hold.is_none() {
+            state.hold = PlatformHold::acquire();
+        } else if !want {
+            state.hold = None;
+        }
     }
 }
 
@@ -108,41 +129,217 @@ impl Drop for PlatformHold {
     }
 }
 
-#[cfg(target_os = "linux")]
-struct PlatformHold {
-    stop: Option<std::sync::mpsc::Sender<()>>,
-    thread: Option<std::thread::JoinHandle<()>>,
-}
+#[cfg(any(target_os = "linux", test))]
+mod portal {
+    use std::sync::{
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+        Arc, Condvar, Mutex,
+    };
+    use std::thread;
+    use std::time::Duration;
 
-#[cfg(target_os = "linux")]
-impl PlatformHold {
-    fn acquire() -> Option<Self> {
-        if crate::transport::is_headless() { return None; }
-        let (stop, rx) = std::sync::mpsc::channel::<()>();
-        let thread = std::thread::Builder::new().name("keep-awake".into()).spawn(move || {
-            let _ = async_io::block_on(async move {
-                use ashpd::desktop::inhibit::{InhibitFlags, InhibitProxy};
-                let proxy = InhibitProxy::new().await.ok()?;
-                let req = proxy.inhibit(None, InhibitFlags::Idle | InhibitFlags::Suspend, "AQUILA stage").await.ok()?;
-                while rx.try_recv().is_err() {
-                    async_io::Timer::after(std::time::Duration::from_millis(200)).await;
-                }
-                let _ = req.close().await;
-                Some(())
-            });
-        }).ok()?;
-        Some(PlatformHold { stop: Some(stop), thread: Some(thread) })
+    pub(super) const PORTAL_TIMEOUT: Duration = Duration::from_secs(10);
+
+    pub(super) struct Hold {
+        stop: Option<Sender<()>>,
     }
-}
 
-#[cfg(target_os = "linux")]
-impl Drop for PlatformHold {
-    fn drop(&mut self) {
-        drop(self.stop.take());
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+    impl Hold {
+        pub(super) fn spawn(work: impl FnOnce(Receiver<()>) + Send + 'static) -> Option<Self> {
+            let (stop, rx) = mpsc::channel::<()>();
+            thread::Builder::new().name("keep-awake".into()).spawn(move || work(rx)).ok()?;
+            Some(Self { stop: Some(stop) })
+        }
+
+        #[cfg(test)]
+        pub(super) fn take_sender(&mut self) -> Option<Sender<()>> {
+            self.stop.take()
         }
     }
+
+    impl Drop for Hold {
+        fn drop(&mut self) {
+            if let Some(stop) = self.stop.take() {
+                let _ = stop.send(());
+            }
+        }
+    }
+
+    /// Waits until the sender sends `()` or is dropped (`Disconnected`). Never spins forever on disconnect.
+    pub(super) fn wait_until_stop(rx: &Receiver<()>, poll: Duration) {
+        loop {
+            match rx.recv_timeout(poll) {
+                Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn call_timed<T: Send + 'static>(
+        timeout: Duration,
+        f: impl FnOnce() -> T + Send + 'static,
+    ) -> Option<T> {
+        let (tx, rx) = mpsc::channel();
+        thread::Builder::new().name("keep-awake-call".into()).spawn(move || {
+            let _ = tx.send(f());
+        }).ok()?;
+        rx.recv_timeout(timeout).ok()
+    }
+
+    #[derive(Default)]
+    pub(super) struct WorkerState {
+        pub(super) want: bool,
+        pub(super) alive: bool,
+    }
+
+    #[derive(Default)]
+    pub(super) struct Controller {
+        shared: Option<Arc<(Mutex<WorkerState>, Condvar)>>,
+    }
+
+    impl Controller {
+        pub(super) const fn new() -> Self {
+            Self { shared: None }
+        }
+
+        fn shared(&mut self) -> Arc<(Mutex<WorkerState>, Condvar)> {
+            self.shared
+                .get_or_insert_with(|| Arc::new((Mutex::new(WorkerState::default()), Condvar::new())))
+                .clone()
+        }
+
+        #[cfg(target_os = "linux")]
+        pub(super) fn set_without_spawn(&mut self, want: bool) {
+            if let Some(shared) = &self.shared {
+                let (lock, cvar) = &**shared;
+                let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+                st.want = want;
+                cvar.notify_all();
+            }
+        }
+
+        pub(super) fn set(
+            &mut self,
+            want: bool,
+            spawn_worker: impl FnOnce(Arc<(Mutex<WorkerState>, Condvar)>) + Send + 'static,
+        ) {
+            let shared = self.shared();
+            let (lock, cvar) = &*shared;
+            let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+            st.want = want;
+            cvar.notify_all();
+            if want && !st.alive {
+                st.alive = true;
+                let worker_shared = shared.clone();
+                drop(st);
+                if thread::Builder::new()
+                    .name("keep-awake".into())
+                    .spawn(move || spawn_worker(worker_shared))
+                    .is_err()
+                {
+                    let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    st.alive = false;
+                }
+            }
+        }
+
+        #[cfg(test)]
+        pub(super) fn is_alive(&self) -> bool {
+            let Some(shared) = &self.shared else { return false };
+            shared.0.lock().unwrap_or_else(|e| e.into_inner()).alive
+        }
+    }
+
+    pub(super) fn finish_worker(shared: &Arc<(Mutex<WorkerState>, Condvar)>) {
+        let mut st = shared.0.lock().unwrap_or_else(|e| e.into_inner());
+        st.alive = false;
+        shared.1.notify_all();
+    }
+
+    pub(super) fn still_wanted(shared: &Arc<(Mutex<WorkerState>, Condvar)>) -> bool {
+        shared.0.lock().unwrap_or_else(|e| e.into_inner()).want
+    }
+
+    #[cfg(test)]
+    pub(super) fn run_sync_controller<S>(
+        shared: Arc<(Mutex<WorkerState>, Condvar)>,
+        mut acquire: impl FnMut() -> Option<S>,
+        mut close: impl FnMut(S),
+    ) {
+        loop {
+            if !still_wanted(&shared) {
+                finish_worker(&shared);
+                return;
+            }
+            let Some(session) = acquire() else {
+                finish_worker(&shared);
+                return;
+            };
+            if still_wanted(&shared) {
+                let (lock, cvar) = &*shared;
+                let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+                while st.want {
+                    st = cvar.wait(st).unwrap_or_else(|e| e.into_inner());
+                }
+            }
+            close(session);
+            if !still_wanted(&shared) {
+                finish_worker(&shared);
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn with_timeout<T>(timeout: std::time::Duration, fut: impl std::future::Future<Output = T>) -> Option<T> {
+    futures_lite::future::or(
+        async move { Some(fut.await) },
+        async move {
+            async_io::Timer::after(timeout).await;
+            None
+        },
+    )
+    .await
+}
+
+#[cfg(target_os = "linux")]
+fn linux_portal_worker(shared: std::sync::Arc<(std::sync::Mutex<portal::WorkerState>, std::sync::Condvar)>) {
+    async_io::block_on(async move {
+        use ashpd::desktop::inhibit::{InhibitFlags, InhibitProxy};
+        loop {
+            if !portal::still_wanted(&shared) {
+                portal::finish_worker(&shared);
+                return;
+            }
+            let Some(Ok(proxy)) = with_timeout(portal::PORTAL_TIMEOUT, InhibitProxy::new()).await else {
+                portal::finish_worker(&shared);
+                return;
+            };
+            if !portal::still_wanted(&shared) {
+                portal::finish_worker(&shared);
+                return;
+            }
+            let Some(Ok(req)) = with_timeout(
+                portal::PORTAL_TIMEOUT,
+                proxy.inhibit(None, InhibitFlags::Idle | InhibitFlags::Suspend, "AQUILA stage"),
+            )
+            .await
+            else {
+                portal::finish_worker(&shared);
+                return;
+            };
+            while portal::still_wanted(&shared) {
+                async_io::Timer::after(std::time::Duration::from_millis(200)).await;
+            }
+            let _ = with_timeout(portal::PORTAL_TIMEOUT, req.close()).await;
+            if !portal::still_wanted(&shared) {
+                portal::finish_worker(&shared);
+                return;
+            }
+        }
+    });
 }
 
 #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
@@ -172,5 +369,100 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(150));
         let after = out();
         assert!(!after.contains("AQUILA stage test"), "expected AQUILA stage test assertion cleared in:\n{after}");
+    }
+
+    #[test]
+    fn dropped_sender_stops_portal_loop_within_one_second() {
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let mut hold = portal::Hold::spawn(move |rx| {
+            portal::wait_until_stop(&rx, std::time::Duration::from_millis(20));
+            let _ = done_tx.send(());
+        }).expect("spawn");
+        // Case A: sender dropped without sending anything.
+        drop(hold.take_sender());
+        let stopped = done_rx.recv_timeout(std::time::Duration::from_secs(1)).is_ok();
+        if !stopped {
+            // Avoid hanging the test process if the buggy loop refuses to exit.
+            std::mem::forget(hold);
+        }
+        assert!(stopped, "portal loop did not stop after sender was dropped");
+    }
+
+    #[test]
+    fn hanging_portal_drop_returns_fast_and_worker_exits_on_timeout() {
+        let (drop_tx, drop_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let hold = portal::Hold::spawn(move |_rx| {
+            // Simulate a portal request that never responds, bounded by the request timeout.
+            let _ = portal::call_timed(std::time::Duration::from_millis(120), || {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+            });
+            let _ = done_tx.send(());
+        }).expect("spawn");
+        std::thread::spawn(move || {
+            drop(hold);
+            let _ = drop_tx.send(());
+        });
+        assert!(
+            drop_rx.recv_timeout(std::time::Duration::from_millis(50)).is_ok(),
+            "Drop blocked waiting on a hanging portal request"
+        );
+        assert!(
+            done_rx.recv_timeout(std::time::Duration::from_secs(1)).is_ok(),
+            "worker thread did not finish within timeout"
+        );
+    }
+
+    #[test]
+    fn rapid_open_close_reuses_one_worker_and_closes_when_released() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let spawns = Arc::new(AtomicUsize::new(0));
+        let acquires = Arc::new(AtomicUsize::new(0));
+        let closes = Arc::new(AtomicUsize::new(0));
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let release_rx = Arc::new(Mutex::new(Some(release_rx)));
+        let mut ctrl = portal::Controller::new();
+
+        for round in 0..20 {
+            let spawns_c = spawns.clone();
+            let acquires_c = acquires.clone();
+            let closes_c = closes.clone();
+            let entered_tx_c = entered_tx.clone();
+            let release_rx_c = release_rx.clone();
+            ctrl.set(true, move |shared| {
+                spawns_c.fetch_add(1, Ordering::SeqCst);
+                portal::run_sync_controller(
+                    shared,
+                    || {
+                        acquires_c.fetch_add(1, Ordering::SeqCst);
+                        let _ = entered_tx_c.send(());
+                        if let Some(rx) = release_rx_c.lock().unwrap().take() {
+                            let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
+                        }
+                        Some(())
+                    },
+                    |()| {
+                        closes_c.fetch_add(1, Ordering::SeqCst);
+                    },
+                );
+            });
+            if round == 0 {
+                entered_rx.recv_timeout(std::time::Duration::from_secs(1)).expect("entered acquire");
+            }
+            ctrl.set(false, |_| {});
+        }
+        // Release the in-flight acquire after all rapid toggles already ended with want=false.
+        let _ = release_tx.send(());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        while ctrl.is_alive() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!ctrl.is_alive(), "worker stayed alive after rapid open/close");
+        assert_eq!(spawns.load(Ordering::SeqCst), 1, "rapid open/close must not accumulate threads");
+        assert_eq!(acquires.load(Ordering::SeqCst), closes.load(Ordering::SeqCst), "every acquire must close");
+        assert_eq!(portal::PORTAL_TIMEOUT, std::time::Duration::from_secs(10));
     }
 }
