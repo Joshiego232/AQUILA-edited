@@ -251,6 +251,19 @@ mod portal {
         }
     }
 
+    /// Atomically checks whether wakefulness is still wanted; if not, marks the worker stopped under the same lock
+    /// so a concurrent `set(true)` never observes `alive == true` right before this worker exits.
+    pub(super) fn stop_if_unwanted(shared: &Arc<(Mutex<WorkerState>, Condvar)>) -> bool {
+        let mut st = shared.0.lock().unwrap_or_else(|e| e.into_inner());
+        if st.want {
+            false
+        } else {
+            st.alive = false;
+            shared.1.notify_all();
+            true
+        }
+    }
+
     pub(super) fn finish_worker(shared: &Arc<(Mutex<WorkerState>, Condvar)>) {
         let mut st = shared.0.lock().unwrap_or_else(|e| e.into_inner());
         st.alive = false;
@@ -264,12 +277,22 @@ mod portal {
     #[cfg(test)]
     pub(super) fn run_sync_controller<S>(
         shared: Arc<(Mutex<WorkerState>, Condvar)>,
+        acquire: impl FnMut() -> Option<S>,
+        close: impl FnMut(S),
+    ) {
+        run_sync_controller_hooked(shared, acquire, close, || {});
+    }
+
+    #[cfg(test)]
+    pub(super) fn run_sync_controller_hooked<S>(
+        shared: Arc<(Mutex<WorkerState>, Condvar)>,
         mut acquire: impl FnMut() -> Option<S>,
         mut close: impl FnMut(S),
+        mut before_exit_check: impl FnMut(),
     ) {
         loop {
-            if !still_wanted(&shared) {
-                finish_worker(&shared);
+            before_exit_check();
+            if stop_if_unwanted(&shared) {
                 return;
             }
             let Some(session) = acquire() else {
@@ -284,8 +307,8 @@ mod portal {
                 }
             }
             close(session);
-            if !still_wanted(&shared) {
-                finish_worker(&shared);
+            before_exit_check();
+            if stop_if_unwanted(&shared) {
                 return;
             }
         }
@@ -309,16 +332,14 @@ fn linux_portal_worker(shared: std::sync::Arc<(std::sync::Mutex<portal::WorkerSt
     async_io::block_on(async move {
         use ashpd::desktop::inhibit::{InhibitFlags, InhibitProxy};
         loop {
-            if !portal::still_wanted(&shared) {
-                portal::finish_worker(&shared);
+            if portal::stop_if_unwanted(&shared) {
                 return;
             }
             let Some(Ok(proxy)) = with_timeout(portal::PORTAL_TIMEOUT, InhibitProxy::new()).await else {
                 portal::finish_worker(&shared);
                 return;
             };
-            if !portal::still_wanted(&shared) {
-                portal::finish_worker(&shared);
+            if portal::stop_if_unwanted(&shared) {
                 return;
             }
             let Some(Ok(req)) = with_timeout(
@@ -334,8 +355,7 @@ fn linux_portal_worker(shared: std::sync::Arc<(std::sync::Mutex<portal::WorkerSt
                 async_io::Timer::after(std::time::Duration::from_millis(200)).await;
             }
             let _ = with_timeout(portal::PORTAL_TIMEOUT, req.close()).await;
-            if !portal::still_wanted(&shared) {
-                portal::finish_worker(&shared);
+            if portal::stop_if_unwanted(&shared) {
                 return;
             }
         }
@@ -464,5 +484,73 @@ mod tests {
         assert_eq!(spawns.load(Ordering::SeqCst), 1, "rapid open/close must not accumulate threads");
         assert_eq!(acquires.load(Ordering::SeqCst), closes.load(Ordering::SeqCst), "every acquire must close");
         assert_eq!(portal::PORTAL_TIMEOUT, std::time::Duration::from_secs(10));
+    }
+
+    #[test]
+    fn reopen_between_close_and_worker_exit_keeps_screen_awake() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let acquires = Arc::new(AtomicUsize::new(0));
+        let reacquired = Arc::new(AtomicBool::new(false));
+        let injected = Arc::new(AtomicUsize::new(0));
+        let (closed_tx, closed_rx) = std::sync::mpsc::channel();
+        let (reacq_tx, reacq_rx) = std::sync::mpsc::channel();
+        let mut ctrl = portal::Controller::new();
+        let shared = Arc::new((Mutex::new(portal::WorkerState { want: true, alive: true }), std::sync::Condvar::new()));
+        let worker_shared = shared.clone();
+        let acquires_c = acquires.clone();
+        let reacquired_c = reacquired.clone();
+        let injected_c = injected.clone();
+        let (trigger_tx, trigger_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            portal::run_sync_controller_hooked(
+                worker_shared,
+                move || {
+                    let n = acquires_c.fetch_add(1, Ordering::SeqCst) + 1;
+                    if n == 2 {
+                        reacquired_c.store(true, Ordering::SeqCst);
+                        let _ = reacq_tx.send(());
+                    }
+                    Some(n)
+                },
+                move |_n| {
+                    let _ = closed_tx.send(());
+                },
+                move || {
+                    if injected_c.fetch_add(1, Ordering::SeqCst) == 1 {
+                        let _ = trigger_tx.send(());
+                        let _ = resume_rx.recv_timeout(std::time::Duration::from_secs(1));
+                    }
+                },
+            );
+        });
+        // Close once the first acquire is held, then reopen right when the worker is about to exit.
+        let _ = closed_rx.recv_timeout(std::time::Duration::from_millis(50));
+        {
+            let mut st = shared.0.lock().unwrap();
+            st.want = false;
+            shared.1.notify_all();
+        }
+        trigger_rx.recv_timeout(std::time::Duration::from_secs(1)).expect("reached before_finish");
+        // Simulate set(true) arriving concurrently right before finish_worker().
+        {
+            let mut st = shared.0.lock().unwrap();
+            st.want = true;
+            shared.1.notify_all();
+            // Because alive is still true, Controller::set(true) would NOT spawn a new worker.
+            assert!(st.alive);
+        }
+        let _ = resume_tx.send(());
+        let ok = reacq_rx.recv_timeout(std::time::Duration::from_millis(300)).is_ok() && reacquired.load(Ordering::SeqCst);
+        {
+            let mut st = shared.0.lock().unwrap();
+            st.want = false;
+            shared.1.notify_all();
+        }
+        let _ = handle.join();
+        let _ = &mut ctrl;
+        assert!(ok, "worker exited while want became true between still_wanted and finish_worker");
     }
 }
