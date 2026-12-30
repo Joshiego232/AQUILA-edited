@@ -902,7 +902,7 @@ Move earlier	Sposta prima
 Move hint bar in toolbar	Sposta suggerimenti in barra strumenti
 Move later	Sposta dopo
 Move left	Sposta a sinistra
-Move right	Muovi a destra
+Move right	Sposta a destra
 Move selected down	Sposta selezionati giù
 Move selected up	Sposta in alto
 Move the MIDI controller for the first parameter	Muovi il controller MIDI per il primo parametro
@@ -1556,7 +1556,7 @@ Toggle channel effects	Attiva/disattiva FX canale
 Toggle custom components on the Mixer	Mostra i componenti personalizzati nel Mixer
 Toggle staff note entry	Attiva inserimento note
 Tolerant	Tollerante
-Tool	Strumenti
+Tool	Strumento
 Toolbar preset deleted: {}	Preset barra strumenti eliminato: {}
 Toolbar preset saved: {}	Preset barra strumenti salvato: {}
 Toolbar preset: {}	Preset barra strumenti: {}
@@ -2028,7 +2028,7 @@ External input question	Domanda sull'ingresso esterno
 Use legacy browser	Usa il vecchio browser
 Bounce to next free Mixer insert	Bounce sul primo canale libero
 Link track names while attached	Collega i nomi delle tracce agganciate
-Route dropped samples to the attached insert	Manda i campioni al canale agganciato
+Route dropped samples to the attached insert	Manda i sample al canale agganciato
 Mirror added and deleted tracks while attached	Aggiungi ed elimina insieme tracce e canali agganciati
 Use attached insert colors for pattern clips	Usa i colori del canale per le clip
 Link unassigned track names by number while detached	Collega i nomi per numero quando sono separati
@@ -2201,7 +2201,7 @@ Scale & Input	Scala e tastiera
 Root	Fondamentale
 Stamp	Timbra
 Reset on transport	Azzera a ogni avvio
-Freeze	Blocca
+Freeze	Congela
 Peak	Picco
 Total	Totale
 Voices	Voci

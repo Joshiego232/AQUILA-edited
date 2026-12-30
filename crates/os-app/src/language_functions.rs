@@ -489,7 +489,7 @@ pub(super) fn text(language: usize, source: &str) -> &str {
         "Custom strip" => ["Tranche personnalisée", "Tira personalizada", "Eigener Strip", "Strip personalizado", "Strip personalizzata"],
         "Vox (Custom + DS)" => ["Voix (personnalisée + DS)", "Voz (personalizada + DS)", "Gesang (eigener Strip + DS)", "Voz (personalizado + DS)", "Voce (personalizzata + DS)"],
         "Move left" => ["Déplacer à gauche", "Mover a la izquierda", "Nach links schieben", "Mover para a esquerda", "Muovi a sinistra"],
-        "Move right" => ["Déplacer à droite", "Mover a la derecha", "Nach rechts schieben", "Mover para a direita", "Muovi a destra"],
+        "Move right" => ["Déplacer à droite", "Mover a la derecha", "Nach rechts schieben", "Mover para a direita", "Sposta a destra"],
         "Save mixer track state" => ["Enregistrer l’état de la piste du mixeur", "Guardar el estado de la pista del mezclador", "Zustand der Mixerspur speichern", "Salvar o estado da faixa do mixer", "Salva lo stato della traccia mixer"],
         "Render to wave file..." => ["Rendre en fichier wave...", "Renderizar a archivo wave...", "Als Wave-Datei rendern...", "Renderizar em arquivo wave...", "Renderizza in un file wave..."],
         "Open audio editor" => ["Ouvrir l’éditeur audio", "Abrir el editor de audio", "Audio-Editor öffnen", "Abrir o editor de áudio", "Apri l’editor audio"],

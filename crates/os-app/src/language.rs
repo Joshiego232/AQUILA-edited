@@ -261,8 +261,8 @@ impl Language {
             "Duplicate" => ["Dupliquer", "Duplicar", "Duplizieren", "Duplicar", "Duplica"],
             "Close" => ["Fermer", "Cerrar", "Schließen", "Fechar", "Chiudi"],
             "Playlist" => ["Playlist", "Lista de pistas", "Playlist", "Playlist", "Playlist"],
-            "Piano roll" => ["Éditeur de notes", "Editor de notas", "Piano Roll", "Editor de notas", "Editor di note"],
-            "Piano Roll" => ["Éditeur de notes", "Editor de notas", "Piano Roll", "Editor de notas", "Editor di note"],
+            "Piano roll" => ["Éditeur de notes", "Editor de notas", "Piano Roll", "Editor de notas", "Piano Roll"],
+            "Piano Roll" => ["Éditeur de notes", "Editor de notas", "Piano Roll", "Editor de notas", "Piano Roll"],
             "Channel rack" => ["Rack de canaux", "Rack de canales", "Kanalrack", "Rack de canais", "Rack canali"],
             "Channel Rack" => ["Rack de canaux", "Rack de canales", "Kanalrack", "Rack de canais", "Rack canali"],
             "Mixer" => ["Mixeur", "Mezclador", "Mixer", "Mixer", "Mixer"],
@@ -532,6 +532,10 @@ mod deeper_tests {
     fn formatted_messages_match_translated_templates() {
         let italian = Language(catalog::ITALIAN);
         assert_eq!(italian.message("System: not available yet").as_ref(), "System: non ancora disponibile");
+        assert_eq!(italian.text("Tool"), "Strumento");
+        assert_eq!(italian.text("Move right"), "Sposta a destra");
+        assert_eq!(italian.text("Freeze"), "Congela");
+        assert_eq!(italian.text("Piano Roll"), "Piano Roll");
         assert_eq!(italian.message("Backup failed: disk full").as_ref(), "Backup fallito: disk full");
         assert_eq!(italian.message("Could not open song.flp: permission denied").as_ref(), "Impossibile aprire song.flp: permission denied");
         assert_eq!(italian.message("Audio input: USB Mic").as_ref(), "Ingresso audio: USB Mic");
