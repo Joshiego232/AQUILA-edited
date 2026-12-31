@@ -34,6 +34,46 @@ const BUNDLED: [&[(u8, &str)]; 5] = [
     &[(14, "Analog poly"), (13, "Analog bass"), (11, "Pianet")],
     &[(25, "Steel-string acoustic"), (27, "Clean electric guitar")],
 ];
+
+/// GarageBand-Web's curated SoundFont presets, adapted to the native GeneralUser GS SF2 bank.
+/// The source web project fetches SF3 assets at runtime; AQUILA's current FluidSynth build is SF2-only,
+/// so these entries intentionally map to the equivalent General MIDI bank/program rather than claiming
+/// to embed the web project's original SF3 recordings. Existing saved catalogue indices remain unchanged.
+/// GarageBand-Web's named sampled instruments that already exist in AQUILA's native SFZ catalogue.
+/// These aliases load the actual shared sample pack, not a General MIDI approximation.
+const GARAGEBAND_WEB_PACKS: &[(usize, &str, &str)] = &[
+    (2, "CP80 Electric Grand", "ml-arranger:studio-electric-grand-cp80-v1"),
+    (2, "Pianet T", "ml-arranger:studio-pianet-t-v1"),
+    (2, "Wurlitzer EP200", "ml-arranger:studio-wurlitzer-ep200-v1"),
+];
+
+const GARAGEBAND_WEB: &[(usize, &str, u16, u8)] = &[
+    (2, "Drawbar Organ (B3 Gospel)", 0, 16),
+    (2, "Warm Ambient Swell Pad", 0, 89),
+    (2, "Grand Cathedral Piano", 0, 0),
+    (2, "Lush Choir Aahs", 0, 52),
+    (2, "Shimmer Strings Ensemble", 0, 48),
+    (2, "Orchestral Chimes & Bells", 0, 14),
+    (2, "Bubbling Percussive Organ", 0, 17),
+    (4, "Clean Skank Guitar", 0, 27),
+    (2, "Roots Dub Brass Section", 0, 61),
+    (2, "Augustus Melodica Lead", 0, 22),
+    (2, "Dusty 90s Rhodes EP", 0, 4),
+    (1, "Deep Dub Sub-Bass", 0, 33),
+    (1, "Boom-Bap Upright Bass", 0, 32),
+    (2, "Lo-Fi Vinyl Upright Piano", 0, 2),
+    (3, "West Coast G-Synth Lead", 0, 80),
+    (3, "Sub Drop & Sci-Fi Sweep", 0, 127),
+    (3, "Reverse Cymbal Riser", 0, 119),
+    (3, "Dub Siren & Laser Zap", 0, 125),
+    (3, "Vinyl Crackle & Tape Noise", 0, 122),
+    (3, "90s Orchestral Hit", 0, 55),
+    (3, "Thunder & Rain Ambience", 0, 122),
+    (0, "Nyabinghi & Rimshot Kit", 128, 0),
+    (0, "TR-808 Sub & Boom Kit", 128, 25),
+    (0, "TR-909 Punch Kit", 128, 24),
+];
+
 pub static SOUNDS: std::sync::LazyLock<[Vec<(u8, &'static str)>; 5]> =
     std::sync::LazyLock::new(|| {
         let mut sounds = BUNDLED.map(|s| s.to_vec());
@@ -46,6 +86,13 @@ pub static SOUNDS: std::sync::LazyLock<[Vec<(u8, &'static str)>; 5]> =
         // Saved Arranger projects use positional indices, including the GM entries.
         for pack in crate::studio_packs::PACKS.iter().filter(|p| p.is_versilian()) {
             sounds[pack_role(pack.role)].push((0, pack.name));
+        }
+        // Appended after all existing entries so saved project sound indices do not shift.
+        for &(role, name, _pack_id) in GARAGEBAND_WEB_PACKS {
+            sounds[role].push((0, name));
+        }
+        for &(role, name, _bank, program) in GARAGEBAND_WEB {
+            sounds[role].push((program, name));
         }
         sounds
     });
@@ -69,6 +116,10 @@ pub fn pack_role(role: &str) -> usize {
     }
 }
 pub fn pack_for(role: usize, sound: usize) -> Option<usize> {
+    let name = SOUNDS.get(role)?.get(sound)?.1;
+    if let Some(&(_, _, pack_id)) = GARAGEBAND_WEB_PACKS.iter().find(|&&(r, preset, _)| r == role && preset == name) {
+        return crate::studio_packs::PACKS.iter().position(|p| p.id == pack_id);
+    }
     if role < 3 && sound == [4, 5, 6][role] {
         return Some(role);
     }
@@ -85,9 +136,12 @@ pub fn source(role: usize, sound: usize) -> (&'static str, u8, u16, u8) {
     if let Some(&(bank, program, _)) = sound.checked_sub(gm_start).and_then(|index| gm(role).nth(index)) {
         return ("", 0, bank, program);
     }
+    let name = SOUNDS[role][sound].1;
     let program = SOUNDS[role][sound].0;
     if let Some(i) = pack_for(role, sound) {
         (crate::studio_packs::PACKS[i].id, 0, 0, program)
+    } else if let Some(&(_, _, bank, program)) = GARAGEBAND_WEB.iter().find(|&&(r, preset, _, _)| r == role && preset == name) {
+        ("", 0, bank, program)
     } else if role == 0 && (5..9).contains(&sound) {
         (crate::drummer::ID, (sound - 5) as u8, 0, program)
     } else if role == 4 {
@@ -517,4 +571,31 @@ pub fn shared_banks() -> Vec<std::path::PathBuf> {
     paths.sort();
     paths.dedup();
     paths
+}
+
+
+#[cfg(test)]
+mod garageband_web_tests {
+    use super::*;
+
+    #[test]
+    fn garageband_web_general_midi_aliases_resolve_to_their_native_programs() {
+        for &(role, name, bank, program) in GARAGEBAND_WEB {
+            let sound = SOUNDS[role].iter().position(|(_, candidate)| *candidate == name)
+                .unwrap_or_else(|| panic!("missing GarageBand-Web alias: {name}"));
+            assert_eq!(source(role, sound), ("", 0, bank, program), "{name}");
+        }
+    }
+
+    #[test]
+    fn garageband_web_sample_aliases_resolve_to_existing_sfz_packs() {
+        for &(role, name, pack_id) in GARAGEBAND_WEB_PACKS {
+            let sound = SOUNDS[role].iter().position(|(_, candidate)| *candidate == name)
+                .unwrap_or_else(|| panic!("missing GarageBand-Web sample alias: {name}"));
+            let pack = pack_for(role, sound)
+                .unwrap_or_else(|| panic!("missing native sample pack: {name}"));
+            assert_eq!(crate::studio_packs::PACKS[pack].id, pack_id, "{name}");
+            assert_eq!(source(role, sound).0, pack_id, "{name}");
+        }
+    }
 }

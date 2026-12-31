@@ -71,6 +71,17 @@ impl Layout {
         self.scale(harmony).is_some()
     }
 
+    /// Whether a MIDI pitch belongs to the active musical-typing scale.
+    /// The virtual keybed uses this to dim and disable out-of-scale keys.
+    pub fn allows_pitch(self, pitch: u8, harmony: &Harmony) -> bool {
+        let Some((root, scale)) = self.scale(harmony) else {
+            return true;
+        };
+        let classes = chords::classes(scale, 0);
+        let interval = (i32::from(pitch % 12) - i32::from(root)).rem_euclid(12) as usize;
+        classes[interval]
+    }
+
     pub fn note(self, code: KeyCode, octave: i32, harmony: &Harmony) -> Option<u16> {
         let base = 48 + octave * 12;
         let note = if let Some((root, scale)) = self.scale(harmony) {
