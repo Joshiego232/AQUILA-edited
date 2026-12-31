@@ -38,6 +38,9 @@ jobs:
         with:
           key: garageband-test-linux
 
+      - name: Run GarageBand catalogue mapping tests
+        run: cargo test --locked -p ml-pure-player --lib garageband_web_tests
+
       - name: Build AQUILA
         run: cargo build --release --locked -p lemonstudio
 
