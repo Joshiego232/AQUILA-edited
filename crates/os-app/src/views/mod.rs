@@ -20,6 +20,7 @@ pub mod mondebug;
 pub mod settings;
 pub mod mixer;
 pub mod piano;
+pub mod virtual_keyboard;
 pub mod patterns;
 pub mod perf;
 pub mod plugin_palette;
@@ -419,6 +420,9 @@ pub fn paint(ui: &mut Ui, s: &State, f: &FrameInfo) -> usize {
             ui.scaled(scale, |ui, k| toolbar::paint(ui, s, f, w / k));
             crate::synthwave::rim(ui, s, rect);
         });
+    }
+    if s.toggles.contains(&"typing") && s.native_view.is_none() {
+        virtual_keyboard::paint(ui, s, Rect::new(8.0, (h - 148.0).max(work_y(s) + 8.0), (w - 16.0).max(0.0), 140.0));
     }
     let overlays = ui.hit_count();
     if let Some(rect) = toolbar::floating_hint_rect(s) {

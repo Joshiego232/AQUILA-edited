@@ -401,6 +401,12 @@ pub enum Action {
     PianoGrid,
     PianoNote(usize),
     PianoKeys,
+    /// A key on the integrated musical-typing keyboard (MIDI note number).
+    VirtualKey(u8),
+    /// Move the musical-typing keyboard by one octave.
+    TypingOctave(i32),
+    /// Open the musical-typing key / scale options.
+    VirtualKeyboardConfig,
     PianoVelocity,
     /// The band between the grid and the event panel (spec: ui/event-panel-splitter.md).
     PianoSplitter,
@@ -9257,6 +9263,22 @@ impl App {
         self.browser_auto_hide(x,y);
         views::browser::library::hover(self, x, y);
         self.mouse = (x, y);
+        if matches!(self.pressed.as_ref(), Some(Action::VirtualKey(_))) {
+            let next = self.top_hit(x, y).and_then(|hit| match &hit.action {
+                Action::VirtualKey(note) => Some(*note),
+                _ => None,
+            });
+            match next {
+                Some(note) if self.state.piano.held != Some(i32::from(note)) => {
+                    self.key_velocity = TYPING_VELOCITY;
+                    self.hold_key(Some(i32::from(note)), self.audition());
+                }
+                None if self.state.piano.held.is_some() => self.hold_key(None, false),
+                _ => {}
+            }
+            self.invalidate();
+            return true;
+        }
         if crate::piano_pitch::motion(self) { return true; }
         if let Some((lane,r,id))=self.state.mpe.drag{crate::mpe::draw(self,lane,r,id,false);return true;}
         self.hold_moved(x, y);
@@ -15749,6 +15771,20 @@ impl App {
             // EDIT > Undo, also the toolbar's Undo button (spec: ui/toolbar-buttons.md §2).
             Action::PianoUndo | Action::Util(Util::Undo) => s.message = crate::history::ctrl_z(s),
             Action::Typing => self.toggle_typing(),
+            Action::VirtualKey(note) => {
+                self.key_velocity = TYPING_VELOCITY;
+                self.hold_key(Some(i32::from(note)), self.audition());
+            }
+            Action::TypingOctave(delta) => {
+                self.hold_key(None, false);
+                crate::typing_layout::set_octave(self, self.typing_octave + delta);
+            }
+            Action::VirtualKeyboardConfig => {
+                self.state.playlist.popup = Some(
+                    self.typing_layout.menu(self.mouse.0, self.mouse.1, self.typing_octave)
+                );
+                self.invalidate();
+            }
             Action::Metronome => self.toggle_metronome(),
             Action::PracticeSpeed(delta) => {
                 let speed = crate::practice::step_speed(delta);

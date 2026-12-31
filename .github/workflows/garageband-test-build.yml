@@ -1,0 +1,74 @@
+name: AQUILA GarageBand integration test build
+
+on:
+  push:
+    branches: [feature/garageband-integration]
+  pull_request:
+    branches: [michael-lane]
+    paths:
+      - 'crates/os-app/**'
+      - 'plugins/ml-pure-player/**'
+      - 'docs/garageband-web-integration.md'
+      - '.github/workflows/garageband-test-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-test-build:
+    runs-on: ubuntu-22.04
+    env:
+      CARGO_TERM_COLOR: always
+      PYTHON: python3
+      LEMON_CHANNEL: nightly
+      LEMON_VERSION: 2026.12.30.1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libjack-jackd2-dev libwayland-dev libclang-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: garageband-test-linux
+
+      - name: Build AQUILA
+        run: cargo build --release --locked -p lemonstudio
+
+      - name: Assemble Chromebook Linux test package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/AQUILA-GarageBand-Test
+          cp target/release/lemonstudio dist/AQUILA-GarageBand-Test/aquila
+          cat > dist/AQUILA-GarageBand-Test/run-aquila.sh <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          HERE="$(cd -- "$(dirname -- "$0")" && pwd)"
+          exec "$HERE/aquila" "$@"
+          EOF
+          chmod +x dist/AQUILA-GarageBand-Test/run-aquila.sh
+          cat > dist/AQUILA-GarageBand-Test/README.txt <<'EOF'
+          AQUILA - GarageBand integration test build (Linux x86-64)
+
+          Extract this folder on your Chromebook's Linux environment, then run:
+            ./run-aquila.sh
+
+          This is a test build, not a system installer. Keep your existing AQUILA
+          installation and project backups. This build is generated from the
+          feature/garageband-integration branch.
+          EOF
+          tar -C dist -czf dist/AQUILA-GarageBand-Test-linux-x86_64.tar.gz AQUILA-GarageBand-Test
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AQUILA-GarageBand-Test-linux-x86_64
+          path: dist/AQUILA-GarageBand-Test-linux-x86_64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
